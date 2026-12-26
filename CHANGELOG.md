@@ -7,6 +7,7 @@
 
 ### Fixed
 - The removal of the workspace and of the temp folder of a job no longer stops the rest of the service. In earlier versions, the logs of the other jobs, the web interface and `/metrics` waited while the files of a large job on the host were removed.
+- A job on the host no longer leaves files for the next job when one of its programs still runs at the end. The programs that the job left running now end before its workspace is emptied. On Windows, a file that such a program had open stayed there, and the next job of the registration found it. A file that still cannot be removed is now a warning in "Complete job".
 
 ## [1.5.1] - 2026-12-26
 

@@ -5,8 +5,8 @@ use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 
 use super::{
-    NAME_LIMIT, PrepareError, cgroup, check_workspace_empty, clean_temp, enforces, foreign_owned,
-    init_temp, is_dir_empty, mount, set_up, workspace, workspace_name,
+    NAME_LIMIT, PrepareError, cgroup, check_workspace_empty, clean_temp, empty, enforces,
+    foreign_owned, init_temp, is_dir_empty, mount, set_up, workspace, workspace_name,
 };
 use crate::container::Directories;
 
@@ -354,6 +354,24 @@ fn a_link_to_a_directory_goes_and_the_directory_stays() {
     clean_temp(&temp);
     assert_eq!(fs::read_dir(&temp).unwrap().count(), 0);
     assert!(outside.join("kept.txt").is_file());
+}
+
+#[tokio::test]
+async fn emptying_a_directory_that_is_a_link_removes_the_link_and_keeps_its_target() {
+    #[cfg(unix)]
+    use std::os::unix::fs::symlink;
+    #[cfg(windows)]
+    use std::os::windows::fs::symlink_dir as symlink;
+    let root = tempfile::tempdir().unwrap();
+    let outside = root.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("kept.txt"), b"keep").unwrap();
+    let dir = root.path().join("dir");
+    symlink(&outside, &dir).unwrap();
+    assert_eq!(empty(&dir).await.unwrap(), [] as [PathBuf; 0]);
+    assert!(fs::symlink_metadata(&dir).is_err());
+    assert!(outside.join("kept.txt").is_file());
+    assert_eq!(empty(&dir).await.unwrap(), [] as [PathBuf; 0]);
 }
 
 #[cfg(unix)]

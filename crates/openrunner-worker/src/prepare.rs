@@ -5,6 +5,8 @@
 use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
+use std::thread;
+use std::time::Duration;
 
 use crate::blocking::off_thread;
 use crate::container::Directories;
@@ -129,6 +131,68 @@ pub fn init_temp(temp: &Path) -> Result<(), PrepareError> {
 pub async fn init_temp_off_thread(temp: &Path) -> io::Result<()> {
     let temp = temp.to_path_buf();
     off_thread(move || init_temp(&temp).map_err(io::Error::other)).await
+}
+
+/// How often [`empty`] looks again at what it could not remove, and the wait
+/// before each look: a program that just ended can hold its files for a
+/// moment.
+const LOOKS: u32 = 5;
+const LOOK_WAIT: Duration = Duration::from_millis(200);
+
+/// Removes all contents of `dir` as [`clean_temp`] does, off the runtime
+/// thread. The answer is what could not be removed: each file, and each
+/// directory that holds none of them. A link or a file in the place of `dir`
+/// goes too, and its target stays.
+///
+/// # Errors
+///
+/// The removal did not run to its end.
+pub async fn empty(dir: &Path) -> io::Result<Vec<PathBuf>> {
+    let dir = dir.to_path_buf();
+    off_thread(move || {
+        let mut left = empty_once(&dir);
+        for _ in 0..LOOKS {
+            if left.is_empty() {
+                break;
+            }
+            thread::sleep(LOOK_WAIT);
+            left = empty_once(&dir);
+        }
+        Ok(left)
+    })
+    .await
+}
+
+fn empty_once(dir: &Path) -> Vec<PathBuf> {
+    let Ok(meta) = fs::symlink_metadata(dir) else {
+        return Vec::new();
+    };
+    if !meta.is_dir() {
+        let removed = modes::remove_file(dir);
+        return removed
+            .err()
+            .map(|_| dir.to_path_buf())
+            .into_iter()
+            .collect();
+    }
+    clean_temp(dir);
+    let mut left = Vec::new();
+    let mut pending = entries(dir).unwrap_or_else(|| vec![dir.to_path_buf()]);
+    while let Some(path) = pending.pop() {
+        let is_dir = fs::symlink_metadata(&path).is_ok_and(|meta| meta.is_dir());
+        match entries(&path).filter(|inside| is_dir && !inside.is_empty()) {
+            Some(inside) => pending.extend(inside),
+            None => left.push(path),
+        }
+    }
+    left
+}
+
+/// The paths in the directory `dir`; none when it cannot be read.
+fn entries(dir: &Path) -> Option<Vec<PathBuf>> {
+    let read = fs::read_dir(dir).ok()?;
+    let paths = read.map(|entry| entry.map(|entry| entry.path()));
+    paths.collect::<io::Result<_>>().ok()
 }
 
 /// [`clean_temp`] off the runtime thread, since a large directory takes a while.
