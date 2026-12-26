@@ -1,5 +1,6 @@
 //! `openrunner list`: the registrations on disk. It reads only their
-//! settings files, never a credential or a key, and needs no running service.
+//! settings files and needs no running service. The settings file of a
+//! registration on a Gitea server holds its token too, which is never shown.
 
 use std::io;
 
@@ -12,7 +13,7 @@ use crate::serve::one_line;
 /// Shown in place of the registrations when there is none.
 pub const NONE: &str = "No registration. 'openrunner configure' adds one.\n";
 
-/// Shown for a registration whose settings hold no GitHub address.
+/// Shown for a registration whose settings hold no address.
 const NO_ADDRESS: &str = "-";
 
 /// The space between two columns.
@@ -26,8 +27,8 @@ pub enum ListError {
     Terminal(#[from] io::Error),
 }
 
-/// Writes a line for each registration of `config`: its name, its GitHub
-/// address and where its jobs run. One that cannot be read gets the reason
+/// Writes a line for each registration of `config`: its name, the address
+/// it belongs to and where its jobs run. One that cannot be read gets the reason
 /// in place of the two. Returns whether all of them could be read.
 ///
 /// # Errors
@@ -39,9 +40,8 @@ pub fn list<T: Terminal>(config: &Config, terminal: &mut T) -> Result<bool, List
     let mut readable = true;
     let mut rows = Vec::new();
     for name in store.names()? {
-        let row = match RegistrationDir::new(store.dir(&name)).load_settings() {
-            Ok(settings) => {
-                let address = settings.github_url.filter(|url| !url.is_empty());
+        let row = match RegistrationDir::new(store.dir(&name)).url() {
+            Ok(address) => {
                 let mode = config.execution_policy(&name).name();
                 let address = address.unwrap_or_else(|| NO_ADDRESS.to_owned());
                 vec![name, address, mode.to_owned()]

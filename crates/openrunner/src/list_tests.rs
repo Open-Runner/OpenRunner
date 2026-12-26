@@ -5,6 +5,7 @@ use serde_json::json;
 use tempfile::TempDir;
 
 use super::*;
+use crate::gitea_registration::tests::gitea_registration;
 use crate::remove::tests::{registration, settings};
 
 /// Records the output; the input is closed.
@@ -66,6 +67,22 @@ fn each_registration_shows_its_address_and_the_mode_that_holds_for_it() {
             ["api", "https://github.com/example/backend", "host"],
             ["web", "https://github.com/example/web", "container"],
         ]
+    );
+}
+
+#[test]
+fn a_registration_on_gitea_shows_the_address_it_belongs_to() {
+    let data = TempDir::new().unwrap();
+    let staging = Registrations::new(data.path()).prepare("git", false);
+    staging
+        .unwrap()
+        .commit_gitea(&gitea_registration())
+        .unwrap();
+    let (readable, lines) = listed(&config(data.path(), "execution_mode = \"host\"\n"));
+    assert!(readable);
+    assert_eq!(
+        lines,
+        [["git", "https://gitea.example.com/example/web", "host"]]
     );
 }
 

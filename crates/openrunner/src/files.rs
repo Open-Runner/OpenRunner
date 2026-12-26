@@ -68,6 +68,19 @@ pub(crate) fn file_id(path: &Path) -> io::Result<FileId> {
     file_state(path).map(|state| (state.0, state.1))
 }
 
+/// Whether `path` exists, as a file, a directory or a link.
+///
+/// # Errors
+///
+/// Fails when the path cannot be looked at.
+pub(crate) fn is_there(path: &Path) -> Result<bool, FileError> {
+    match fs::symlink_metadata(path) {
+        Ok(_) => Ok(true),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(e) => Err(io_error(path, e)),
+    }
+}
+
 /// Fails unless files can be made in the directory `dir`.
 #[cfg(unix)]
 pub(crate) fn can_make_files(dir: &Path) -> io::Result<()> {

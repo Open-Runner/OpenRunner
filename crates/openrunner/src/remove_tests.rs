@@ -14,6 +14,7 @@ use wiremock::matchers::{body_json, header, method, path, query_param};
 use wiremock::{Mock, ResponseTemplate};
 
 use super::*;
+use crate::gitea_registration::tests::gitea_registration;
 use crate::test_files::{PermissionsExt, set_mode};
 
 const TENANT: &str = include_str!(
@@ -149,6 +150,13 @@ pub(crate) fn registration(data: &Path, name: &str, settings: &Value) -> PathBuf
     write_private(&dir.join(".credentials"), r#"{"scheme":"OAuth","data":{}}"#);
     write_private(&dir.join(".credentials_rsaparams"), "{}");
     dir
+}
+
+/// The directory of a registration on a Gitea server.
+fn on_gitea(data: &Path) -> PathBuf {
+    let store = Registrations::new(data);
+    let staging = store.prepare("on-gitea", false).unwrap();
+    staging.commit_gitea(&gitea_registration()).unwrap()
 }
 
 pub(crate) fn settings(runner_admin: bool) -> Value {
@@ -443,6 +451,30 @@ async fn local_deletes_only_the_files() {
         "\u{221a} Removed .credentials\n\u{221a} Removed .runner\n"
     );
     assert!(!dir.exists());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn local_deletes_the_file_of_a_registration_on_gitea() {
+    let tls = TlsMock::start().await;
+    let data = tempfile::tempdir().unwrap();
+    let dir = on_gitea(data.path());
+    let (remove, console) = remover(&tls, data.path(), &[], &["local"], &[]);
+    run(remove).await.unwrap();
+    assert_eq!(calls(&tls).await, Vec::<String>::new());
+    assert_eq!(console.output(), "\u{221a} Removed .gitea\n");
+    assert!(!dir.exists());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_registration_on_gitea_is_not_removed_through_github() {
+    let tls = TlsMock::start().await;
+    let data = tempfile::tempdir().unwrap();
+    let dir = on_gitea(data.path());
+    let (remove, _) = remover(&tls, data.path(), &[("token", REMOVE_TOKEN)], &[], &[]);
+    let error = run(remove).await.unwrap_err();
+    assert!(matches!(error, RemoveError::OnGitea(_)), "{error}");
+    assert_eq!(calls(&tls).await, Vec::<String>::new());
+    assert!(dir.join(".gitea").exists());
 }
 
 #[tokio::test(flavor = "current_thread")]

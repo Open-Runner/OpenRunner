@@ -14,6 +14,7 @@ use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
 use crate::files;
+use crate::gitea_registration::{self, GiteaRegistration};
 use crate::registration::{Registration, RegistrationDir, RegistrationError};
 
 /// The subdirectory of the data directory that holds the registrations.
@@ -251,11 +252,27 @@ impl Staging {
     /// write, rename or sync fails; the `.new` or `.old` directory left by a
     /// failed rename is reported by the next configure.
     pub fn commit(self, registration: &Registration) -> Result<PathBuf, StoreError> {
+        self.commit_files(|dir| RegistrationDir::new(dir).save(registration))
+    }
+
+    /// [`Staging::commit`] for a registration on a Gitea server.
+    ///
+    /// # Errors
+    ///
+    /// As [`Staging::commit`].
+    pub fn commit_gitea(self, registration: &GiteaRegistration) -> Result<PathBuf, StoreError> {
+        self.commit_files(|dir| gitea_registration::save(dir, registration))
+    }
+
+    fn commit_files(
+        self,
+        save: impl FnOnce(&Path) -> Result<(), RegistrationError>,
+    ) -> Result<PathBuf, StoreError> {
         if let Err(error) = self.check_target() {
             self.discard()?;
             return Err(error);
         }
-        RegistrationDir::new(&self.new).save(registration)?;
+        save(&self.new)?;
         sync_dir(&self.new)?;
         self.swap()
     }

@@ -785,9 +785,10 @@ fn addition_code(error: &ConfigureError) -> &'static str {
 fn removal_code(error: &RemoveError) -> &'static str {
     match error {
         RemoveError::Request(error) => request_code(error),
-        RemoveError::Url(_) | RemoveError::NoGitHubUrl(_) | RemoveError::Registration(_) => {
-            "broken_registration"
-        }
+        RemoveError::Url(_)
+        | RemoveError::NoGitHubUrl(_)
+        | RemoveError::OnGitea(_)
+        | RemoveError::Registration(_) => "broken_registration",
         RemoveError::Io { .. } => "files_left",
         RemoveError::Store(error) => store_code(error),
         RemoveError::Prompt(_) | RemoveError::NoRegistration(_) | RemoveError::Several(_) => {

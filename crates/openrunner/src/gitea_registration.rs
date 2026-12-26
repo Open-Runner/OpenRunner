@@ -1,0 +1,177 @@
+//! `.gitea`: the one file of a registration on a Gitea server.
+//!
+//! It holds the token of the registration, so no error quotes what is in it.
+
+use std::path::Path;
+
+use openrunner_protocol::gitea::{Gitea, Identity};
+use openrunner_protocol::github::Secret;
+use serde::{Deserialize, Serialize};
+
+use crate::files;
+use crate::registration::{RUNNER_FILE, RegistrationError, invalid, json_error};
+
+pub const GITEA_FILE: &str = ".gitea";
+
+/// The kind of server that the registration is on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ServerType {
+    Gitea,
+}
+
+/// A registration on a Gitea server.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct GiteaRegistration {
+    pub server_type: ServerType,
+    /// The address of the server, without a `/` at its end.
+    pub server_url: String,
+    /// The owner (`owner`) or the repository (`owner/repo`) that the
+    /// registration belongs to; none when it serves the whole server.
+    pub scope: Option<String>,
+    /// The number of the registration on the server.
+    pub id: i64,
+    pub name: String,
+    pub identity: Identity,
+    /// Each label with the place where its jobs run (`name:host` or
+    /// `name:docker://image`). The server gets the name alone.
+    pub labels: Vec<String>,
+    /// The registration takes one job and is then removed.
+    pub ephemeral: bool,
+}
+
+impl GiteaRegistration {
+    /// The address that the registration belongs to.
+    #[must_use]
+    pub fn url(&self) -> String {
+        match &self.scope {
+            Some(scope) => format!("{}/{scope}", self.server_url),
+            None => self.server_url.clone(),
+        }
+    }
+}
+
+/// The file as it is written. A member that is not known is passed over.
+#[derive(Serialize, Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct File {
+    server_type: ServerType,
+    server_url: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    scope: Option<String>,
+    id: i64,
+    name: String,
+    uuid: String,
+    token: String,
+    labels: Vec<String>,
+    #[serde(default)]
+    ephemeral: bool,
+}
+
+/// Whether `dir` holds a registration on a Gitea server.
+///
+/// # Errors
+///
+/// Fails when the directory cannot be looked at, and when it holds the
+/// settings of a registration on GitHub too.
+pub fn is_in(dir: &Path) -> Result<bool, RegistrationError> {
+    let path = dir.join(GITEA_FILE);
+    let is_there = files::is_there(&path)?;
+    if is_there && files::is_there(&dir.join(RUNNER_FILE))? {
+        let reason = format!("{RUNNER_FILE} is beside it, so it is not clear which one holds");
+        return Err(invalid(&path, reason));
+    }
+    Ok(is_there)
+}
+
+/// Reads and checks the file in `dir`.
+///
+/// # Errors
+///
+/// Fails when the file cannot be read, others can read it, or it lacks a
+/// value that the registration needs.
+pub fn load(dir: &Path) -> Result<GiteaRegistration, RegistrationError> {
+    let path = dir.join(GITEA_FILE);
+    let text = files::read_sealed(&path)?;
+    let file: File = serde_json::from_str(&text).map_err(|error| {
+        let (line, column) = (error.line(), error.column());
+        invalid(
+            &path,
+            format!("not the expected JSON (line {line}, column {column})"),
+        )
+    })?;
+    check(&file).map_err(|reason| invalid(&path, reason))?;
+    Ok(GiteaRegistration {
+        server_type: file.server_type,
+        server_url: file.server_url,
+        scope: file.scope,
+        id: file.id,
+        name: file.name,
+        identity: Identity {
+            uuid: file.uuid,
+            token: Secret::new(file.token),
+        },
+        labels: file.labels,
+        ephemeral: file.ephemeral,
+    })
+}
+
+/// Writes `registration` to `dir` atomically with mode 0600, on Windows
+/// encrypted with a key of the machine.
+///
+/// # Errors
+///
+/// Fails when the file cannot be written.
+pub fn save(dir: &Path, registration: &GiteaRegistration) -> Result<(), RegistrationError> {
+    let path = dir.join(GITEA_FILE);
+    let registration = registration.clone();
+    let file = File {
+        server_type: registration.server_type,
+        server_url: registration.server_url,
+        scope: registration.scope,
+        id: registration.id,
+        name: registration.name,
+        uuid: registration.identity.uuid,
+        token: registration.identity.token.expose().to_owned(),
+        labels: registration.labels,
+        ephemeral: registration.ephemeral,
+    };
+    let bytes = serde_json::to_vec_pretty(&file).map_err(|source| json_error(&path, source))?;
+    Ok(files::write_sealed(&path, &bytes)?)
+}
+
+fn check(file: &File) -> Result<(), &'static str> {
+    if Gitea::new(&file.server_url).is_err() || file.server_url.ends_with('/') {
+        return Err("serverUrl is not the https URL of a server");
+    }
+    if file.scope.as_deref().is_some_and(|scope| !is_scope(scope)) {
+        return Err("scope is neither an owner nor a repository");
+    }
+    if file.id <= 0 {
+        return Err("id is missing");
+    }
+    let texts = [
+        (&file.name, "name is missing"),
+        (&file.uuid, "uuid is missing"),
+        (&file.token, "token is missing"),
+    ];
+    match texts.iter().find(|(text, _)| text.trim().is_empty()) {
+        Some((_, reason)) => Err(reason),
+        None => Ok(()),
+    }
+}
+
+/// Whether `text` is `owner` or `owner/repo` in the characters that a Gitea
+/// server allows in them, so that it stays one part of a path each.
+#[must_use]
+pub fn is_scope(text: &str) -> bool {
+    let is_name = |name: &str| {
+        let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
+        !matches!(name, "" | "." | "..") && name.chars().all(allowed)
+    };
+    text.split('/').count() <= 2 && text.split('/').all(is_name)
+}
+
+#[cfg(test)]
+#[path = "gitea_registration_tests.rs"]
+pub(crate) mod tests;

@@ -34,6 +34,7 @@ pub mod files;
 pub mod followed;
 pub mod gate;
 pub mod git_programs;
+pub mod gitea_registration;
 pub mod github_app;
 pub mod history;
 pub mod history_reader;

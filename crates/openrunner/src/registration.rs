@@ -20,6 +20,7 @@ use serde::{Deserialize, Deserializer, Serialize};
 pub use openrunner_protocol::key::RsaParameters;
 
 use crate::files::{self, Access, FileError};
+use crate::gitea_registration;
 
 pub const RUNNER_FILE: &str = ".runner";
 pub const CREDENTIALS_FILE: &str = ".credentials";
@@ -384,6 +385,21 @@ impl RegistrationDir {
         let path = self.dir.join(RUNNER_FILE);
         let text = files::read_text(&path, Access::Private)?;
         settings_from_text(&path, &text)
+    }
+
+    /// The address that the registration belongs to, on GitHub or on a Gitea
+    /// server; none when it has none.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the settings file cannot be read or the directory holds
+    /// both kinds.
+    pub fn url(&self) -> Result<Option<String>, RegistrationError> {
+        if gitea_registration::is_in(&self.dir)? {
+            return Ok(Some(gitea_registration::load(&self.dir)?.url()));
+        }
+        let url = self.load_settings()?.github_url;
+        Ok(url.filter(|url| !url.is_empty()))
     }
 
     /// Writes all three files, each atomically

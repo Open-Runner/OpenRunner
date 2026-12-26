@@ -7,6 +7,7 @@ use std::path::Path;
 use tokio::sync::mpsc;
 
 use crate::files::{FileId, file_id};
+use crate::gitea_registration::GITEA_FILE;
 use crate::registration::{CREDENTIALS_FILE, RSA_PARAMS_FILE, RUNNER_FILE};
 use crate::registrations::{Registrations, StoreError};
 use crate::reload::FileState;
@@ -19,14 +20,14 @@ use crate::serve::one_line;
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct RegistrationState {
     directory: Option<FileId>,
-    files: [Option<FileState>; 3],
+    files: [Option<FileState>; 4],
 }
 
 impl RegistrationState {
     fn of(dir: &Path) -> Self {
         Self {
             directory: file_id(dir).ok(),
-            files: [RUNNER_FILE, CREDENTIALS_FILE, RSA_PARAMS_FILE]
+            files: [RUNNER_FILE, CREDENTIALS_FILE, RSA_PARAMS_FILE, GITEA_FILE]
                 .map(|file| FileState::of(&dir.join(file))),
         }
     }

@@ -17,6 +17,7 @@ use openrunner_protocol::vss;
 use reqwest::Client;
 
 use crate::command::{CommandSettings, PromptError, Terminal};
+use crate::gitea_registration::{self, GITEA_FILE};
 use crate::registration::{
     CREDENTIALS_FILE, CREDENTIALS_MIGRATED_FILE, RSA_PARAMS_FILE, RUNNER_FILE,
     RUNNER_MIGRATED_FILE, RegistrationDir, RegistrationError, RunnerSettings,
@@ -48,6 +49,10 @@ pub enum RemoveError {
         "{0} has no gitHubUrl, so the runner cannot be removed from the server; pass --local to remove only its files"
     )]
     NoGitHubUrl(PathBuf),
+    #[error(
+        "{0} is a registration on a Gitea server; pass --local to remove only its files, and delete it in the settings of the server"
+    )]
+    OnGitea(PathBuf),
     #[error("{path}: {source}")]
     Io { path: PathBuf, source: io::Error },
 }
@@ -107,6 +112,7 @@ impl<T: Terminal> Remove<T> {
 
     /// The removal, without a service step.
     async fn unconfigure(&mut self, dir: &Path) -> Result<(), RemoveError> {
+        check_on_github(dir)?;
         let (configured, has_credentials) = presence(dir)?;
         if configured && has_credentials {
             let settings = RegistrationDir::new(dir).load_settings()?;
@@ -193,6 +199,14 @@ impl<T: Terminal> Remove<T> {
     }
 }
 
+/// Fails for a registration on a Gitea server.
+fn check_on_github(dir: &Path) -> Result<(), RemoveError> {
+    if gitea_registration::is_in(dir)? {
+        return Err(RemoveError::OnGitea(dir.to_path_buf()));
+    }
+    Ok(())
+}
+
 /// What [`delete_local_config`] did with one file.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub enum Step {
@@ -221,6 +235,12 @@ pub fn delete_local_config(
     report: &mut dyn FnMut(Step) -> Result<(), RemoveError>,
 ) -> Result<(), RemoveError> {
     let (configured, has_credentials) = presence(dir)?;
+    if exists(&dir.join(GITEA_FILE))? {
+        delete(true, dir, &[GITEA_FILE], report)?;
+        if !configured && !has_credentials {
+            return remove_dir(dir);
+        }
+    }
     // The migrated file goes with the original
     // and the key with the credentials.
     delete(

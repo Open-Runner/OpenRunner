@@ -646,6 +646,19 @@ async fn added_replaced_and_removed_registrations_are_sent_once() {
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_new_file_of_a_registration_on_gitea_is_sent() {
+    let service = Service::new(Some(""), &[]);
+    service.write_registration("on-gitea", ".gitea", "first");
+    service
+        .while_running(async {
+            service.write_registration("on-gitea", ".gitea", "another one");
+            sleep(NOTICED).await;
+            assert_eq!(service.sent(), [serve("on-gitea")]);
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn a_registration_that_is_still_copied_is_not_sent() {
     let service = Service::new(Some(""), &[]);
     service
