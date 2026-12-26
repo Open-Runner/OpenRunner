@@ -274,3 +274,33 @@ async fn a_pull_request_from_a_fork_shares_no_files_unless_it_is_allowed() {
     assert_eq!(jobs.run("fork", true, &all).await, ["own"]);
     assert_eq!(jobs.run("next", false, &all).await, ["fork", "own"]);
 }
+
+/// A job can put a link to files outside the work directory in the place of
+/// its directories. The jobs after it must not empty what the link leads to.
+#[tokio::test(flavor = "current_thread")]
+async fn a_link_that_a_kept_job_left_does_not_lead_the_removal_outside() {
+    let on = keep(true, false);
+    for linked in [Path::new(WORKSPACE), Path::new(WORKSPACE).parent().unwrap()] {
+        let jobs = Jobs(TempDir::new().unwrap());
+        assert_eq!(jobs.run("own", false, &on).await, NOTHING);
+        let outside = TempDir::new().unwrap();
+        // Below the link of the upper directory this is the workspace.
+        let name = Path::new(WORKSPACE).file_name().unwrap();
+        fs::create_dir(outside.path().join(name)).unwrap();
+        let files = [
+            outside.path().join("a"),
+            outside.path().join(name).join("a"),
+        ];
+        for file in &files {
+            fs::write(file, "text").unwrap();
+        }
+        let link = jobs.0.path().join(linked);
+        fs::remove_dir_all(&link).unwrap();
+        crate::test_files::symlink(outside.path(), &link).unwrap();
+        assert_eq!(jobs.run("fork", true, &on).await, NOTHING);
+        for file in &files {
+            assert!(file.is_file(), "{}: {}", linked.display(), file.display());
+        }
+        assert_eq!(jobs.left(), NOTHING);
+    }
+}

@@ -6,6 +6,9 @@
 - The skill that moves a repository onto OpenRunner is now a plugin for Claude Code, Codex, OpenCode, Devin CLI, GitHub Copilot CLI and Antigravity. The README has the install command and the way updates arrive for each agent. The skill moved from `skills/openrunner/` to `plugins/openrunner/skills/openrunner/`. A copy in `~/.claude/skills/` gets no updates, so delete it after you install the plugin.
 - `keep_workspace = true` leaves the workspace of a job on the host to the next job, so `actions/checkout` gets only the changes. It is off by default, for all registrations or for one under `[registrations.<name>]`. Jobs of pull requests from forks still start and end with an empty workspace, unless `keep_workspace_fork_pull_requests` is on too. Jobs in containers do not change. A restart and an update keep these workspaces.
 
+### Changed
+- Each job that does not keep its workspace now empties it at the start too, not only at the end, so files of a job that was cut off do not reach the next one. OpenRunner puts a small file with the name `not kept` beside such a workspace. A link in the place of the workspace or of the directory above it is removed at the start of a job, and what it leads to stays.
+
 ### Fixed
 - The removal of the workspace and of the temp folder of a job no longer stops the rest of the service. In earlier versions, the logs of the other jobs, the web interface and `/metrics` waited while the files of a large job on the host were removed.
 - A job on the host no longer leaves files for the next job when one of its programs still runs at the end. The programs that the job left running now end before its workspace is emptied. On Windows, a file that such a program had open stayed there, and the next job of the registration found it. A file that still cannot be removed is now a warning in "Complete job".

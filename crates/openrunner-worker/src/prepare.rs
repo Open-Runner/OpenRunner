@@ -83,22 +83,27 @@ pub fn workspace(work: &Path, name: &str) -> PathBuf {
 /// the pipeline directory, the workspace, and `_temp/_github_workflow`.
 ///
 /// The externals and `_actions` are made here because the container mounts
-/// them. `_temp` keeps its contents.
+/// them. `_temp` keeps its contents. A link that an earlier job left in the
+/// place of the pipeline directory or the workspace goes first, because the
+/// clean-up would empty what it leads to.
 ///
 /// # Errors
 ///
-/// [`PrepareError::Directory`] when a directory cannot be made, or the work
-/// directory or one above it cannot be listed.
+/// [`PrepareError::Directory`] when a directory cannot be made or such a link
+/// cannot be removed, or the work directory or one above it cannot be listed.
 pub fn set_up(directories: &Directories, name: &str) -> Result<PathBuf, PrepareError> {
     make(&directories.work)?;
     check_read(&directories.work)?;
     let workspace = workspace(&directories.work, name);
+    let pipeline = directories.work.join(name);
+    unlink(&pipeline)?;
+    unlink(&workspace)?;
     let made = [
         directories.tools.clone(),
         directories.temp(),
         directories.externals.clone(),
         directories.actions(),
-        directories.work.join(name),
+        pipeline,
         workspace.clone(),
         directories.github_workflow(),
     ];
@@ -350,6 +355,19 @@ pub fn check_workspace_empty(workspace: &Path) -> Result<(), PrepareError> {
             workspace.display()
         ))),
     }
+}
+
+/// Removes `path` when it is a link; its target stays.
+fn unlink(path: &Path) -> Result<(), PrepareError> {
+    if !fs::symlink_metadata(path).is_ok_and(|meta| meta.is_symlink()) {
+        return Ok(());
+    }
+    modes::remove_file(path).map_err(|error| {
+        PrepareError::Directory(format!(
+            "Cannot remove the link '{}': {error}",
+            path.display()
+        ))
+    })
 }
 
 /// Makes the directory and its parents, kept when they are there.
