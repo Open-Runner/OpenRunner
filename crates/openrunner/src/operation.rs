@@ -9,6 +9,7 @@ use std::io;
 use std::rc::Rc;
 use std::time::Duration;
 
+use openrunner_protocol::gitea::GiteaError;
 use openrunner_protocol::github::{Api, RequestError, Secret};
 use openrunner_protocol::http::HttpError;
 use openrunner_protocol::pipelines::AgentError;
@@ -785,10 +786,12 @@ fn addition_code(error: &ConfigureError) -> &'static str {
 fn removal_code(error: &RemoveError) -> &'static str {
     match error {
         RemoveError::Request(error) => request_code(error),
-        RemoveError::Url(_)
-        | RemoveError::NoGitHubUrl(_)
-        | RemoveError::OnGitea(_)
-        | RemoveError::Registration(_) => "broken_registration",
+        RemoveError::Gitea(GiteaError::Http(error)) => http_code(error),
+        RemoveError::Gitea(_) => "github_failed",
+        RemoveError::NoAccessToken(_) => "token_refused",
+        RemoveError::Url(_) | RemoveError::NoGitHubUrl(_) | RemoveError::Registration(_) => {
+            "broken_registration"
+        }
         RemoveError::Io { .. } => "files_left",
         RemoveError::Store(error) => store_code(error),
         RemoveError::Prompt(_) | RemoveError::NoRegistration(_) | RemoveError::Several(_) => {
@@ -836,12 +839,17 @@ fn store_code(error: &StoreError) -> &'static str {
 /// way as an address that does not exist.
 fn request_code(error: &RequestError) -> &'static str {
     match error {
-        RequestError::Http(HttpError::Status { status, .. })
-            if matches!(status.as_u16(), 401 | 403 | 404) =>
-        {
+        RequestError::Http(error) => http_code(error),
+        _ => "github_failed",
+    }
+}
+
+fn http_code(error: &HttpError) -> &'static str {
+    match error {
+        HttpError::Status { status, .. } if matches!(status.as_u16(), 401 | 403 | 404) => {
             "token_refused"
         }
-        RequestError::Http(HttpError::Transport { .. }) => "github_unreachable",
+        HttpError::Transport { .. } => "github_unreachable",
         _ => "github_failed",
     }
 }

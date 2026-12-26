@@ -4,8 +4,8 @@
 
 use std::path::Path;
 
-use openrunner_protocol::gitea::{Gitea, Identity};
-use openrunner_protocol::gitea_admin::is_scope;
+use openrunner_protocol::gitea::{Gitea, GiteaError, Identity};
+use openrunner_protocol::gitea_admin::{Site, is_scope};
 use openrunner_protocol::github::Secret;
 use serde::{Deserialize, Serialize};
 
@@ -49,6 +49,19 @@ impl GiteaRegistration {
             Some(scope) => format!("{}/{scope}", self.server_url),
             None => self.server_url.clone(),
         }
+    }
+
+    /// The server and the scope of the registration.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the address of the server is refused.
+    pub fn site(&self) -> Result<Site, GiteaError> {
+        Ok(Site {
+            server: Gitea::new(&self.server_url)?,
+            server_url: self.server_url.clone(),
+            scope: self.scope.clone(),
+        })
     }
 }
 

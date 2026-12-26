@@ -14,6 +14,7 @@ use wiremock::matchers::{body_json, header, method, path, query_param};
 use wiremock::{Mock, ResponseTemplate};
 
 use super::*;
+use crate::gitea_registration::GiteaRegistration;
 use crate::gitea_registration::tests::gitea_registration;
 use crate::test_files::{PermissionsExt, set_mode};
 
@@ -152,12 +153,20 @@ pub(crate) fn registration(data: &Path, name: &str, settings: &Value) -> PathBuf
     dir
 }
 
-/// The directory of a registration on a Gitea server.
-fn on_gitea(data: &Path) -> PathBuf {
+/// The directory of a registration for a repository on the Gitea server
+/// `tls`.
+fn on_gitea(tls: &TlsMock, data: &Path) -> PathBuf {
+    let registration = GiteaRegistration {
+        server_url: tls.url("").trim_end_matches('/').to_owned(),
+        ..gitea_registration()
+    };
     let store = Registrations::new(data);
     let staging = store.prepare("on-gitea", false).unwrap();
-    staging.commit_gitea(&gitea_registration()).unwrap()
+    staging.commit_gitea(&registration).unwrap()
 }
+
+/// The deletion of that registration.
+const GITEA_DELETE: &str = "/api/v1/repos/example/web/actions/runners/7";
 
 pub(crate) fn settings(runner_admin: bool) -> Value {
     let mut settings = json!({
@@ -457,7 +466,7 @@ async fn local_deletes_only_the_files() {
 async fn local_deletes_the_file_of_a_registration_on_gitea() {
     let tls = TlsMock::start().await;
     let data = tempfile::tempdir().unwrap();
-    let dir = on_gitea(data.path());
+    let dir = on_gitea(&tls, data.path());
     let (remove, console) = remover(&tls, data.path(), &[], &["local"], &[]);
     run(remove).await.unwrap();
     assert_eq!(calls(&tls).await, Vec::<String>::new());
@@ -466,13 +475,40 @@ async fn local_deletes_the_file_of_a_registration_on_gitea() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn a_registration_on_gitea_is_not_removed_through_github() {
+async fn a_registration_on_gitea_is_deleted_there_then_here() {
+    let tls = TlsMock::start().await;
+    mount(&tls, "DELETE", GITEA_DELETE, ResponseTemplate::new(204)).await;
+    let data = tempfile::tempdir().unwrap();
+    let dir = on_gitea(&tls, data.path());
+    let (remove, console) = remover(&tls, data.path(), &[("pat", "access-value")], &[], &[]);
+    run(remove).await.unwrap();
+    assert_eq!(calls(&tls).await, [format!("DELETE {GITEA_DELETE}")]);
+    assert!(!dir.exists());
+    assert!(!console.output().contains("access-value"));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_registration_on_gitea_stays_when_the_server_does_not_delete_it() {
+    let tls = TlsMock::start().await;
+    mount(&tls, "DELETE", GITEA_DELETE, ResponseTemplate::new(404)).await;
+    let data = tempfile::tempdir().unwrap();
+    let dir = on_gitea(&tls, data.path());
+    let (remove, _) = remover(&tls, data.path(), &[("pat", "access-value")], &[], &[]);
+    let error = run(remove).await.unwrap_err();
+    assert!(matches!(error, RemoveError::Gitea(_)), "{error}");
+    assert!(dir.join(".gitea").exists());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn without_an_access_token_a_registration_on_gitea_stays() {
     let tls = TlsMock::start().await;
     let data = tempfile::tempdir().unwrap();
-    let dir = on_gitea(data.path());
+    let dir = on_gitea(&tls, data.path());
     let (remove, _) = remover(&tls, data.path(), &[("token", REMOVE_TOKEN)], &[], &[]);
     let error = run(remove).await.unwrap_err();
-    assert!(matches!(error, RemoveError::OnGitea(_)), "{error}");
+    assert!(matches!(error, RemoveError::NoAccessToken(_)), "{error}");
+    let text = error.to_string();
+    assert!(text.contains("--pat") && text.contains("--local"), "{text}");
     assert_eq!(calls(&tls).await, Vec::<String>::new());
     assert!(dir.join(".gitea").exists());
 }

@@ -227,6 +227,10 @@ impl<T: Terminal> ConfigureGitea<T> {
         }
     }
 
+    async fn delete(&self, old: &GiteaRegistration, pat: &Secret) -> Result<(), GiteaError> {
+        old.site()?.delete_runner(&self.client, pat, old.id).await
+    }
+
     /// Deletes `replaced` on its server. The new registration holds already,
     /// so a failure is only told.
     async fn delete_replaced(
@@ -240,17 +244,10 @@ impl<T: Terminal> ConfigureGitea<T> {
             Some(_) if replaced.server_url != site.server_url => {
                 "it is on another server".to_owned()
             }
-            Some(pat) => {
-                let site = Site {
-                    scope: replaced.scope.clone(),
-                    ..site.clone()
-                };
-                let pat = Secret::new(pat);
-                match site.delete_runner(&self.client, &pat, replaced.id).await {
-                    Ok(()) => return self.command.write_success("Old runner removed"),
-                    Err(error) => error.to_string(),
-                }
-            }
+            Some(pat) => match self.delete(replaced, &Secret::new(pat)).await {
+                Ok(()) => return self.command.write_success("Old runner removed"),
+                Err(error) => error.to_string(),
+            },
         };
         self.command.write_error(&format!(
             "The old runner {} (id {}) stays on {}: {reason}; delete it in the settings of the server",

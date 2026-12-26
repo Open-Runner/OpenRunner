@@ -9,6 +9,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
+use openrunner_protocol::gitea::GiteaError;
 use openrunner_protocol::github::{
     Api, GitHubUrl, RequestError, RunnerEvent, Secret, TokenKind, UrlError,
 };
@@ -49,10 +50,13 @@ pub enum RemoveError {
         "{0} has no gitHubUrl, so the runner cannot be removed from the server; pass --local to remove only its files"
     )]
     NoGitHubUrl(PathBuf),
+    #[error(transparent)]
+    Gitea(#[from] GiteaError),
+    /// Nothing but an access token deletes a registration on a Gitea server.
     #[error(
-        "{0} is a registration on a Gitea server; pass --local to remove only its files, and delete it in the settings of the server"
+        "the registration on {0} needs --pat with an access token to be removed from the server; or pass --local to remove only its files, and delete it in the settings of the server"
     )]
-    OnGitea(PathBuf),
+    NoAccessToken(String),
     #[error("{path}: {source}")]
     Io { path: PathBuf, source: io::Error },
 }
@@ -89,7 +93,7 @@ impl<T: Terminal> Remove<T> {
             return self.delete_local(&dir);
         }
         self.command.write_section("Runner removal")?;
-        if let Err(error) = self.unconfigure(&dir).await {
+        if let Err(error) = self.remove_everywhere(&dir).await {
             self.command
                 .write_error(&format!("Failed: {SERVER_ACTION}"))?;
             return Err(error);
@@ -110,9 +114,17 @@ impl<T: Terminal> Remove<T> {
         }
     }
 
-    /// The removal, without a service step.
+    /// The removal on the server and then here.
+    async fn remove_everywhere(&mut self, dir: &Path) -> Result<(), RemoveError> {
+        if gitea_registration::is_in(dir)? {
+            self.remove_from_gitea(dir).await?;
+            return self.delete_local(dir);
+        }
+        self.unconfigure(dir).await
+    }
+
+    /// The removal of a registration on GitHub, without a service step.
     async fn unconfigure(&mut self, dir: &Path) -> Result<(), RemoveError> {
-        check_on_github(dir)?;
         let (configured, has_credentials) = presence(dir)?;
         if configured && has_credentials {
             let settings = RegistrationDir::new(dir).load_settings()?;
@@ -125,6 +137,17 @@ impl<T: Terminal> Remove<T> {
             )?;
         }
         self.delete_local(dir)
+    }
+
+    async fn remove_from_gitea(&mut self, dir: &Path) -> Result<(), RemoveError> {
+        let registration = gitea_registration::load(dir)?;
+        let Some(pat) = self.command.get_pat() else {
+            return Err(RemoveError::NoAccessToken(registration.url()));
+        };
+        let (site, pat) = (registration.site()?, Secret::new(pat));
+        site.delete_runner(&self.client, &pat, registration.id)
+            .await?;
+        Ok(self.command.write_success("Runner removed successfully")?)
     }
 
     async fn remove_from_server(
@@ -197,14 +220,6 @@ impl<T: Terminal> Remove<T> {
             Ok(())
         })
     }
-}
-
-/// Fails for a registration on a Gitea server.
-fn check_on_github(dir: &Path) -> Result<(), RemoveError> {
-    if gitea_registration::is_in(dir)? {
-        return Err(RemoveError::OnGitea(dir.to_path_buf()));
-    }
-    Ok(())
 }
 
 /// What [`delete_local_config`] did with one file.
