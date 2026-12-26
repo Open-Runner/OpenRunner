@@ -23,7 +23,7 @@ const TOKEN_VARIABLES: [&str; 2] = ["system.accessToken", "system.github.token"]
 /// The variable with the token of the job.
 pub(crate) const GITHUB_TOKEN: &str = "system.github.token";
 const GITHUB_JOB: &str = "system.github.job";
-const RUNNER_ENVIRONMENT: &str = "system.runnerEnvironment";
+pub(crate) const RUNNER_ENVIRONMENT: &str = "system.runnerEnvironment";
 const HOST_WORKSPACE: &str = "host-workspace";
 
 /// The `github` keys a step gets as `GITHUB_` variables.
@@ -108,6 +108,8 @@ impl StepResult {
 #[derive(Clone)]
 pub struct JobContexts {
     values: Pairs,
+    /// `github` is also there as `gitea`.
+    gitea: bool,
     /// How the names of `env` compare.
     names: EnvNames,
     /// The names of the `env` values that come from the step itself.
@@ -153,6 +155,7 @@ impl JobContexts {
         set_pair(&mut values, "env", Some(empty_env(names)), false);
         let mut contexts = Self {
             values,
+            gitea: body.gitea,
             names,
             step_env: Vec::new(),
         };
@@ -372,11 +375,10 @@ impl JobContexts {
     /// The contexts as templates read them.
     #[must_use]
     pub fn contexts(&self) -> Contexts<'_> {
-        Contexts::new(
-            self.values
-                .iter()
-                .map(|(name, value)| (name.as_str(), value.as_ref())),
-        )
+        let own = self.values.iter();
+        let own = own.map(|(name, value)| (name.as_str(), value.as_ref()));
+        let second = self.gitea.then(|| ("gitea", self.get("github")));
+        Contexts::new(own.chain(second))
     }
 
     /// The value of the context `name`.
@@ -407,6 +409,9 @@ impl JobContexts {
             };
             if eq_ignore_case(name, "github") {
                 variables.extend(pairs.iter().filter_map(github_variable));
+                if self.gitea {
+                    variables.extend(gitea_variables(&variables));
+                }
             } else if eq_ignore_case(name, "runner") {
                 variables.extend(pairs.iter().filter_map(runner_variable));
             }
@@ -739,6 +744,15 @@ fn github_variable((key, value): &(String, Option<ContextData>)) -> Option<(Stri
         _ => return None,
     };
     Some((format!("GITHUB_{}", upper_invariant(key)), text))
+}
+
+/// `GITEA_<KEY>` for each `GITHUB_<KEY>` of `variables`.
+fn gitea_variables(variables: &[(String, String)]) -> Vec<(String, String)> {
+    let second = |(name, value): &(String, String)| {
+        let key = name.strip_prefix("GITHUB_")?;
+        Some((format!("GITEA_{key}"), value.clone()))
+    };
+    variables.iter().filter_map(second).collect()
 }
 
 /// `RUNNER_<KEY>` for a string value.

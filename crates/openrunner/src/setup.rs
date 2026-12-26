@@ -73,6 +73,8 @@ const RUNNER_GROUP_NAME: &str = "system.runnerGroupName";
 const TOKEN_PERMISSIONS: &str = "system.github.token.permissions";
 const CACHE_MODE: &str = "actions_cache_mode";
 const SEND_JOB_LEVEL_ANNOTATIONS: &str = "actions_send_job_level_annotations";
+/// Allows `entrypoint` and `command` for a service container.
+pub(crate) const SERVICE_COMMAND: &str = "actions_service_container_command";
 /// `false` keeps the processes a job left running.
 const PROCESS_CLEAN: &str = "process.clean";
 /// The name of the `SystemVssConnection` endpoint.
@@ -1105,8 +1107,7 @@ fn apply_service_containers<S: Sender>(
     prepared: &mut Prepared,
     limits: Option<&ResourceLimits>,
 ) -> Result<(), PrepareStepError> {
-    let allow_command =
-        variable(body, "actions_service_container_command").is_some_and(contexts::is_true);
+    let allow_command = variable(body, SERVICE_COMMAND).is_some_and(contexts::is_true);
     let specs = traced(timeline, step_log, |log| {
         evaluate_service_specs(body, contexts, allow_command, log.trace())
     })??;

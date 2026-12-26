@@ -156,8 +156,30 @@ fn the_arguments_of_a_service_stay_apart() {
     let command = service(0).command.as_deref().unwrap();
     let arguments = ["-c", "a b", "say \"hi\"", "end\\", ""];
     assert_eq!(split_arguments(command), arguments);
-    assert_eq!(service(1).command.as_deref(), Some("--save 1"));
+    let command = service(1).command.as_deref().unwrap();
+    assert_eq!(split_arguments(command), ["--save", "1"]);
     assert_eq!(service(1).entrypoint.as_deref(), Some("run"));
+}
+
+/// The quoting rules of a POSIX shell (section 2.2), without expansions.
+#[test]
+fn the_command_of_a_service_is_split_like_a_shell_command() {
+    for (command, expected) in [
+        ("  a\tb \n c ", vec!["a", "b", "c"]),
+        ("--save '' x", vec!["--save", "", "x"]),
+        ("'a b'c\"d e\"", vec!["a bcd e"]),
+        (r"'a\b' a\ b \'", vec![r"a\b", "a b", "'"]),
+        (r#""\"q\" \$x \n""#, vec![r#""q" $x \n"#]),
+        ("a\\\nb \"c\\\nd\"", vec!["ab", "cd"]),
+        ("$HOME *", vec!["$HOME", "*"]),
+    ] {
+        assert_eq!(words(command).unwrap(), expected, "{command:?}");
+    }
+    for command in ["'a", "\"a", "a\\", "\"a\\"] {
+        assert_eq!(words(command), None, "{command:?}");
+    }
+    let result = job("services: {db: {image: x, command: \"it's\"}}\nsteps: []");
+    assert!(matches!(result, Err(JobError::Command(id)) if id == "db"));
 }
 
 #[test]
@@ -233,7 +255,7 @@ fn a_cmd_that_cannot_be_kept_apart_is_refused() {
             "services: {{db: {{image: x, cmd: {cmd}}}}}\nsteps: []"
         ));
         assert!(
-            matches!(result, Err(JobError::Command(id)) if id == "db"),
+            matches!(result, Err(JobError::List(id)) if id == "db"),
             "{cmd}"
         );
     }

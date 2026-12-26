@@ -30,9 +30,9 @@ use crate::script::{
 use crate::setup::JobSettings;
 
 const NODE_DISABLE_MAGLEV: &str = "ACTIONS_RUNNER_DISABLE_NODE_MAGLEV";
-const PIPELINES_URL: &str = "PipelinesServiceUrl";
+pub(crate) const PIPELINES_URL: &str = "PipelinesServiceUrl";
 const CACHE_URL: &str = "CacheServerUrl";
-const RESULTS_URL: &str = "ResultsServiceUrl";
+pub(crate) const RESULTS_URL: &str = "ResultsServiceUrl";
 const ACCESS_TOKEN: &str = "AccessToken";
 const CACHE_SERVICE_V2: &str = "actions_uses_cache_service_v2";
 const CACHE_MODE: &str = "actions_cache_mode";

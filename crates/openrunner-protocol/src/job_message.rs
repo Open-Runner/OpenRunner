@@ -149,6 +149,9 @@ pub struct Endpoint {
 /// The parts of the job message a job run reads.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct JobBody {
+    /// The job comes from a Gitea server: the `github` context has the
+    /// second name `gitea`, and each `GITHUB_` variable of it a `GITEA_` one.
+    pub gitea: bool,
     pub steps: Vec<Step>,
     pub variables: Vec<(String, VariableValue)>,
     pub mask: Vec<MaskHint>,

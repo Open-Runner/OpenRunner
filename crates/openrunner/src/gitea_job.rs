@@ -1,10 +1,12 @@
 //! Turns the workflow that a Gitea server sends as a task into the job body
 //! that the steps run from.
 
+use std::str::Chars;
+
 use openrunner_protocol::guid::{RandomError, new_guid};
 use openrunner_protocol::job_message::{JobBody, Step, StepReference, Token, TokenValue};
 use openrunner_template::{
-    ManifestError, WorkflowJob, WorkflowStep, WorkflowStepKind, parse_workflow_job,
+    DispatchInput, ManifestError, WorkflowJob, WorkflowStep, WorkflowStepKind, parse_workflow_job,
 };
 use openrunner_worker::containers::escape;
 
@@ -13,6 +15,9 @@ use crate::self_repository;
 /// A task as a job. What is not part of a job body is beside it.
 #[derive(Clone, Debug, PartialEq)]
 pub struct GiteaJob {
+    /// The name of the workflow, if it has one.
+    pub workflow: Option<String>,
+    pub dispatch_inputs: Vec<DispatchInput>,
     /// The key of the job in its workflow.
     pub id: String,
     pub name: Token,
@@ -38,7 +43,11 @@ pub enum JobError {
     #[error("'uses: {0}' names an action by the address of its server, which is not supported")]
     Address(String),
     #[error("the 'cmd' of the service '{0}' has to be a list of texts without expressions")]
+    List(String),
+    #[error("the 'command' of the service '{0}' has a quote or a '\\' without an end")]
     Command(String),
+    #[error("the matrix of the job is not one combination, which the server has to choose")]
+    Matrix,
     #[error(transparent)]
     Random(#[from] RandomError),
 }
@@ -51,6 +60,8 @@ pub enum JobError {
 /// what a job body cannot hold.
 pub fn translate(yaml: &str) -> Result<GiteaJob, JobError> {
     let WorkflowJob {
+        workflow,
+        dispatch_inputs,
         id,
         name,
         condition,
@@ -75,6 +86,8 @@ pub fn translate(yaml: &str) -> Result<GiteaJob, JobError> {
         ..JobBody::default()
     };
     Ok(GiteaJob {
+        workflow,
+        dispatch_inputs,
         id,
         name,
         condition,
@@ -165,8 +178,8 @@ fn leaves(path: &str) -> bool {
     path.split(['/', '\\']).any(|part| part == "..")
 }
 
-/// The services with the list `cmd` of each as its `command`, which is one
-/// text; `cmd` wins over a `command` beside it.
+/// The services with one `command` text each, in which every argument is
+/// quoted. The list `cmd` wins over a `command` beside it.
 fn with_commands(mut services: Token) -> Result<Token, JobError> {
     let TokenValue::Mapping(members) = &mut services.value else {
         return Ok(services);
@@ -175,30 +188,94 @@ fn with_commands(mut services: Token) -> Result<Token, JobError> {
         let TokenValue::Mapping(fields) = &mut service.value else {
             continue;
         };
-        let Some(at) = fields.iter().position(|(key, _)| is(key, "cmd")) else {
-            continue;
+        let mut take = |name: &str| {
+            let at = fields.iter().position(|(key, _)| is(key, name))?;
+            Some(fields.remove(at).1)
         };
-        let (_, cmd) = fields.remove(at);
-        let command = command(&cmd).ok_or_else(|| JobError::Command(text(id).to_owned()))?;
-        if !command.is_empty() {
-            fields.retain(|(key, _)| !is(key, "command"));
-            fields.push((literal("command"), literal(&command)));
-        }
+        let (cmd, command) = (take("cmd"), take("command"));
+        let refused = |error: fn(String) -> JobError| error(text(id).to_owned());
+        let list = cmd.map(|cmd| list(&cmd).ok_or_else(|| refused(JobError::List)));
+        let command = match (list.transpose()?, command) {
+            (Some(list), _) if !list.is_empty() => literal(&list),
+            (
+                _,
+                Some(Token {
+                    value: TokenValue::String(command),
+                    ..
+                }),
+            ) => {
+                let words = words(&command).ok_or_else(|| refused(JobError::Command))?;
+                literal(&quoted(&words))
+            }
+            (_, Some(command)) => command,
+            (_, None) => continue,
+        };
+        fields.push((literal("command"), command));
     }
     Ok(services)
 }
 
 /// The arguments in the list `cmd` as one text; none when one is not a plain
 /// text.
-fn command(cmd: &Token) -> Option<String> {
+fn list(cmd: &Token) -> Option<String> {
     let TokenValue::Sequence(items) = &cmd.value else {
         return None;
     };
-    let quoted = items.iter().map(|item| match &item.value {
-        TokenValue::String(text) => Some(escape(text)),
+    let texts = items.iter().map(|item| match &item.value {
+        TokenValue::String(text) => Some(text.clone()),
         _ => None,
     });
-    Some(quoted.collect::<Option<Vec<_>>>()?.join(" "))
+    Some(quoted(&texts.collect::<Option<Vec<_>>>()?))
+}
+
+fn quoted(arguments: &[String]) -> String {
+    let quoted: Vec<String> = arguments.iter().map(|text| escape(text)).collect();
+    quoted.join(" ")
+}
+
+/// The words of `text` by the quoting rules of a shell, without any
+/// expansion; none when a quote or a backslash has no end.
+fn words(text: &str) -> Option<Vec<String>> {
+    let mut words = Vec::new();
+    let mut word: Option<String> = None;
+    let mut rest = text.chars();
+    while let Some(c) = rest.next() {
+        match c {
+            ' ' | '\t' | '\n' => words.extend(word.take()),
+            '\'' => {
+                let word = word.get_or_insert_default();
+                loop {
+                    match rest.next()? {
+                        '\'' => break,
+                        c => word.push(c),
+                    }
+                }
+            }
+            '"' => double_quoted(&mut rest, word.get_or_insert_default())?,
+            '\\' => match rest.next()? {
+                '\n' => {}
+                c => word.get_or_insert_default().push(c),
+            },
+            c => word.get_or_insert_default().push(c),
+        }
+    }
+    words.extend(word);
+    Some(words)
+}
+
+/// Adds the text up to the closing `"` to `word`.
+fn double_quoted(rest: &mut Chars<'_>, word: &mut String) -> Option<()> {
+    loop {
+        match rest.next()? {
+            '"' => return Some(()),
+            '\\' => match rest.next()? {
+                '\n' => {}
+                c @ ('$' | '`' | '"' | '\\') => word.push(c),
+                c => word.extend(['\\', c]),
+            },
+            c => word.push(c),
+        }
+    }
 }
 
 fn is(key: &Token, name: &str) -> bool {

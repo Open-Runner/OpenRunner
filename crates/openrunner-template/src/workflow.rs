@@ -48,9 +48,21 @@ const SERVICE_KEYS: &[&str] = &["entrypoint", "command", "cmd"];
 /// The condition of a job or a step that names none.
 const SUCCESS: &str = "success()";
 
+/// An input that a person gives when they start the workflow by hand.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct DispatchInput {
+    pub name: String,
+    pub is_boolean: bool,
+    /// The default as it is written; empty when there is none.
+    pub default: String,
+}
+
 /// The job of a workflow.
 #[derive(Clone, Debug, PartialEq)]
 pub struct WorkflowJob {
+    /// The name of the workflow, if it has one.
+    pub workflow: Option<String>,
+    pub dispatch_inputs: Vec<DispatchInput>,
     /// The key of the job below `jobs`.
     pub id: String,
     /// The name; the id when the job has none.
@@ -115,13 +127,27 @@ pub fn parse_workflow_job(yaml: &str) -> Result<WorkflowJob, ManifestError> {
             "the job '{id}' calls another workflow, which the server has to do"
         )));
     }
+    let own = own_parts(id, &job)?;
+    Ok(WorkflowJob {
+        strategy: strategy(yaml)?,
+        ..with_workflow(own, &workflow, &job)?
+    })
+}
+
+/// `own` with what the job has from the workflow around it.
+fn with_workflow(
+    own: WorkflowJob,
+    workflow: &Fields<'_>,
+    job: &Fields<'_>,
+) -> Result<WorkflowJob, ManifestError> {
     let env = [workflow.get("env"), job.get("env")];
     let env = env.into_iter().flatten().map(|env| pairs(env, "env"));
     Ok(WorkflowJob {
+        workflow: workflow.text("name")?,
+        dispatch_inputs: dispatch_inputs(workflow.get("on"))?,
         env: env.collect::<Result<_, _>>()?,
         defaults_run: defaults_run(workflow.get("defaults"), job.get("defaults"))?,
-        strategy: strategy(yaml)?,
-        ..own_parts(id, &job)?
+        ..own
     })
 }
 
@@ -140,6 +166,8 @@ fn reading(as_written: bool) -> Reading {
 fn own_parts(id: String, job: &Fields<'_>) -> Result<WorkflowJob, ManifestError> {
     let outputs = job.get("outputs");
     Ok(WorkflowJob {
+        workflow: None,
+        dispatch_inputs: Vec::new(),
         name: match job.get("name") {
             Some(name) => parse_string_token(name, VALUE, false, "name")?,
             None => Token::new(TokenValue::String(id.clone())),
@@ -181,6 +209,42 @@ impl<'a> Fields<'a> {
         let found = fields.find(|(key, _)| key == name).map(|(_, value)| *value);
         found.filter(|value| value.value != TokenValue::Null)
     }
+
+    /// The text of the member `name`, as it is written.
+    fn text(&self, name: &str) -> Result<Option<String>, ManifestError> {
+        self.get(name)
+            .map(|value| coerce_literal_to_string(&value.value, name))
+            .transpose()
+    }
+}
+
+/// The inputs of `workflow_dispatch` in the triggers `on`.
+fn dispatch_inputs(on: Option<&Token>) -> Result<Vec<DispatchInput>, ManifestError> {
+    let member = |token: Option<&Token>, name: &str| match token {
+        Some(token) if matches!(token.value, TokenValue::Mapping(_)) => {
+            Ok(Fields::of(token, name)?.get(name).cloned())
+        }
+        _ => Ok::<_, ManifestError>(None),
+    };
+    let dispatch = member(on, "workflow_dispatch")?;
+    let Some(inputs) = member(dispatch.as_ref(), "inputs")? else {
+        return Ok(Vec::new());
+    };
+    let inputs = Fields::of(&inputs, "inputs")?.0;
+    let read = |(name, input)| dispatch_input(name, input);
+    inputs.into_iter().map(read).collect()
+}
+
+fn dispatch_input(name: String, input: &Token) -> Result<DispatchInput, ManifestError> {
+    let fields = match input.value {
+        TokenValue::Null => Fields(Vec::new()),
+        _ => Fields::of(input, &name)?,
+    };
+    Ok(DispatchInput {
+        name,
+        is_boolean: fields.text("type")?.as_deref() == Some("boolean"),
+        default: fields.text("default")?.unwrap_or_default(),
+    })
 }
 
 fn only_job(jobs: Option<&Token>) -> Result<(String, &Token), ManifestError> {

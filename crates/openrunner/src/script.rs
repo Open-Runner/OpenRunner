@@ -63,9 +63,11 @@ const FILE_COMMAND_FILES: [(&str, &str); 7] = [
 ];
 
 /// The endpoint that names the id token service.
-const SYSTEM_CONNECTION: &str = "SystemVssConnection";
-const ID_TOKEN_URL: &str = "GenerateIdTokenUrl";
-const ACCESS_TOKEN: &str = "AccessToken";
+pub(crate) const SYSTEM_CONNECTION: &str = "SystemVssConnection";
+pub(crate) const ID_TOKEN_URL: &str = "GenerateIdTokenUrl";
+/// The token for the id token service, when it is not the access token.
+pub(crate) const ID_TOKEN_ACCESS: &str = "IdTokenAccess";
+pub(crate) const ACCESS_TOKEN: &str = "AccessToken";
 /// The job variable that turns `ACTIONS_ORCHESTRATION_ID` on.
 const ORCHESTRATION_FLAG: &str = "actions_set_orchestration_id_env_for_actions";
 const ORCHESTRATION_ID: &str = "system.orchestrationId";
@@ -1579,10 +1581,12 @@ pub(crate) fn id_token(body: &JobBody, env: &mut Vec<(String, String)>) -> Resul
     let Some(url) = url else {
         return Ok(());
     };
-    let token = connection
-        .parameters
-        .iter()
-        .find(|(key, _)| key.eq_ignore_ascii_case(ACCESS_TOKEN))
+    let parameter = |name: &str| {
+        let mut parameters = connection.parameters.iter();
+        parameters.find(|(key, _)| key.eq_ignore_ascii_case(name))
+    };
+    let token = parameter(ID_TOKEN_ACCESS)
+        .or_else(|| parameter(ACCESS_TOKEN))
         .map(|(_, token)| token.expose())
         .ok_or_else(|| {
             error(&format!(
