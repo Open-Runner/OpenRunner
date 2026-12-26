@@ -63,6 +63,8 @@ pub struct WorkflowJob {
     /// The name of the workflow, if it has one.
     pub workflow: Option<String>,
     pub dispatch_inputs: Vec<DispatchInput>,
+    /// The names in `runs-on`: the labels, then the group.
+    pub runs_on: Vec<String>,
     /// The key of the job below `jobs`.
     pub id: String,
     /// The name; the id when the job has none.
@@ -130,6 +132,7 @@ pub fn parse_workflow_job(yaml: &str) -> Result<WorkflowJob, ManifestError> {
     let own = own_parts(id, &job)?;
     Ok(WorkflowJob {
         strategy: strategy(yaml)?,
+        runs_on: runs_on(job.get("runs-on"))?,
         ..with_workflow(own, &workflow, &job)?
     })
 }
@@ -168,6 +171,7 @@ fn own_parts(id: String, job: &Fields<'_>) -> Result<WorkflowJob, ManifestError>
     Ok(WorkflowJob {
         workflow: None,
         dispatch_inputs: Vec::new(),
+        runs_on: Vec::new(),
         name: match job.get("name") {
             Some(name) => parse_string_token(name, VALUE, false, "name")?,
             None => Token::new(TokenValue::String(id.clone())),
@@ -215,6 +219,28 @@ impl<'a> Fields<'a> {
         self.get(name)
             .map(|value| coerce_literal_to_string(&value.value, name))
             .transpose()
+    }
+}
+
+fn runs_on(token: Option<&Token>) -> Result<Vec<String>, ManifestError> {
+    let Some(token) = token else {
+        return Ok(Vec::new());
+    };
+    if !matches!(token.value, TokenValue::Mapping(_)) {
+        return names(token);
+    }
+    let fields = Fields::of(token, "runs-on")?;
+    let mut found = fields.get("labels").map_or(Ok(Vec::new()), names)?;
+    found.extend(fields.text("group")?);
+    Ok(found)
+}
+
+/// One name or a list of names.
+fn names(token: &Token) -> Result<Vec<String>, ManifestError> {
+    let name = |token: &Token| coerce_literal_to_string(&token.value, "runs-on");
+    match &token.value {
+        TokenValue::Sequence(items) => items.iter().map(name).collect(),
+        _ => Ok(vec![name(token)?]),
     }
 }
 

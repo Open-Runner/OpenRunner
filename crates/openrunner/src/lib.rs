@@ -38,6 +38,7 @@ pub mod git_programs;
 pub mod gitea_contexts;
 pub mod gitea_job;
 pub mod gitea_labels;
+pub mod gitea_place;
 pub mod gitea_registration;
 pub mod gitea_serve;
 pub mod github_app;

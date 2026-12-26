@@ -18,6 +18,8 @@ pub struct GiteaJob {
     /// The name of the workflow, if it has one.
     pub workflow: Option<String>,
     pub dispatch_inputs: Vec<DispatchInput>,
+    /// The names in `runs-on`.
+    pub runs_on: Vec<String>,
     /// The key of the job in its workflow.
     pub id: String,
     pub name: Token,
@@ -62,6 +64,7 @@ pub fn translate(yaml: &str) -> Result<GiteaJob, JobError> {
     let WorkflowJob {
         workflow,
         dispatch_inputs,
+        runs_on,
         id,
         name,
         condition,
@@ -88,6 +91,7 @@ pub fn translate(yaml: &str) -> Result<GiteaJob, JobError> {
     Ok(GiteaJob {
         workflow,
         dispatch_inputs,
+        runs_on,
         id,
         name,
         condition,

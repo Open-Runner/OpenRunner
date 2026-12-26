@@ -165,6 +165,11 @@ pub(crate) async fn ask_docker(
     Ok((docker, output))
 }
 
+/// Whether a docker engine answers within `limit`.
+pub(crate) async fn has_engine(env: &[(String, String)], limit: Duration) -> bool {
+    ask_docker(env, ENGINE_VERSION, limit).await.is_ok()
+}
+
 fn no_answer(asked: &str, limit: Duration) -> String {
     let seconds = limit.as_secs();
     format!("{asked} gave no answer within {seconds} seconds")
