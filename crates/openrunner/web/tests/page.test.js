@@ -9,7 +9,7 @@ import { LineReader, Outline, styled } from "../log_lines.js";
 import { markdown } from "../markdown.js";
 import { latest, told } from "../operation.js";
 import { requestOf } from "../registrations.js";
-import { placeOf } from "../jobs.js";
+import { aboutAll, ordered, placeOf } from "../jobs.js";
 import { changeOf, grouped, ownFields, refusedValue, risksOf, stateFor } from "../settings.js";
 import { aboutUpdate } from "../system.js";
 import { TEXTS, clock, elapsed } from "../texts.js";
@@ -450,6 +450,31 @@ test("a closed registration names the values of its own", () => {
     "extra_env",
   ]);
   assert.deepEqual(ownFields(none), []);
+});
+
+// One broken registration of a server with 36 must not need a search.
+test("the registrations with a problem and with a job come first", () => {
+  const many = Array.from({ length: 30 }, (_, i) => ({ name: `idle-${i}`, link: "connected" }));
+  const registrations = [
+    ...many,
+    { name: "busy", link: "connected", busy: true },
+    { name: "back", link: "reconnecting" },
+    { name: "retried", link: "disconnected", failure: "x" },
+    { name: "failed", link: "failed", failure: "x" },
+  ];
+  const { sorted, urgent } = ordered(registrations);
+  const names = sorted.map(({ name }) => name);
+  assert.deepEqual(names.slice(0, 5), ["retried", "failed", "back", "busy", "idle-0"]);
+  assert.equal(urgent, 4);
+  assert.equal(sorted.length, registrations.length);
+  assert.deepEqual(aboutAll(registrations).values, { count: 3, total: 34 });
+});
+
+test("only connected registrations are told to be connected", () => {
+  assert.equal(aboutAll([{ link: "connected" }]).about, "status.connected");
+  assert.equal(aboutAll([{ link: "connected" }, { link: "waiting" }]), null);
+  assert.equal(aboutAll([{ link: "starting" }]), null);
+  assert.equal(aboutAll([]), null);
 });
 
 test("a registration leads to its address on GitHub and nowhere else", () => {

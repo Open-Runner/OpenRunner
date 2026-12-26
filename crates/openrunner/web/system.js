@@ -3,11 +3,21 @@
 import { get, post, repeat } from "./api.js";
 import { ask } from "./ask.js";
 import { el, refresh, show } from "./dom.js";
-import { serviceFacts } from "./jobs.js";
+import { facts } from "./jobs.js";
 import { isRunning, latest, showResult } from "./operation.js";
-import { errorText, t } from "./texts.js";
+import { dateTime, errorText, t } from "./texts.js";
 
 const WAIT = 3000;
+
+/** What the service is and what it runs on. */
+function serviceFacts(status) {
+  return facts([
+    ["status.machine", status.machine],
+    ["status.version", status.version],
+    ["status.system", `${status.os} ${status.architecture}`],
+    ["status.started", dateTime(status.started_at)],
+  ]);
+}
 
 /** What the reader is told about a restart in this state of the service. */
 function aboutRestart(status) {

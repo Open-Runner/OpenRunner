@@ -9,6 +9,9 @@ const WAIT = 3000;
 /** The jobs that the status page shows. */
 const RECENT = 8;
 
+/** The registrations that the status page shows, and more only when they need a look. */
+const SHOWN = 10;
+
 /** The milliseconds that the icon of a running job takes for one turn. */
 const TURN = 1200;
 
@@ -146,20 +149,55 @@ export function facts(pairs) {
   );
 }
 
-/** What the service is and what it runs on. */
-export function serviceFacts(status) {
-  return facts([
-    ["status.machine", status.machine],
-    ["status.version", status.version],
-    ["status.system", `${status.os} ${status.architecture}`],
-    ["status.started", dateTime(status.started_at)],
-  ]);
+/** Whether a registration has lost GitHub or never reached it. */
+function hasProblem({ link }) {
+  return ["failed", "disconnected", "reconnecting"].includes(link);
+}
+
+/**
+ * The registrations with a problem first, the failed ones before the others,
+ * then the ones that run a job and then the rest, each in the order given.
+ * `urgent` is the number of those before the rest.
+ */
+export function ordered(registrations) {
+  const rank = (one) => {
+    if (one.failure || one.link === "failed") {
+      return 0;
+    }
+    if (hasProblem(one)) {
+      return 1;
+    }
+    return one.busy ? 2 : 3;
+  };
+  const sorted = registrations.toSorted((a, b) => rank(a) - rank(b));
+  return { sorted, urgent: sorted.filter((one) => rank(one) < 3).length };
+}
+
+/** What the reader is told about all `registrations`: the text and its values. */
+export function aboutAll(registrations) {
+  const total = registrations.length;
+  const count = registrations.filter(hasProblem).length;
+  if (count > 0) {
+    return { about: "status.problems", values: { count, total } };
+  }
+  const isFine = total > 0 && registrations.every(({ link }) => link === "connected");
+  return isFine ? { about: "status.connected", values: {} } : null;
 }
 
 function registrationList(registrations) {
-  return registrations.length === 0
-    ? el("p", { class: "empty" }, t("status.none"))
-    : el("ul", { class: "rows" }, ...registrations.map((one) => registrationRow(one)));
+  if (registrations.length === 0) {
+    const add = el("a", { class: "button primary", href: "#/registrations" }, t("registrations.add"));
+    return el("div", { class: "empty" }, el("p", {}, t("status.none")), add);
+  }
+  const { sorted, urgent } = ordered(registrations);
+  const shown = sorted.slice(0, Math.max(urgent, SHOWN));
+  const told = aboutAll(registrations);
+  return [
+    told && el("p", { class: "muted" }, t(told.about, told.values)),
+    el("ul", { class: "rows" }, ...shown.map((one) => registrationRow(one))),
+    shown.length < sorted.length &&
+      el("p", {}, el("a", { href: "#/registrations" }, t("status.all_registrations"))),
+  ];
 }
 
 /** Tells that there is a new version, and where it can be installed. */
@@ -168,7 +206,7 @@ function updateNotice({ new_version: version, restarting }) {
     return null;
   }
   const link = el("a", { href: "#/system" }, t("update.open"));
-  return el("p", { class: "notice" }, t("update.available", { version }), " ", link);
+  return el("p", { class: "notice news" }, t("update.available", { version }), " ", link);
 }
 
 export function statusView(root, signal) {
@@ -183,7 +221,6 @@ export function statusView(root, signal) {
       status.restarting && el("p", { class: "notice" }, t("restart.waiting")),
       status.hold && el("p", { class: "notice" }, t(`hold.${status.hold.reason}`, status.hold)),
       updateNotice(status),
-      serviceFacts(status),
       el("h2", {}, t("status.registrations")),
       registrationList(status.registrations),
       el("h2", {}, t("status.recent")),

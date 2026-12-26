@@ -301,6 +301,12 @@ input:not([type="checkbox"]) {
   background: var(--warn-panel);
 }
 
+/* Something new, which is no problem. */
+.notice.news {
+  border-color: var(--border);
+  background: var(--panel);
+}
+
 /* The login */
 
 .login-page {
@@ -403,6 +409,14 @@ input:not([type="checkbox"]) {
   border-radius: 6px;
   color: var(--muted);
   text-align: center;
+}
+
+.muted + .rows {
+  margin-top: 8px;
+}
+
+.empty .button {
+  margin-top: 12px;
 }
 
 .pager {
