@@ -214,6 +214,7 @@ where
             held.insert(name, added);
         };
         for one in served {
+            live.enter(&one.name, one.url());
             keep(&mut held, one.name.clone(), false);
         }
         let mut shutdown = self.service.signals.shutdown.clone();
@@ -331,7 +332,7 @@ where
         let signals = self.service.signals.retired_by(retired);
         let service = Rc::clone(&self.service);
         let name = served.name.clone();
-        self.live().enter(&name);
+        self.live().enter(&name, served.url());
         let task = self
             .tasks
             .spawn_local(async move { service.serve_one(served, signals, added).await })

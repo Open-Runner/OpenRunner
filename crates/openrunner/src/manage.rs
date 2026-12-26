@@ -32,6 +32,9 @@ pub struct RegistrationStatus {
     pub busy: bool,
     /// The running job in the history.
     pub job: Option<String>,
+    /// Its address on GitHub; a registration made for one job has none.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub url: Option<String>,
 }
 
 /// The GitHub App of the server.
@@ -431,6 +434,7 @@ impl Manager {
                 link: link_of(&seen),
                 name: seen.name,
                 busy: seen.busy,
+                url: seen.url,
             })
             .collect();
         Status {

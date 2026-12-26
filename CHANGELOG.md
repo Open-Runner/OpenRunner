@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+- The web interface shows the repository, organization or enterprise of each registration with a link to it. The MCP tool `get_status` gives the address too.
+
 ### Changed
 - The **Settings** page of the web interface groups the settings by topic. The values of each registration are closed until you open them, and the closed line names the values that the registration has of its own. The button that saves stays in sight.
 - The **Settings** page of the web interface shows the switches of a registration as "On" and "Off" instead of `true` and `false`.

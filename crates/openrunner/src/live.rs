@@ -45,6 +45,7 @@ impl Link {
 struct Entry {
     link: Link,
     busy: Option<watch::Receiver<bool>>,
+    url: Option<String>,
 }
 
 /// One registration as [`Live::registrations`] sees it.
@@ -54,6 +55,8 @@ pub struct Seen {
     pub link: Link,
     /// Whether a job runs.
     pub busy: bool,
+    /// Its address on GitHub, if it is known.
+    pub url: Option<String>,
 }
 
 /// The registrations of the process by name.
@@ -61,11 +64,13 @@ pub struct Seen {
 pub struct Live(RefCell<BTreeMap<String, Entry>>);
 
 impl Live {
-    /// Adds the registration `name`, or starts it again.
-    pub fn enter(&self, name: &str) {
-        self.0
-            .borrow_mut()
-            .insert(name.to_owned(), Entry::default());
+    /// Adds the registration `name` of the address `url`, or starts it again.
+    pub fn enter(&self, name: &str, url: Option<String>) {
+        let entry = Entry {
+            url,
+            ..Entry::default()
+        };
+        self.0.borrow_mut().insert(name.to_owned(), entry);
     }
 
     pub fn leave(&self, name: &str) {
@@ -95,6 +100,7 @@ impl Live {
                 name: name.clone(),
                 link: entry.link,
                 busy: entry.busy.as_ref().is_some_and(|busy| *busy.borrow()),
+                url: entry.url.clone(),
             })
             .collect()
     }

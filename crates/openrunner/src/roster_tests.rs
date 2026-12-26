@@ -588,6 +588,29 @@ async fn the_live_table_shows_what_each_registration_does() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn the_live_table_holds_the_address_of_each_registration() {
+    let tls = TlsMock::start().await;
+    let url = "https://github.com/octo-org/repo";
+    let of = |name, address: Option<&str>| {
+        let (name, mut registration) = broken(&tls, name);
+        registration.settings.github_url = address.map(str::to_owned);
+        (name, registration)
+    };
+    let registrations = vec![of("a", Some(url)), of("b", Some("")), of("c", None)];
+    follow(&tls, registrations, async |process| {
+        let failed = |(_, link, _): &(String, Link, bool)| *link == Link::Failed;
+        while process.seen().iter().filter(|one| failed(one)).count() < 3 {
+            tokio::time::sleep(Duration::from_millis(10)).await;
+        }
+        let seen = process.live.registrations().into_iter();
+        let urls: Vec<_> = seen.map(|seen| seen.url).collect();
+        assert_eq!(urls, [Some(url.to_owned()), None, None]);
+        process.shutdown.send_replace(true);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn a_one_time_registration_ends_the_process_after_its_job() {
     let tls = TlsMock::start().await;
     job_for(&tls, "a").await;

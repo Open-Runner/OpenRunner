@@ -88,6 +88,29 @@ function jobList(jobs) {
     : el("ul", { class: "rows" }, ...jobs.map(jobRow));
 }
 
+/**
+ * What the address `url` of a registration is called and where it leads, or
+ * null without an address. A text that is no address of a web page leads
+ * nowhere.
+ */
+export function placeOf(url) {
+  if (!url) {
+    return null;
+  }
+  const address = URL.canParse(url) ? new URL(url) : null;
+  if (address?.protocol !== "https:") {
+    return { text: url, href: null };
+  }
+  const path = address.pathname.replace(/^\/|\/$/g, "");
+  const host = address.host === "github.com" ? null : address.host;
+  return { text: [host, path].filter(Boolean).join("/") || address.host, href: address.href };
+}
+
+function placeLink(url) {
+  const place = placeOf(url);
+  return place && el(place.href ? "a" : "span", { href: place.href, rel: "noreferrer" }, place.text);
+}
+
 /** A registration and what it does, with `actions` at the end. */
 export function registrationRow(registration, ...actions) {
   const job = registration.job
@@ -100,7 +123,12 @@ export function registrationRow(registration, ...actions) {
     el(
       "div",
       { class: "job-main" },
-      el("strong", {}, registration.name),
+      el(
+        "div",
+        { class: "registration-name" },
+        el("strong", {}, registration.name),
+        placeLink(registration.url),
+      ),
       el("p", { class: "muted" }, t(`link.${registration.link}`)),
     ),
     registration.link === "connected" && el("span", { class: "muted" }, job),

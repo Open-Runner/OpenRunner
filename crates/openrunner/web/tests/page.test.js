@@ -9,6 +9,7 @@ import { LineReader, Outline, styled } from "../log_lines.js";
 import { markdown } from "../markdown.js";
 import { latest, told } from "../operation.js";
 import { requestOf } from "../registrations.js";
+import { placeOf } from "../jobs.js";
 import { changeOf, grouped, ownFields, refusedValue, risksOf, stateFor } from "../settings.js";
 import { aboutUpdate } from "../system.js";
 import { TEXTS, clock, elapsed } from "../texts.js";
@@ -449,6 +450,21 @@ test("a closed registration names the values of its own", () => {
     "extra_env",
   ]);
   assert.deepEqual(ownFields(none), []);
+});
+
+test("a registration leads to its address on GitHub and nowhere else", () => {
+  const url = "https://github.com/octo-org/repo";
+  assert.deepEqual(placeOf(url), { text: "octo-org/repo", href: url });
+  assert.deepEqual(placeOf("https://github.com/octo-org/"), {
+    text: "octo-org",
+    href: "https://github.com/octo-org/",
+  });
+  assert.equal(placeOf("https://octo.ghe.com/team/repo").text, "octo.ghe.com/team/repo");
+  assert.equal(placeOf(undefined), null);
+  assert.equal(placeOf(""), null);
+  for (const hostile of ["javascript:alert(1)", "data:text/html,x", "//evil.example", "x"]) {
+    assert.deepEqual(placeOf(hostile), { text: hostile, href: null });
+  }
 });
 
 // The server names the setting of the environment for a value of a

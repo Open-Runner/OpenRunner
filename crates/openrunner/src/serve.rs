@@ -118,6 +118,13 @@ impl Served {
             store: ConfigStore::Dir(dir),
         }
     }
+
+    /// Its address on GitHub; none when it cannot be read or has none.
+    #[must_use]
+    pub fn url(&self) -> Option<String> {
+        let settings = &self.registration.as_ref().ok()?.settings;
+        settings.github_url.clone().filter(|url| !url.is_empty())
+    }
 }
 
 /// The lines of one registration on the shared terminal, each with the

@@ -41,9 +41,9 @@ pub(crate) const TOOLS: [Tool; 14] = [
     Tool {
         name: "get_status",
         description: "Shows the service: its version, a newer version if one is known, whether it \
-                      can update and restart itself, and each registration with its link to GitHub \
-                      (\"starting\" while the service cleans up at its start and takes no job) \
-                      and the id of its running job.",
+                      can update and restart itself, and each registration with its address on GitHub, \
+                      its link to GitHub (\"starting\" while the service cleans up at its start \
+                      and takes no job) and the id of its running job.",
         reads: true,
         input: nothing,
     },

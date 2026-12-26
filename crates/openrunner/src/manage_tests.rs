@@ -45,6 +45,7 @@ fn status(seen: &[(&str, Link, bool)]) -> Status {
         link: *link,
         busy: *busy,
         job: None,
+        url: None,
     });
     Status {
         version: "1.0.0",

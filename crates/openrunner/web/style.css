@@ -380,6 +380,16 @@ input:not([type="checkbox"]) {
   font-weight: 600;
 }
 
+.registration-name {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 0 12px;
+}
+
+.registration-name a {
+  font-weight: 400;
+}
+
 .job-time {
   display: grid;
   justify-items: end;
