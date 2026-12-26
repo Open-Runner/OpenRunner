@@ -16,7 +16,9 @@ use crate::setup::JobSettings;
 use crate::setup::tests::{blobs, job_body, run_job, serving, settings};
 use crate::test_files::host_env;
 
-const FILES: usize = 1000;
+const FILES: usize = 2000;
+/// Every so many files one tells how far the removal is.
+const SAMPLED: usize = 100;
 
 fn host(root: &Path) -> JobSettings {
     let mut settings = settings(root);
@@ -50,15 +52,17 @@ impl Watched {
         }
     }
 
-    /// Reads the directory until it was seen half removed: each read holds up
-    /// the removal.
+    /// Looks for some of the files only, since a read of the whole directory
+    /// holds up the removal.
     fn look(&mut self) {
         if self.was_partly_removed {
             return;
         }
-        let count = fs::read_dir(&self.dir).map_or(0, Iterator::count);
-        self.was_full |= count >= FILES;
-        self.was_partly_removed |= self.was_full && (1..FILES).contains(&count);
+        let samples = (0..FILES).step_by(SAMPLED);
+        let is_there = |number: &usize| self.dir.join(number.to_string()).exists();
+        let count = samples.clone().filter(is_there).count();
+        self.was_full |= count == samples.len();
+        self.was_partly_removed |= self.was_full && (1..samples.len()).contains(&count);
     }
 }
 
@@ -77,7 +81,7 @@ async fn other_work_goes_on_while_the_files_of_a_job_are_removed() {
     let watch = async {
         loop {
             watched.iter_mut().for_each(Watched::look);
-            tokio::time::sleep(Duration::from_millis(5)).await;
+            tokio::time::sleep(Duration::from_millis(1)).await;
         }
     };
     tokio::select! {
