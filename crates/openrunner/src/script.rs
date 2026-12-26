@@ -812,6 +812,22 @@ fn host_shell(host: &Host<'_>, added: &[String], option: Option<&str>) -> Result
     Ok(shell)
 }
 
+/// The program `command` on the host, as a step of `job` finds it.
+///
+/// # Errors
+///
+/// The outcome of the step when no directory of its `PATH` has it.
+pub(crate) fn host_program(
+    host: &Host<'_>,
+    job: &Job<'_>,
+    command: &str,
+) -> Result<String, Outcome> {
+    let existing = lookup_env(host.env, EnvNames::HOST.path());
+    let path = prepended(&job.prepend_path, existing.as_deref()).or(existing);
+    let var = |name: &str| lookup_env(host.env, name);
+    which::find_command(command, path.as_deref(), host.cwd, &var).map_err(|failure| error(&failure))
+}
+
 pub(crate) async fn run_container_command(
     host: &Host<'_>,
     job: &mut Job<'_>,

@@ -609,6 +609,14 @@ fn an_action_in_a_subdirectory_uses_the_files_of_its_repository() {
 /// The store of a job that the Gitea server `url` sent for the commit `c0`
 /// of `own/flow`.
 fn gitea_store(root: &Path, url: &str) -> ActionStore {
+    let lease = with_docker(root).cache.begin_job();
+    let mut store = ActionStore::new(lease, root.join("actions"));
+    serve_gitea(&mut store, url);
+    store
+}
+
+/// Makes `store` the one of such a job.
+pub(crate) fn serve_gitea(store: &mut ActionStore, url: &str) {
     let github = [("repository", "own/flow"), ("sha", "c0")]
         .map(|(name, value)| (name.to_owned(), Some(ContextData::String(value.to_owned()))));
     let body = JobBody {
@@ -626,10 +634,7 @@ fn gitea_store(root: &Path, url: &str) -> ActionStore {
         }],
         ..JobBody::default()
     };
-    let lease = with_docker(root).cache.begin_job();
-    let mut store = ActionStore::new(lease, root.join("actions"));
     store.self_repository = SelfRepository::of(&body);
-    store
 }
 
 /// The step and the action it uses come from the archives of two servers.
@@ -904,7 +909,7 @@ fn the_file_of_an_action_is_read_in_the_encoding_of_its_byte_order_mark() {
     for (contents, name) in files {
         let root = TempDir::new().unwrap();
         fs::write(root.path().join("action.yml"), contents).unwrap();
-        let manifest = parse_manifest_from_dir(root.path());
+        let manifest = parse_manifest_from_dir(root.path(), false);
         assert_eq!(manifest.map(|manifest| manifest.name).as_deref(), Ok(name));
     }
 }

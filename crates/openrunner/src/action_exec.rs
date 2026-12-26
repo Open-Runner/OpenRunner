@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use openrunner_protocol::guid::{RandomError, new_guid};
 use openrunner_protocol::job_message::{ContextData, JobBody, Step, StepReference};
-use openrunner_template::{ActionRuns, Contexts, Functions, NodeRuns, Templates};
+use openrunner_template::{ActionRuns, Contexts, Functions, GO, NodeRuns, Templates};
 use openrunner_worker::container::{Directories, JobContainer};
 use openrunner_worker::env_names::EnvNames;
 use openrunner_worker::node::{
@@ -20,6 +20,7 @@ use crate::actions::{ActionStore, LoadedAction, MAX_COMPOSITE_DEPTH, too_deep};
 use crate::composite;
 use crate::contexts::{self, JobContexts};
 use crate::expression_log::ExpressionLog;
+use crate::go_action;
 use crate::job::Stop;
 use crate::script::{
     ContainerExecSpec, FileRunner, Host as ScriptHost, Job as ScriptJob, Outcome, Ran as ScriptRan,
@@ -577,6 +578,18 @@ async fn execute_node_stage(
         Ok(path) => path,
         Err(msg) => return Outcome::Error(msg),
     };
+    let mut run = ProgramRun {
+        host,
+        step,
+        ids,
+        env: action_env,
+        command_failed,
+    };
+    if node.using.eq_ignore_ascii_case(GO) {
+        *telemetry_type = Some(GO.to_owned());
+        let script = (loaded.action_dir.as_path(), rel_script);
+        return go_action::run(&mut run, script, job, contexts, cancel, log).await;
+    }
     let libc = if host.container.is_some() {
         Some(ensure_container_libc(host, container_libc, cancel).await)
     } else {
@@ -601,84 +614,101 @@ async fn execute_node_stage(
         Err(err) => return Outcome::Error(err.to_string()),
     };
 
-    run_node_process(
-        host,
-        job,
-        contexts,
-        step,
-        ids,
-        (&node_bin, &host_script),
-        action_env,
-        cancel,
-        log,
-        command_failed,
-    )
-    .await
+    let programs = (node_bin.as_path(), host_script.as_path());
+    run_node_process(&mut run, programs, job, contexts, cancel, log).await
 }
 
-#[expect(
-    clippy::too_many_arguments,
-    reason = "runs node binary inside container"
-)]
+/// The programs of one stage of an action.
+pub(crate) struct ProgramRun<'a> {
+    pub host: &'a ActionHost<'a>,
+    pub step: &'a Step,
+    pub ids: &'a StepIds<'a>,
+    pub env: &'a mut Vec<(String, String)>,
+    pub command_failed: &'a mut bool,
+}
+
 async fn run_node_process(
-    host: &ActionHost<'_>,
+    run: &mut ProgramRun<'_>,
+    (node_bin, host_script): (&Path, &Path),
     job: &mut ScriptJob<'_>,
     contexts: &mut JobContexts,
-    step: &Step,
-    ids: &StepIds<'_>,
-    (node_bin, host_script): (&Path, &Path),
-    action_env: &mut Vec<(String, String)>,
     cancel: &mut Cancel<'_>,
     log: &mut dyn ScriptSink,
-    command_failed: &mut bool,
 ) -> Outcome {
+    let (host, action_env) = (run.host, &mut *run.env);
     action_env.retain(|(k, _)| !k.eq_ignore_ascii_case("NODE_ICU_DATA"));
     apply_node_extra_lib_env(host.container, node_bin, action_env);
-    let resolve = |p: &str| {
-        host.container
-            .map_or_else(|| p.to_owned(), |c| c.resolve(p))
-    };
-    let target_node = resolve(&node_bin.to_string_lossy());
-    let target_script = resolve(&host_script.to_string_lossy());
+    let target_node = run.target(&node_bin.to_string_lossy());
+    let target_script = run.target(&host_script.to_string_lossy());
     let mut arguments = format!("\"{}\"", target_script.replace('"', "\\\""));
-    if disable_maglev(host.host_env, action_env) {
+    if disable_maglev(host.host_env, run.env) {
         arguments = format!("--no-maglev {arguments}");
     }
-    let workdir_host = github_text(contexts, "workspace")
-        .ok()
-        .filter(|s| !s.is_empty())
-        .unwrap_or_else(|| host.directories.work.to_string_lossy().into_owned());
-    let target_workdir = resolve(&workdir_host);
-    let script_host = ScriptHost {
-        docker: host.docker,
-        directories: host.directories,
-        container: host.container,
-        id: host.container_id,
-        runtime_path: host.runtime_path,
-        cwd: &host.settings.cwd,
-        env: host.host_env,
-        waits: host.waits,
-    };
-    let step_name = step.context_name.as_deref().unwrap_or_default();
-    match run_container_command(
-        &script_host,
-        job,
-        contexts,
-        cancel,
-        log,
-        ContainerExecSpec {
-            program: &target_node,
-            arguments: &arguments,
-            workdir: &target_workdir,
-            env: action_env,
-            state_id: ids.state_id,
-            step_name,
-        },
-        command_failed,
-    )
-    .await
-    {
-        Ok(outcome) | Err(outcome) => outcome,
+    let workdir = run.workspace(contexts);
+    let program = (target_node.as_str(), arguments.as_str(), workdir.as_str());
+    run.program(program, job, contexts, cancel, log).await
+}
+
+impl ProgramRun<'_> {
+    /// `path` as the programs of the action see it.
+    pub(crate) fn target(&self, path: &str) -> String {
+        let container = self.host.container;
+        container.map_or_else(|| path.to_owned(), |container| container.resolve(path))
+    }
+
+    /// The directory in which the action runs, as it sees it.
+    pub(crate) fn workspace(&self, contexts: &JobContexts) -> String {
+        let workspace = github_text(contexts, "workspace").ok();
+        let workspace = workspace
+            .filter(|path| !path.is_empty())
+            .unwrap_or_else(|| {
+                let work = &self.host.directories.work;
+                work.to_string_lossy().into_owned()
+            });
+        self.target(&workspace)
+    }
+
+    pub(crate) fn script_host(&self) -> ScriptHost<'_> {
+        let host = self.host;
+        ScriptHost {
+            docker: host.docker,
+            directories: host.directories,
+            container: host.container,
+            id: host.container_id,
+            runtime_path: host.runtime_path,
+            cwd: &host.settings.cwd,
+            env: host.host_env,
+            waits: host.waits,
+        }
+    }
+
+    /// Runs `program` with `arguments` in `workdir`, all as the action sees
+    /// them.
+    pub(crate) async fn program(
+        &mut self,
+        (program, arguments, workdir): (&str, &str, &str),
+        job: &mut ScriptJob<'_>,
+        contexts: &mut JobContexts,
+        cancel: &mut Cancel<'_>,
+        log: &mut dyn ScriptSink,
+    ) -> Outcome {
+        let mut command_failed = *self.command_failed;
+        let spec = ContainerExecSpec {
+            program,
+            arguments,
+            workdir,
+            env: self.env,
+            state_id: self.ids.state_id,
+            step_name: self.step.context_name.as_deref().unwrap_or_default(),
+        };
+        let host = self.script_host();
+        let ran =
+            run_container_command(&host, job, contexts, cancel, log, spec, &mut command_failed)
+                .await;
+        *self.command_failed = command_failed;
+        match ran {
+            Ok(outcome) | Err(outcome) => outcome,
+        }
     }
 }
 

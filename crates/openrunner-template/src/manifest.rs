@@ -83,7 +83,11 @@ pub struct ActionInputDef {
     pub required: bool,
 }
 
-/// JavaScript runtime execution configuration (`runs.using: node*`).
+/// The runtime of an action whose scripts are Go programs.
+pub const GO: &str = "go";
+
+/// JavaScript runtime execution configuration (`runs.using: node*`), also
+/// that of an action with the runtime [`GO`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct NodeRuns {
     pub using: String,
@@ -189,6 +193,27 @@ pub fn parse_action_manifest(
     yaml: &str,
     file_id: Option<i32>,
 ) -> Result<ActionManifest, ManifestError> {
+    parse_manifest(yaml, file_id, false)
+}
+
+/// Parses the manifest of an action for a job of a Gitea server, which can
+/// also have the runtime [`GO`].
+///
+/// # Errors
+///
+/// Fails as [`parse_action_manifest`].
+pub fn parse_gitea_action_manifest(
+    yaml: &str,
+    file_id: Option<i32>,
+) -> Result<ActionManifest, ManifestError> {
+    parse_manifest(yaml, file_id, true)
+}
+
+fn parse_manifest(
+    yaml: &str,
+    file_id: Option<i32>,
+    has_go: bool,
+) -> Result<ActionManifest, ManifestError> {
     let raw = parse_yaml(yaml, file_id)?;
     let pairs = expect_mapping(&raw, "action manifest root")?;
     let mut root = RootBuilder {
@@ -211,7 +236,7 @@ pub fn parse_action_manifest(
         description: root.description,
         inputs: root.inputs,
         outputs: root.outputs,
-        runs: parse_runs(runs_tok)?,
+        runs: parse_runs(runs_tok, has_go)?,
     })
 }
 
@@ -398,7 +423,7 @@ fn parse_outputs(token: &Token) -> Result<Token, ManifestError> {
     })
 }
 
-fn parse_runs(token: &Token) -> Result<ActionRuns, ManifestError> {
+fn parse_runs(token: &Token, has_go: bool) -> Result<ActionRuns, ManifestError> {
     let pairs = expect_mapping(token, "runs")?;
     let entries = check_unique_keys(pairs, NO_EXPR, "runs")?;
     let using = entries
@@ -413,10 +438,7 @@ fn parse_runs(token: &Token) -> Result<ActionRuns, ManifestError> {
         if using.eq_ignore_ascii_case("composite") {
             return parse_composite_runs(&entries).map(ActionRuns::Composite);
         }
-        if matches!(
-            using.to_ascii_lowercase().as_str(),
-            "node12" | "node16" | "node20" | "node24"
-        ) {
+        if is_script_runtime(&using, has_go) {
             return parse_node_runs(using, &entries).map(ActionRuns::Node);
         }
         return Err(err(format!(
@@ -430,6 +452,14 @@ fn parse_runs(token: &Token) -> Result<ActionRuns, ManifestError> {
     Err(err(
         "Missing 'using' value. 'using' requires 'composite', 'docker', 'node12', 'node16', 'node20' or 'node24'.",
     ))
+}
+
+fn is_script_runtime(using: &str, has_go: bool) -> bool {
+    match using.to_ascii_lowercase().as_str() {
+        "node12" | "node16" | "node20" | "node24" => true,
+        GO => has_go,
+        _ => false,
+    }
 }
 
 fn parse_node_runs(using: String, entries: &[(String, &Token)]) -> Result<NodeRuns, ManifestError> {

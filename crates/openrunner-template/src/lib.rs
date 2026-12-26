@@ -30,7 +30,7 @@ pub use display::{scalar_display_string, scalar_display_string_with, trim_displa
 pub use expand::Functions;
 pub use manifest::{
     ActionInputDef, ActionManifest, ActionRuns, CompositeRuns, CompositeStep, CompositeStepKind,
-    DockerRuns, NodeRuns, parse_action_manifest,
+    DockerRuns, GO, NodeRuns, parse_action_manifest, parse_gitea_action_manifest,
 };
 pub use workflow::{
     DispatchInput, WorkflowJob, WorkflowStep, WorkflowStepKind, parse_workflow_job,

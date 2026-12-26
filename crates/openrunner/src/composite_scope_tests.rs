@@ -419,6 +419,97 @@ async fn every_javascript_action_runs_on_node24() {
     assert_eq!(bench.seen().len(), versions.len());
 }
 
+const GO_ACTION: [(&str, &str); 3] = [
+    (
+        "action.yml",
+        "name: Go\nruns:\n  using: go\n  main: main.go\n  post: end.go\n",
+    ),
+    (
+        "main.go",
+        "echo \"main|$PWD\" >> \"$GITHUB_WORKSPACE/seen\"\n",
+    ),
+    (
+        "end.go",
+        "echo \"end|$PWD\" >> \"$GITHUB_WORKSPACE/seen\"\n",
+    ),
+];
+
+/// A job of a Gitea server with this action, on a machine without a compiler.
+#[cfg(unix)]
+fn go_bench() -> Bench {
+    let mut bench = Bench::new(&[]);
+    crate::actions::tests::serve_gitea(&mut bench.store, "https://git.example.com");
+    bench.put_action("owner/go", "v1", &GO_ACTION);
+    let empty = bench.root.path().join("empty").display().to_string();
+    bench.fix.settings.env = vec![("PATH".to_owned(), empty)];
+    bench
+}
+
+/// A compiler that logs its arguments and its directory, and whose programs
+/// are shell scripts. It ends with `status`.
+#[cfg(unix)]
+fn put_compiler(bench: &mut Bench, status: i32) {
+    let script = format!(
+        "#!/bin/sh\necho \"$*|$PWD\" >> \"$GITHUB_WORKSPACE/seen\"\n(echo '#!/bin/sh'; cat \"$4\") > \"$3\"\nchmod +x \"$3\"\nexit {status}\n"
+    );
+    let bin = bench.root.path().join("bin");
+    fs::write(bin.join("go"), script).unwrap();
+    crate::test_files::set_mode(&bin.join("go"), 0o755);
+    let path = format!("{}:{}", bin.display(), crate::test_files::shell_path());
+    bench.fix.settings.env = vec![("PATH".to_owned(), path)];
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "current_thread")]
+async fn a_go_action_is_built_in_its_directory_and_runs_in_the_workspace() {
+    let mut bench = go_bench();
+    let step = outer("owner/go", "v1", None, None);
+    let (ran, _) = bench.run(&step, Stage::Main).await;
+    assert!(
+        matches!(&ran.ran.outcome, Outcome::Error(text) if text.contains("go")),
+        "without a compiler: {:?}",
+        ran.ran.outcome
+    );
+
+    put_compiler(&mut bench, 0);
+    for stage in [Stage::Main, Stage::Post] {
+        let (ran, sink) = bench.run(&step, stage).await;
+        assert_eq!(ran.ran.outcome, Outcome::Succeeded, "{:?}", sink.errors);
+    }
+    let real = |path: &Path| fs::canonicalize(path).unwrap().display().to_string();
+    let dir = real(&bench.action_dir("owner/go", "v1"));
+    let workspace = real(&bench.fix.ws);
+    assert_eq!(
+        bench.seen(),
+        [
+            format!("build -o main.go.out main.go|{dir}"),
+            format!("main|{workspace}"),
+            format!("build -o end.go.out end.go|{dir}"),
+            format!("end|{workspace}"),
+        ]
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "current_thread")]
+async fn a_go_action_that_is_not_built_does_not_run() {
+    let mut bench = go_bench();
+    put_compiler(&mut bench, 2);
+    let step = outer("owner/go", "v1", None, None);
+    let (ran, _) = bench.run(&step, Stage::Main).await;
+    assert_eq!(ran.ran.outcome, Outcome::Failed(2));
+    assert_eq!(bench.seen().len(), 1);
+}
+
+#[test]
+fn only_a_job_of_a_gitea_server_knows_go_actions() {
+    let mut bench = Bench::new(&[]);
+    bench.put_action("owner/go", "v1", &GO_ACTION);
+    let step = outer("owner/go", "v1", None, None);
+    let error = load_action(&mut bench.store, &step.reference, &bench.fix.ws).unwrap_err();
+    assert!(error.contains("'using: go' is not supported, use 'composite'"));
+}
+
 /// Runs `owner/probe`, which uses the composite `owner/nested`.
 async fn run_nested(variables: &[(&str, &str)]) -> Bench {
     let mut bench = Bench::new(variables);

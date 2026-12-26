@@ -13,7 +13,8 @@ use openrunner_protocol::launch::{
 };
 use openrunner_protocol::run_service::AcquiredJob;
 use openrunner_template::{
-    ActionManifest, ActionRuns, CompositeRuns, CompositeStepKind, DockerRuns, parse_action_manifest,
+    ActionManifest, ActionRuns, CompositeRuns, CompositeStepKind, DockerRuns,
+    parse_action_manifest, parse_gitea_action_manifest,
 };
 use openrunner_worker::blocking::off_thread;
 use openrunner_worker::cache::{ActionCacheKey, CacheLease, materialize_action};
@@ -761,8 +762,7 @@ async fn download_and_inspect(
         Some(rel) => join_safe_rel(&repo_dest, rel).map_err(PrepareActionError::Step)?,
         None => repo_dest,
     };
-    let manifest = load_or_parse_manifest(&action_dir, &mut store.manifests)
-        .map_err(PrepareActionError::Step)?;
+    let manifest = load_or_parse_manifest(&action_dir, store).map_err(PrepareActionError::Step)?;
     inspect_nested_actions(
         store,
         &item.reference,
@@ -996,7 +996,7 @@ fn load_local_action(
     } else {
         join_safe_rel(workspace, rel)?
     };
-    let manifest = load_or_parse_manifest(&dir, &mut store.manifests)?;
+    let manifest = load_or_parse_manifest(&dir, store)?;
     Ok(LoadedAction {
         action_dir: dir,
         manifest,
@@ -1014,7 +1014,7 @@ fn load_remote_action(
         Some(rel) => join_safe_rel(&repo_dir, rel)?,
         None => repo_dir,
     };
-    let manifest = load_or_parse_manifest(&action_dir, &mut store.manifests)?;
+    let manifest = load_or_parse_manifest(&action_dir, store)?;
     Ok(LoadedAction {
         action_dir,
         manifest,
@@ -1025,23 +1025,30 @@ fn load_remote_action(
 
 fn load_or_parse_manifest(
     action_dir: &Path,
-    cache: &mut HashMap<PathBuf, ActionManifest>,
+    store: &mut ActionStore,
 ) -> Result<ActionManifest, String> {
-    if let Some(manifest) = cache.get(action_dir) {
+    if let Some(manifest) = store.manifests.get(action_dir) {
         return Ok(manifest.clone());
     }
-    let manifest = parse_manifest_from_dir(action_dir)?;
-    cache.insert(action_dir.to_path_buf(), manifest.clone());
+    let is_gitea = store.self_repository.gitea().is_some();
+    let manifest = parse_manifest_from_dir(action_dir, is_gitea)?;
+    let manifests = &mut store.manifests;
+    manifests.insert(action_dir.to_path_buf(), manifest.clone());
     Ok(manifest)
 }
 
-fn parse_manifest_from_dir(action_dir: &Path) -> Result<ActionManifest, String> {
+fn parse_manifest_from_dir(action_dir: &Path, is_gitea: bool) -> Result<ActionManifest, String> {
+    let parse = if is_gitea {
+        parse_gitea_action_manifest
+    } else {
+        parse_action_manifest
+    };
     for candidate in ["action.yml", "action.yaml"] {
         let path = action_dir.join(candidate);
         if path.is_file() {
             let contents =
                 fs::read(&path).map_err(|e| format!("Failed to read {}: {e}", path.display()))?;
-            return parse_action_manifest(&file_text(&contents), None)
+            return parse(&file_text(&contents), None)
                 .map_err(|e| format!("Failed to load {candidate}: {e}"));
         }
     }
