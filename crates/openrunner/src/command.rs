@@ -114,6 +114,17 @@ pub enum PromptError {
     Io(#[from] io::Error),
 }
 
+/// The kind of server that a configure registers on.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum ServerKind {
+    GitHub,
+    Gitea,
+}
+
+#[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
+#[error("--server-type is {0:?}, but it must be github or gitea")]
+pub struct UnknownServer(pub String);
+
 /// One argument that may be asked for.
 struct Prompt<'a> {
     name: &'static str,
@@ -327,6 +338,51 @@ impl<T: Terminal> CommandSettings<T> {
             optional: true,
         })?;
         Ok(split_labels(&text))
+    }
+
+    /// The labels of a registration that has `defaults` when none is given;
+    /// empty without an answer.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the terminal fails.
+    pub fn get_replacing_labels(
+        &mut self,
+        defaults: &[String],
+    ) -> Result<Vec<String>, PromptError> {
+        let description = format!(
+            "Without labels of your own this runner has: {} \nEnter its labels (ex. name:host,name:docker://image):",
+            defaults.join(", ")
+        );
+        let text = self.arg_or_prompt(&Prompt {
+            name: "labels",
+            description: &description,
+            default: "",
+            validator: are_labels,
+            optional: true,
+        })?;
+        let trimmed: Vec<&str> = text.split(',').map(str::trim).collect();
+        Ok(split_labels(&trimmed.join(",")))
+    }
+
+    /// `--server-type`: the kind of server to register on; never asked.
+    ///
+    /// # Errors
+    ///
+    /// Fails on a kind that is not known and on the option without a value,
+    /// so that a token never goes to a server of another kind.
+    pub fn server_type(&self) -> Result<ServerKind, UnknownServer> {
+        const NAME: &str = "server-type";
+        let value = match self.arg(NAME) {
+            None if self.flag(NAME) => return Err(UnknownServer(String::new())),
+            None => return Ok(ServerKind::GitHub),
+            Some(value) => value,
+        };
+        match value.to_ascii_lowercase().as_str() {
+            "github" => Ok(ServerKind::GitHub),
+            "gitea" => Ok(ServerKind::Gitea),
+            _ => Err(UnknownServer(value)),
+        }
     }
 
     /// The work folder.

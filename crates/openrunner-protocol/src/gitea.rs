@@ -277,6 +277,13 @@ struct UpdateTaskRequest<'a> {
     outputs: &'a BTreeMap<String, String>,
 }
 
+#[derive(Default, Deserialize)]
+#[serde(default)]
+struct PingAnswer {
+    #[serde(deserialize_with = "or_default")]
+    data: String,
+}
+
 /// An answer of which nothing is used.
 #[derive(Deserialize)]
 struct Ignored {}
@@ -411,11 +418,15 @@ impl Gitea {
     ///
     /// # Errors
     ///
-    /// Fails when the call fails or its answer is no JSON object.
+    /// Fails when the call fails or its answer is not one to a ping.
     pub async fn ping(&self, client: &Client, name: &str) -> Result<(), GiteaError> {
         let call = Call::new(PING, "Ping");
         let request = PingRequest { data: name };
-        let _: (Ignored, _) = self.call(client, &call, None, &request).await?;
+        let (answer, _): (PingAnswer, _) = self.call(client, &call, None, &request).await?;
+        // Another service can answer every path with some JSON object.
+        if answer.data.is_empty() {
+            return Err(self.invalid(&call, "it does not answer the ping"));
+        }
         Ok(())
     }
 

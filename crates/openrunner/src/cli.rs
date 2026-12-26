@@ -32,7 +32,8 @@ const GENERIC_OPTIONS: [&str; 2] = ["help", "version"];
 /// The flags and arguments of `configure`, and `registration`, the
 /// `OpenRunner` directory name. The Windows and service options are taken
 /// and not read, so scripts that pass them still run.
-const CONFIGURE_OPTIONS: [&str; 20] = [
+const CONFIGURE_OPTIONS: [&str; 21] = [
+    "server-type",
     "disableupdate",
     "ephemeral",
     "generateServiceConfig",

@@ -323,6 +323,29 @@ fn a_bad_setting_stops_the_configure_before_any_prompt() {
 }
 
 #[test]
+fn a_server_type_that_is_not_known_stops_the_configure_before_any_prompt() {
+    for words in [
+        &["configure", "--server-type", "gitee"][..],
+        &["configure", "--server-type"],
+        &["configure", "--server-type", "--unattended"],
+    ] {
+        let (result, terminal) = run_with(words, Vec::new());
+        assert!(matches!(result, Err(AppError::ServerType(_))), "{words:?}");
+        assert_eq!(terminal.output(), "");
+        assert_eq!(terminal.errors(), Vec::<String>::new());
+    }
+}
+
+#[test]
+fn the_server_type_leads_to_the_configure_of_its_kind() {
+    let words = |kind| ["configure", "--unattended", "--server-type", kind];
+    let (result, _) = run_with(&words("Gitea"), Vec::new());
+    assert!(matches!(result, Err(AppError::ConfigureGitea(_))));
+    let (result, _) = run_with(&words("github"), Vec::new());
+    assert!(matches!(result, Err(AppError::Configure(_))));
+}
+
+#[test]
 fn the_registration_argument_names_the_directory() {
     let (dir, path) = config();
     fs::create_dir_all(dir.path().join("data/registrations/repo-a")).unwrap();

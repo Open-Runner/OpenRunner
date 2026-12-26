@@ -5,6 +5,7 @@
 use std::path::Path;
 
 use openrunner_protocol::gitea::{Gitea, Identity};
+use openrunner_protocol::gitea_admin::is_scope;
 use openrunner_protocol::github::Secret;
 use serde::{Deserialize, Serialize};
 
@@ -159,17 +160,6 @@ fn check(file: &File) -> Result<(), &'static str> {
         Some((_, reason)) => Err(reason),
         None => Ok(()),
     }
-}
-
-/// Whether `text` is `owner` or `owner/repo` in the characters that a Gitea
-/// server allows in them, so that it stays one part of a path each.
-#[must_use]
-pub fn is_scope(text: &str) -> bool {
-    let is_name = |name: &str| {
-        let allowed = |c: char| c.is_ascii_alphanumeric() || matches!(c, '-' | '_' | '.');
-        !matches!(name, "" | "." | "..") && name.chars().all(allowed)
-    };
-    text.split('/').count() <= 2 && text.split('/').all(is_name)
 }
 
 #[cfg(test)]

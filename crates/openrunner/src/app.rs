@@ -31,9 +31,10 @@ use crate::app_sync::{AppSync, Live, Marks, Pace, Source};
 use crate::auto_update::AutoUpdate;
 use crate::cache_server::{CacheServer, CacheServing};
 use crate::cli::{self, CommandLine, NotText};
-use crate::command::{CommandSettings, Terminal};
+use crate::command::{CommandSettings, ServerKind, Terminal, UnknownServer};
 use crate::config::{Config, ConfigError, LogFormat, LogLevel};
 use crate::configure::{Configure, ConfigureError};
+use crate::configure_gitea::{ConfigureGitea, ConfigureGiteaError};
 use crate::crash_cleanup;
 use crate::doctor::{self, Doctor};
 use crate::followed::Followed;
@@ -125,6 +126,10 @@ pub enum AppError {
     Http(#[from] HttpError),
     #[error(transparent)]
     Configure(#[from] ConfigureError),
+    #[error(transparent)]
+    ConfigureGitea(#[from] ConfigureGiteaError),
+    #[error(transparent)]
+    ServerType(#[from] UnknownServer),
     #[error(transparent)]
     Remove(#[from] RemoveError),
     #[error(transparent)]
@@ -446,6 +451,18 @@ fn configure<T: Terminal>(
     let host = host::detect(&config)?;
     let (_, client, policy) = client(&env, &mut terminal)?;
     let command = CommandSettings::new(line.args, line.flags, env, terminal);
+    if command.server_type()? == ServerKind::Gitea {
+        let configure = ConfigureGitea {
+            command,
+            client,
+            store: Registrations::new(&config.data_dir),
+            default_name: host.default_name,
+            image: config.default_image,
+            containers: cfg!(target_os = "linux"),
+        };
+        runtime()?.block_on(configure.run())?;
+        return Ok(0);
+    }
     let configure = Configure {
         registration: command.get_registration(),
         replace_only: None,
