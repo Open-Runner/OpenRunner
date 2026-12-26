@@ -240,6 +240,7 @@ fn make_local_comp_step(id: &str, name: &str, rel_path: &str) -> Step {
         continue_on_error: None,
         timeout_in_minutes: None,
         reference: StepReference::Repository {
+            server: None,
             name: None,
             git_ref: None,
             repository_type: Some("self".to_owned()),
@@ -328,8 +329,7 @@ printf '%s|%s|%s\\n' \"$n\" \"${GITHUB_ACTION_PATH:-}\" \"${GREET:-}\" >> \"$dir
     let loaded = LoadedAction {
         action_dir: comp_dir,
         manifest,
-        repo_name: None,
-        git_ref: None,
+        origin: None,
         is_local: true,
     };
     let step = make_local_comp_step("comp-step-1", "parent_comp", "./local-comp");
@@ -467,8 +467,7 @@ async fn composite_action_local_jit_collects_lifo_posts_and_refuses_deep_recursi
     let loaded = LoadedAction {
         action_dir: fix.ws.join("outer-comp"),
         manifest,
-        repo_name: None,
-        git_ref: None,
+        origin: None,
         is_local: true,
     };
     let step = make_local_comp_step("outer-comp-id", "outer_comp", "./outer-comp");
@@ -630,8 +629,7 @@ async fn host_mode_runs_composite_script_and_refuses_docker_action() {
     let comp_loaded = LoadedAction {
         action_dir: fix.ws.join("host-comp"),
         manifest: comp_manifest,
-        repo_name: None,
-        git_ref: None,
+        origin: None,
         is_local: true,
     };
     let comp_step = make_local_comp_step("host-comp-id", "host_comp", "./host-comp");
@@ -664,8 +662,7 @@ async fn host_mode_runs_composite_script_and_refuses_docker_action() {
     let docker_loaded = LoadedAction {
         action_dir: fix.ws.join("docker-act"),
         manifest: docker_manifest,
-        repo_name: None,
-        git_ref: None,
+        origin: None,
         is_local: true,
     };
     let docker_step = make_local_comp_step("docker-act-id", "docker_act", "./docker-act");
@@ -783,8 +780,7 @@ async fn host_auto_runs_docker_and_dockerfile_actions_and_errors_without_docker(
     let df_loaded = LoadedAction {
         action_dir: fix.ws.join("df-act"),
         manifest: df_manifest,
-        repo_name: None,
-        git_ref: None,
+        origin: None,
         is_local: true,
     };
     let df_step = make_local_comp_step("df-id", "df_act", "./df-act");

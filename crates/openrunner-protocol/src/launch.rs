@@ -80,6 +80,9 @@ pub enum LaunchError {
 /// An action repository reference sent to the launch resolve endpoint.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct ActionReference {
+    /// The address of the server with the repository, when it is not the one
+    /// that the actions of the job come from. The launch service gets none.
+    pub server: Option<String>,
     pub name_with_owner: String,
     pub git_ref: String,
     pub path: Option<String>,

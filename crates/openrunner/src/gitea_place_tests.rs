@@ -12,7 +12,8 @@ const LABELS: [&str; 4] = [
 ];
 
 fn job(lines: &str) -> GiteaJob {
-    translate(&format!("jobs: {{a: {{{lines}, steps: []}}}}")).unwrap()
+    let workflow = format!("jobs: {{a: {{{lines}, steps: []}}}}");
+    translate(&workflow, "https://git.example.com").unwrap()
 }
 
 /// The place of `job` on a machine with or without docker.

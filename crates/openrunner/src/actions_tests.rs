@@ -606,6 +606,92 @@ fn an_action_in_a_subdirectory_uses_the_files_of_its_repository() {
     }
 }
 
+/// The store of a job that the Gitea server `url` sent for the commit `c0`
+/// of `own/flow`.
+fn gitea_store(root: &Path, url: &str) -> ActionStore {
+    let github = [("repository", "own/flow"), ("sha", "c0")]
+        .map(|(name, value)| (name.to_owned(), Some(ContextData::String(value.to_owned()))));
+    let body = JobBody {
+        gitea: true,
+        context_data: vec![(
+            "github".to_owned(),
+            Some(ContextData::Dictionary(github.into())),
+        )],
+        endpoints: vec![job_message::Endpoint {
+            name: Some("SystemVssConnection".to_owned()),
+            url: Some(url.to_owned()),
+            scheme: None,
+            parameters: Vec::new(),
+            data: Vec::new(),
+        }],
+        ..JobBody::default()
+    };
+    let lease = with_docker(root).cache.begin_job();
+    let mut store = ActionStore::new(lease, root.join("actions"));
+    store.self_repository = SelfRepository::of(&body);
+    store
+}
+
+#[test]
+fn the_same_action_of_two_servers_is_two_actions() {
+    let root = TempDir::new().unwrap();
+    let mut store = gitea_store(root.path(), "https://git.example.com");
+    let workspace = LoadedAction {
+        action_dir: PathBuf::new(),
+        manifest: synthetic_docker_manifest("x"),
+        origin: None,
+        is_local: true,
+    };
+    let uses = [
+        "a/b@v1",
+        "self:a/b@v1",
+        "https://other.example.com/a/b@v1",
+        "http://other.example.com/a/b@v1",
+    ];
+    let references = uses.map(|uses| store.resolve_use(uses, &workspace).unwrap());
+    for (uses, reference) in uses.iter().zip(&references) {
+        let StepReference::Repository { server, .. } = reference else {
+            panic!("{uses}");
+        };
+        let origin = ActionReference {
+            server: server.clone(),
+            name_with_owner: "a/b".to_owned(),
+            git_ref: "v1".to_owned(),
+            path: None,
+        };
+        let dir = repo_dest(&store.actions_dir, &origin).unwrap();
+        fs::create_dir_all(&dir).unwrap();
+        let manifest = format!("name: '{uses}'\nruns:\n  using: node24\n  main: main.js\n");
+        fs::write(dir.join("action.yml"), manifest).unwrap();
+    }
+    for (uses, reference) in uses.iter().zip(&references) {
+        let loaded = load_action(&mut store, reference, Path::new("")).unwrap();
+        assert_eq!(loaded.manifest.name, *uses);
+    }
+}
+
+#[test]
+fn a_reference_to_the_own_repository_stays_on_the_server_of_its_file() {
+    let root = TempDir::new().unwrap();
+    let store = gitea_store(root.path(), "https://git.example.com");
+    let of = |holder: Option<&ActionReference>| store.remote_use("$/x", holder).unwrap().unwrap();
+    let action = |server: &str, name: &str, git_ref: &str| ActionReference {
+        server: Some(server.to_owned()),
+        name_with_owner: name.to_owned(),
+        git_ref: git_ref.to_owned(),
+        path: Some("x".to_owned()),
+    };
+    // The workflow is on the server of the job, at the commit of the job.
+    let workflow = action("https://git.example.com", "own/flow", "c0");
+    assert_eq!(of(None), workflow);
+    let other = action("https://other.example.com", "a/b", "v1");
+    let holder = ActionReference {
+        path: Some("deep/er".to_owned()),
+        ..other.clone()
+    };
+    assert_eq!(of(Some(&holder)), other);
+}
+
 #[test]
 fn an_unexpected_input_is_named_beside_the_valid_ones() {
     assert_eq!(
@@ -682,6 +768,7 @@ async fn prepare_named(h: &mut TestHarness, root: &Path, names: &[&str]) -> (boo
         .iter()
         .map(|name| Step {
             reference: StepReference::Repository {
+                server: None,
                 name: Some(format!("org/{name}")),
                 git_ref: Some("v1".to_owned()),
                 repository_type: Some("GitHub".to_owned()),

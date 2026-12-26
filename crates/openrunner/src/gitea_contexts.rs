@@ -59,7 +59,7 @@ type Pairs = Vec<(String, Option<ContextData>)>;
 /// Fails when the workflow of the task cannot be read, or when its matrix is
 /// not the one combination of this job.
 pub fn job_of(task: &Task, server_url: &str) -> Result<GiteaJob, JobError> {
-    let mut job = gitea_job::translate(&task.workflow)?;
+    let mut job = gitea_job::translate(&task.workflow, server_url)?;
     let matrix = matrix(job.strategy.as_ref())?;
     let context = restored(&task.context);
     let github = github(&context, job.workflow.as_deref(), server_url);

@@ -28,6 +28,7 @@ use crate::action_downloads::{ActionSource, ArchiveAccess, Downloads};
 use crate::action_exec::without_outputs;
 use crate::contexts;
 use crate::display_name::StepDisplayName;
+use crate::gitea_uses;
 use crate::script::{self, Sink as ScriptSink};
 use crate::self_repository::{self, SelfRepository};
 use crate::setup::JobSettings;
@@ -49,16 +50,9 @@ pub const MAX_COMPOSITE_DEPTH: usize = 10;
 pub struct LoadedAction {
     pub action_dir: PathBuf,
     pub manifest: ActionManifest,
-    pub repo_name: Option<String>,
-    pub git_ref: Option<String>,
+    /// Where the action comes from; none in the workspace and for an image.
+    pub origin: Option<ActionReference>,
     pub is_local: bool,
-}
-
-impl LoadedAction {
-    /// The repository and the ref of the action; none in the workspace.
-    fn repository(&self) -> Option<(&str, &str)> {
-        self.repo_name.as_deref().zip(self.git_ref.as_deref())
-    }
 }
 
 /// Pre-execution lifecycle step synthesized from a repository action manifest.
@@ -132,9 +126,9 @@ impl ActionStore {
         self.needs_image |= uses.starts_with("docker://");
     }
 
-    /// The action of a repository that `uses` names in a file of `holder`,
-    /// the repository and the ref of a composite action; none for an action
-    /// in the workspace and for an image.
+    /// The action of a repository that `uses` names in a file of the
+    /// composite action `holder`; none for an action in the workspace and for
+    /// an image.
     ///
     /// # Errors
     ///
@@ -142,12 +136,19 @@ impl ActionStore {
     pub(crate) fn remote_use(
         &self,
         uses: &str,
-        holder: Option<(&str, &str)>,
+        holder: Option<&ActionReference>,
     ) -> Result<Option<ActionReference>, String> {
-        match self_repository::path_of(uses) {
-            Some(path) => self.self_repository.resolve(path, holder).map(Some),
-            None => parse_uses_reference(uses),
+        if let Some(path) = self_repository::path_of(uses) {
+            return self.self_repository.resolve(path, holder).map(Some);
         }
+        if is_image_or_local(uses) {
+            return Ok(None);
+        }
+        let action = match self.self_repository.gitea() {
+            Some(server) => gitea_uses::remote(uses, server).map_err(|error| error.to_string()),
+            None => parse_uses_reference(uses),
+        };
+        action.map(Some)
     }
 
     /// The reference that `uses` is in a child of the composite action
@@ -166,10 +167,11 @@ impl ActionStore {
                 image: Some(image.to_owned()),
             });
         }
-        if let Some(action) = self.remote_use(uses, parent.repository())? {
+        if let Some(action) = self.remote_use(uses, parent.origin.as_ref())? {
             return Ok(self_repository::remote(action));
         }
         Ok(StepReference::Repository {
+            server: None,
             name: None,
             git_ref: None,
             repository_type: Some("self".to_owned()),
@@ -318,6 +320,31 @@ struct PendingRepoRef {
     note: Option<String>,
 }
 
+impl PendingRepoRef {
+    /// The action `reference` that a composite action uses.
+    fn nested(reference: ActionReference, note: Option<String>) -> Self {
+        Self {
+            lookup_key: lookup_key(&reference),
+            step: synthetic_repo_step(&reference),
+            display_name: format!("{}@{}", reference.name_with_owner, reference.git_ref),
+            reference,
+            note,
+        }
+    }
+}
+
+/// The key of the download information of `reference`.
+fn lookup_key(reference: &ActionReference) -> String {
+    let ActionReference {
+        server,
+        name_with_owner,
+        git_ref,
+        ..
+    } = reference;
+    let server = server.as_deref().map(|server| format!("{server}/"));
+    format!("{}{name_with_owner}@{git_ref}", server.unwrap_or_default())
+}
+
 /// Resolves, downloads and extracts remote repository actions for `steps` in `"Set up job"`.
 ///
 /// # Errors
@@ -415,15 +442,7 @@ pub(crate) async fn prepare_jit_uses(
 ) -> Result<(), String> {
     let mut pending = Vec::new();
     for reference in refs {
-        let lookup_key = format!("{}@{}", reference.name_with_owner, reference.git_ref);
-        let synthetic = synthetic_repo_step(reference);
-        pending.push(PendingRepoRef {
-            reference: reference.clone(),
-            lookup_key: lookup_key.clone(),
-            step: synthetic,
-            display_name: lookup_key,
-            note: None,
-        });
+        pending.push(PendingRepoRef::nested(reference.clone(), None));
     }
     if pending.is_empty() {
         return Ok(());
@@ -661,12 +680,8 @@ async fn download_and_inspect(
     let info = resolved_cache.get(&key_lower).ok_or_else(|| {
         PrepareActionError::Step(format!("Missing download info for {}", item.lookup_key))
     })?;
-    let repo_dest = join_repo_dest(
-        &store.actions_dir,
-        &item.reference.name_with_owner,
-        &item.reference.git_ref,
-    )
-    .map_err(PrepareActionError::Step)?;
+    let repo_dest =
+        repo_dest(&store.actions_dir, &item.reference).map_err(PrepareActionError::Step)?;
     ensure_materialized(out, source, downloads, item, info, &repo_dest, store).await?;
 
     let action_dir = match item.reference.path.as_deref().filter(|p| !p.is_empty()) {
@@ -745,8 +760,7 @@ fn needs_download(
     info: &ActionDownloadInfo,
     key: &ActionCacheKey,
 ) -> bool {
-    let reference = &item.reference;
-    let dest = join_repo_dest(actions_dir, &reference.name_with_owner, &reference.git_ref);
+    let dest = repo_dest(actions_dir, &item.reference);
     let is_there = |dest: PathBuf| {
         is_already_materialized(&dest, &sidecar_path(&dest, ".sha"), &info.resolved_sha)
     };
@@ -866,40 +880,37 @@ pub fn load_action(
             Ok(LoadedAction {
                 action_dir: workspace.to_path_buf(),
                 manifest: synthetic_docker_manifest(&format!("docker://{img}")),
-                repo_name: None,
-                git_ref: None,
+                origin: None,
                 is_local: false,
             })
         }
         StepReference::Repository {
+            repository_type: Some(kind),
+            path,
+            ..
+        } if kind.eq_ignore_ascii_case("self") => {
+            load_local_action(store, workspace, path.as_deref().unwrap_or_default())
+        }
+        StepReference::Repository {
+            server,
             name,
             git_ref,
-            repository_type,
             path,
-        } => load_repository_action(
-            store,
-            workspace,
-            name.as_deref(),
-            git_ref.as_deref(),
-            repository_type.as_deref(),
-            path.as_deref(),
-        ),
+            ..
+        } => {
+            let present = |text: &Option<String>| text.clone().filter(|text| !text.is_empty());
+            let origin = ActionReference {
+                server: server.clone(),
+                name_with_owner: present(name)
+                    .ok_or_else(|| "Repository action is missing name".to_owned())?,
+                git_ref: present(git_ref)
+                    .ok_or_else(|| "Repository action is missing ref".to_owned())?,
+                path: present(path),
+            };
+            load_remote_action(store, origin)
+        }
         StepReference::Script => Err("Cannot load action manifest for a script step".to_owned()),
     }
-}
-
-fn load_repository_action(
-    store: &mut ActionStore,
-    workspace: &Path,
-    name: Option<&str>,
-    git_ref: Option<&str>,
-    repository_type: Option<&str>,
-    path: Option<&str>,
-) -> Result<LoadedAction, String> {
-    if repository_type.is_some_and(|t| t.eq_ignore_ascii_case("self")) {
-        return load_local_action(store, workspace, path.unwrap_or_default());
-    }
-    load_remote_action(store, name, git_ref, path)
 }
 
 fn load_local_action(
@@ -916,26 +927,17 @@ fn load_local_action(
     Ok(LoadedAction {
         action_dir: dir,
         manifest,
-        repo_name: None,
-        git_ref: None,
+        origin: None,
         is_local: true,
     })
 }
 
 fn load_remote_action(
     store: &mut ActionStore,
-    name: Option<&str>,
-    git_ref: Option<&str>,
-    path: Option<&str>,
+    origin: ActionReference,
 ) -> Result<LoadedAction, String> {
-    let name_str = name
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| "Repository action is missing name".to_owned())?;
-    let ref_str = git_ref
-        .filter(|s| !s.is_empty())
-        .ok_or_else(|| "Repository action is missing ref".to_owned())?;
-    let repo_dir = join_repo_dest(&store.actions_dir, name_str, ref_str)?;
-    let action_dir = match path.filter(|p| !p.is_empty()) {
+    let repo_dir = repo_dest(&store.actions_dir, &origin)?;
+    let action_dir = match origin.path.as_deref() {
         Some(rel) => join_safe_rel(&repo_dir, rel)?,
         None => repo_dir,
     };
@@ -943,8 +945,7 @@ fn load_remote_action(
     Ok(LoadedAction {
         action_dir,
         manifest,
-        repo_name: Some(name_str.to_owned()),
-        git_ref: Some(ref_str.to_owned()),
+        origin: Some(origin),
         is_local: false,
     })
 }
@@ -1007,31 +1008,11 @@ fn collect_remote_steps(
 ) -> Result<Vec<PendingRepoRef>, PrepareActionError> {
     let mut out = Vec::new();
     for (idx, step) in steps.iter().enumerate() {
-        let StepReference::Repository {
-            name,
-            git_ref,
-            repository_type,
-            path,
-        } = &step.reference
-        else {
-            continue;
-        };
         let display = display_names.get(idx).map_or_else(
             || StepDisplayName::new(step).name().to_owned(),
             |d| d.name().to_owned(),
         );
-        if let Some(pending) = to_pending(
-            step,
-            &display,
-            name.as_deref(),
-            git_ref.as_deref(),
-            repository_type.as_deref(),
-            path.as_deref(),
-        )
-        .map_err(PrepareActionError::Step)?
-        {
-            out.push(pending);
-        }
+        out.extend(to_pending(step, display).map_err(PrepareActionError::Step)?);
     }
     Ok(out)
 }
@@ -1043,25 +1024,16 @@ fn collect_composite_uses(
     steps: &[openrunner_template::CompositeStep],
     out: &mut Vec<PendingRepoRef>,
 ) -> Result<(), String> {
-    let holder = Some((parent.name_with_owner.as_str(), parent.git_ref.as_str()));
     for cstep in steps {
         let CompositeStepKind::Uses { uses, .. } = &cstep.kind else {
             continue;
         };
         store.note_image(uses);
-        let Some(reference) = store.remote_use(uses, holder)? else {
+        let Some(reference) = store.remote_use(uses, Some(parent))? else {
             continue;
         };
         let note = self_repository::path_of(uses).map(|_| self_repository::note(&reference));
-        let lookup_key = format!("{}@{}", reference.name_with_owner, reference.git_ref);
-        let synthetic_step = synthetic_repo_step(&reference);
-        out.push(PendingRepoRef {
-            reference,
-            lookup_key: lookup_key.clone(),
-            step: synthetic_step,
-            display_name: lookup_key,
-            note,
-        });
+        out.push(PendingRepoRef::nested(reference, note));
     }
     Ok(())
 }
@@ -1079,25 +1051,21 @@ fn synthetic_repo_step(reference: &ActionReference) -> Step {
         background: false,
         display_name: None,
         display_name_token: None,
-        reference: StepReference::Repository {
-            name: Some(reference.name_with_owner.clone()),
-            git_ref: Some(reference.git_ref.clone()),
-            repository_type: Some("GitHub".to_owned()),
-            path: reference.path.clone(),
-        },
+        reference: self_repository::remote(reference.clone()),
     }
 }
 
-/// Parses a `uses:` string from a composite step into a remote `ActionReference`, or `None` for
-/// local (`./`) and Docker (`docker://`) references.
+/// Whether `uses` names an image or an action in the workspace.
+fn is_image_or_local(uses: &str) -> bool {
+    uses.starts_with("docker://") || uses.starts_with("./") || uses.starts_with(".\\")
+}
+
+/// Parses a `uses:` string from a composite step that names an action of a repository.
 ///
 /// # Errors
 ///
 /// Fails when a repository `uses:` string is malformed.
-fn parse_uses_reference(uses: &str) -> Result<Option<ActionReference>, String> {
-    if uses.starts_with("docker://") || uses.starts_with("./") || uses.starts_with(".\\") {
-        return Ok(None);
-    }
+fn parse_uses_reference(uses: &str) -> Result<ActionReference, String> {
     let Some((target, git_ref)) = uses.split_once('@') else {
         return Err(format!(
             "Expected format '{{owner}}/{{repo}}[/@{{ref}}]': {uses}"
@@ -1110,21 +1078,25 @@ fn parse_uses_reference(uses: &str) -> Result<Option<ActionReference>, String> {
     }
     let name_with_owner = format!("{}/{}", parts[0], parts[1]);
     let path = (parts.len() > 2).then(|| parts[2..].join("/"));
-    Ok(Some(ActionReference {
+    Ok(ActionReference {
+        server: None,
         name_with_owner,
         git_ref: git_ref.to_owned(),
         path,
-    }))
+    })
 }
 
-fn to_pending(
-    step: &Step,
-    display_name: &str,
-    name: Option<&str>,
-    git_ref: Option<&str>,
-    repository_type: Option<&str>,
-    path: Option<&str>,
-) -> Result<Option<PendingRepoRef>, String> {
+fn to_pending(step: &Step, display_name: String) -> Result<Option<PendingRepoRef>, String> {
+    let StepReference::Repository {
+        server,
+        name,
+        git_ref,
+        repository_type,
+        path,
+    } = &step.reference
+    else {
+        return Ok(None);
+    };
     if let Some(repo_type) = repository_type {
         if repo_type.eq_ignore_ascii_case("self") {
             return Ok(None);
@@ -1136,21 +1108,23 @@ fn to_pending(
             return Err(format!("Unsupported action repository type '{repo_type}'"));
         }
     }
-    let Some(name) = name.filter(|s| !s.is_empty()) else {
+    let Some(name) = name.clone().filter(|s| !s.is_empty()) else {
         return Err("Action repository reference is missing name".to_owned());
     };
-    let Some(git_ref) = git_ref.filter(|s| !s.is_empty()) else {
+    let Some(git_ref) = git_ref.clone().filter(|s| !s.is_empty()) else {
         return Err(format!("Action '{name}' is missing git ref"));
     };
+    let reference = ActionReference {
+        server: server.clone(),
+        name_with_owner: name,
+        git_ref,
+        path: path.clone(),
+    };
     Ok(Some(PendingRepoRef {
-        reference: ActionReference {
-            name_with_owner: name.to_owned(),
-            git_ref: git_ref.to_owned(),
-            path: path.map(str::to_owned),
-        },
-        lookup_key: format!("{name}@{git_ref}"),
+        lookup_key: lookup_key(&reference),
+        reference,
         step: step.clone(),
-        display_name: display_name.to_owned(),
+        display_name,
         note: None,
     }))
 }
@@ -1165,9 +1139,16 @@ fn launch_access_token(body: &JobBody) -> Result<Secret, PrepareActionError> {
         .ok_or_else(|| PrepareActionError::Step("Missing AccessToken for Launch".to_owned()))
 }
 
-fn join_repo_dest(actions_dir: &Path, name: &str, git_ref: &str) -> Result<PathBuf, String> {
-    let base = join_safe_rel(actions_dir, name)?;
-    join_safe_rel(&base, git_ref)
+/// The directory of the repository of `reference`. The repositories of a named
+/// server have one of their own, because another server can have the same names.
+fn repo_dest(actions_dir: &Path, reference: &ActionReference) -> Result<PathBuf, String> {
+    let server = reference
+        .server
+        .as_deref()
+        .map(gitea_uses::server_directory);
+    let base = server.map_or_else(|| actions_dir.to_path_buf(), |dir| actions_dir.join(dir));
+    let base = join_safe_rel(&base, &reference.name_with_owner)?;
+    join_safe_rel(&base, &reference.git_ref)
 }
 
 fn join_safe_rel(base: &Path, raw: &str) -> Result<PathBuf, String> {

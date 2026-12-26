@@ -75,6 +75,7 @@ async fn resolve_actions_reads_recorded_response_and_sends_dependencies() {
         panic!("valid launch URL must succeed");
     };
     let refs = [ActionReference {
+        server: None,
         name_with_owner: "actions/checkout".to_owned(),
         git_ref: "3d3c42e5aac5ba805825da76410c181273ba90b1".to_owned(),
         path: Some("sub".to_owned()),
@@ -144,6 +145,7 @@ async fn resolve_actions_stops_on_422_and_on_a_429_that_outlasts_the_connection(
         panic!("service init");
     };
     let refs = [ActionReference {
+        server: None,
         name_with_owner: "a/b".to_owned(),
         git_ref: "v1".to_owned(),
         path: None,
@@ -222,6 +224,7 @@ async fn resolve_actions_retries_500_then_succeeds() {
         panic!("service init");
     };
     let refs = [ActionReference {
+        server: None,
         name_with_owner: "a/b".to_owned(),
         git_ref: "v1".to_owned(),
         path: None,
@@ -260,6 +263,7 @@ async fn resolve_actions_refuses_non_https_tar_url_and_missing_fields() {
         panic!("service init");
     };
     let refs = [ActionReference {
+        server: None,
         name_with_owner: "a/b".to_owned(),
         git_ref: "v1".to_owned(),
         path: None,

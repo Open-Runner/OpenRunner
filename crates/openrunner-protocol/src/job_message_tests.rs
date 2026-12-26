@@ -587,6 +587,7 @@ fn every_reference_type_is_read_and_an_unknown_one_is_refused() {
         (
             json!({ "type": 1, "name": "actions/checkout", "ref": "v4", "repositoryType": "GitHub" }),
             StepReference::Repository {
+                server: None,
                 name: Some("actions/checkout".to_owned()),
                 git_ref: Some("v4".to_owned()),
                 repository_type: Some("GitHub".to_owned()),

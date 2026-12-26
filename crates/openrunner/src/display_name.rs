@@ -503,6 +503,7 @@ mod tests {
 
         let mut local_action = base_step();
         local_action.reference = StepReference::Repository {
+            server: None,
             name: None,
             git_ref: None,
             repository_type: Some("self".to_owned()),
@@ -517,6 +518,7 @@ mod tests {
 
         let mut remote_action = base_step();
         remote_action.reference = StepReference::Repository {
+            server: None,
             name: Some("owner/repo".to_owned()),
             git_ref: Some("v1".to_owned()),
             repository_type: None,

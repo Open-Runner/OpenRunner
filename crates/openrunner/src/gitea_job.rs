@@ -10,6 +10,7 @@ use openrunner_template::{
 };
 use openrunner_worker::containers::escape;
 
+use crate::gitea_uses::{self, UsesError, leaves};
 use crate::self_repository;
 
 /// A task as a job. What is not part of a job body is beside it.
@@ -38,12 +39,8 @@ pub struct GiteaJob {
 pub enum JobError {
     #[error("the workflow cannot be read: {0}")]
     Workflow(#[from] ManifestError),
-    #[error(
-        "'uses: {0}' names no action; it needs {{owner}}/{{repository}}[/{{path}}]@{{ref}}, ./{{path}}, $/{{path}} or docker://{{image}}"
-    )]
-    Uses(String),
-    #[error("'uses: {0}' names an action by the address of its server, which is not supported")]
-    Address(String),
+    #[error(transparent)]
+    Uses(#[from] UsesError),
     #[error("the 'cmd' of the service '{0}' has to be a list of texts without expressions")]
     List(String),
     #[error("the 'command' of the service '{0}' has a quote or a '\\' without an end")]
@@ -54,13 +51,14 @@ pub enum JobError {
     Random(#[from] RandomError),
 }
 
-/// Reads the one job of the workflow `yaml`.
+/// Reads the one job of the workflow `yaml` that the server at `server_url`
+/// sent.
 ///
 /// # Errors
 ///
 /// Fails when the workflow cannot be read, holds no job or several, or uses
 /// what a job body cannot hold.
-pub fn translate(yaml: &str) -> Result<GiteaJob, JobError> {
+pub fn translate(yaml: &str, server_url: &str) -> Result<GiteaJob, JobError> {
     let WorkflowJob {
         workflow,
         dispatch_inputs,
@@ -79,8 +77,9 @@ pub fn translate(yaml: &str) -> Result<GiteaJob, JobError> {
         continue_on_error,
     } = parse_workflow_job(yaml)?;
     let defaults = defaults_run.map(|run| mapping([("run", Some(run))]));
+    let steps = steps.into_iter().map(|parts| step(parts, server_url));
     let body = JobBody {
-        steps: steps.into_iter().map(step).collect::<Result<_, _>>()?,
+        steps: steps.collect::<Result<_, _>>()?,
         environment_variables: env,
         defaults: defaults.into_iter().collect(),
         job_container: container,
@@ -102,7 +101,7 @@ pub fn translate(yaml: &str) -> Result<GiteaJob, JobError> {
     })
 }
 
-fn step(step: WorkflowStep) -> Result<Step, JobError> {
+fn step(step: WorkflowStep, server_url: &str) -> Result<Step, JobError> {
     let (reference, inputs) = match step.kind {
         WorkflowStepKind::Run {
             script,
@@ -116,7 +115,7 @@ fn step(step: WorkflowStep) -> Result<Step, JobError> {
             ]);
             (StepReference::Script, Some(inputs))
         }
-        WorkflowStepKind::Uses { uses, with } => (reference(&uses)?, with),
+        WorkflowStepKind::Uses { uses, with } => (reference(&uses, server_url)?, with),
     };
     Ok(Step {
         id: new_guid()?,
@@ -134,8 +133,7 @@ fn step(step: WorkflowStep) -> Result<Step, JobError> {
     })
 }
 
-fn reference(uses: &str) -> Result<StepReference, JobError> {
-    let malformed = || JobError::Uses(uses.to_owned());
+fn reference(uses: &str, server_url: &str) -> Result<StepReference, UsesError> {
     if let Some(image) = uses.strip_prefix("docker://") {
         return Ok(StepReference::ContainerRegistry {
             image: Some(image.to_owned()),
@@ -143,6 +141,7 @@ fn reference(uses: &str) -> Result<StepReference, JobError> {
     }
     if uses.starts_with("./") {
         return Ok(StepReference::Repository {
+            server: None,
             name: None,
             git_ref: None,
             repository_type: Some("self".to_owned()),
@@ -151,35 +150,10 @@ fn reference(uses: &str) -> Result<StepReference, JobError> {
     }
     if let Some(path) = self_repository::path_of(uses) {
         let path = Some(path).filter(|path| !path.contains('@') && !leaves(path));
-        return path.map(self_repository::unresolved).ok_or_else(malformed);
+        let resolved = path.map(self_repository::unresolved);
+        return resolved.ok_or_else(|| UsesError::Malformed(uses.to_owned()));
     }
-    if uses.contains("://") || uses.starts_with("self:") {
-        return Err(JobError::Address(uses.to_owned()));
-    }
-    remote(uses).ok_or_else(malformed)
-}
-
-/// The reference to an action of another repository.
-fn remote(uses: &str) -> Option<StepReference> {
-    let (target, git_ref) = uses.split_once('@')?;
-    if git_ref.is_empty() || leaves(target) {
-        return None;
-    }
-    let mut parts = target.splitn(3, '/');
-    let mut name = || parts.next().filter(|part| !part.is_empty() && *part != ".");
-    let (owner, repository) = (name()?, name()?);
-    let path = parts.next().filter(|path| !path.is_empty());
-    Some(StepReference::Repository {
-        name: Some(format!("{owner}/{repository}")),
-        git_ref: Some(git_ref.to_owned()),
-        repository_type: Some("GitHub".to_owned()),
-        path: path.map(str::to_owned),
-    })
-}
-
-/// Whether `path` can name a place outside the directory it starts in.
-fn leaves(path: &str) -> bool {
-    path.split(['/', '\\']).any(|part| part == "..")
+    gitea_uses::remote(uses, server_url).map(self_repository::remote)
 }
 
 /// The services with one `command` text each, in which every argument is

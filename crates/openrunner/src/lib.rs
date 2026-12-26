@@ -41,6 +41,7 @@ pub mod gitea_labels;
 pub mod gitea_place;
 pub mod gitea_registration;
 pub mod gitea_serve;
+pub mod gitea_uses;
 pub mod github_app;
 pub mod history;
 pub mod history_reader;

@@ -88,6 +88,9 @@ pub enum ContextData {
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub enum StepReference {
     Repository {
+        /// The address of the server with the repository, when it is not the
+        /// one that the actions of the job come from.
+        server: Option<String>,
         name: Option<String>,
         git_ref: Option<String>,
         repository_type: Option<String>,
@@ -718,6 +721,7 @@ fn source_type(name: &str) -> Option<i64> {
 
 fn repository(fields: &mut Fields, at: &str) -> Result<StepReference, JobMessageError> {
     Ok(StepReference::Repository {
+        server: None,
         name: optional_at(fields, at, "name", string)?,
         git_ref: optional_at(fields, at, "ref", string)?,
         repository_type: optional_at(fields, at, "repositoryType", string)?,

@@ -233,6 +233,7 @@ pub(super) fn outer(
         continue_on_error: None,
         timeout_in_minutes: None,
         reference: StepReference::Repository {
+            server: None,
             name: Some(name.to_owned()),
             git_ref: Some(git_ref.to_owned()),
             repository_type: Some("GitHub".to_owned()),
@@ -249,6 +250,7 @@ pub(super) fn outer(
 pub(super) fn local_outer(path: &str) -> Step {
     Step {
         reference: StepReference::Repository {
+            server: None,
             name: None,
             git_ref: None,
             repository_type: Some("self".to_owned()),

@@ -8,12 +8,14 @@ use openrunner_worker::process::split_arguments;
 
 use super::*;
 
+const SERVER: &str = "https://git.example.com";
+
 fn job(lines: &str) -> Result<GiteaJob, JobError> {
     let mut yaml = "jobs:\n  build:\n".to_owned();
     for line in lines.lines() {
         yaml.extend(["    ", line, "\n"]);
     }
-    translate(&yaml)
+    translate(&yaml, SERVER)
 }
 
 /// Gives `read` the templates with a `matrix` of `n: "7"`, `on: true` and
@@ -46,7 +48,7 @@ fn a_recorded_task_becomes_a_job() {
         .as_str()
         .unwrap();
     let yaml = base64::Engine::decode(&base64::engine::general_purpose::STANDARD, payload).unwrap();
-    let job = translate(std::str::from_utf8(&yaml).unwrap()).unwrap();
+    let job = translate(std::str::from_utf8(&yaml).unwrap(), SERVER).unwrap();
     assert_eq!(job.id, "many");
     assert!(job.strategy.is_some());
     assert_eq!(job.condition, "always()");
@@ -186,6 +188,7 @@ fn the_command_of_a_service_is_split_like_a_shell_command() {
 fn each_form_of_uses_becomes_its_reference() {
     let repository = |name: Option<&str>, git_ref: Option<&str>, kind: &str, path: Option<&str>| {
         StepReference::Repository {
+            server: None,
             name: name.map(str::to_owned),
             git_ref: git_ref.map(str::to_owned),
             repository_type: Some(kind.to_owned()),
@@ -235,14 +238,7 @@ fn a_uses_that_names_no_action_is_refused() {
     ] {
         let result = job(&format!("steps: [{{uses: '{uses}'}}]"));
         assert!(
-            matches!(result, Err(JobError::Uses(text)) if text == uses),
-            "{uses}"
-        );
-    }
-    for uses in ["https://git.example.com/a/b@v1", "self:a/b@v1"] {
-        let result = job(&format!("steps: [{{uses: '{uses}'}}]"));
-        assert!(
-            matches!(result, Err(JobError::Address(text)) if text == uses),
+            matches!(result, Err(JobError::Uses(UsesError::Malformed(text))) if text == uses),
             "{uses}"
         );
     }

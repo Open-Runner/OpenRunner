@@ -7,6 +7,7 @@ use openrunner_protocol::job_message::{JobBody, StepReference};
 use openrunner_protocol::launch::ActionReference;
 
 use crate::contexts;
+use crate::script;
 use crate::setup::context_field;
 
 /// The job variable that allows these references.
@@ -21,22 +22,42 @@ pub(crate) const UNRESOLVED: &str = "Unable to resolve self-reference '$/'. This
 pub(crate) struct SelfRepository {
     allowed: bool,
     /// The repository and the commit of the workflow file.
-    workflow: Option<(String, String)>,
+    workflow: Option<ActionReference>,
+    /// The address of the Gitea server that sent the job.
+    gitea: Option<String>,
 }
 
 impl SelfRepository {
     pub(crate) fn of(body: &JobBody) -> Self {
-        let job = |field| context_field(body, "job", field).filter(|text| !text.is_empty());
-        let workflow = job("workflow_repository").zip(job("workflow_sha"));
+        if body.gitea {
+            return Self::of_gitea(body);
+        }
         Self {
             allowed: contexts::variable(body, ALLOWED).is_some_and(contexts::is_true),
-            workflow: workflow.map(|(name, sha)| (name.to_owned(), sha.to_owned())),
+            workflow: workflow(body, "job", ["workflow_repository", "workflow_sha"], None),
+            gitea: None,
         }
     }
 
-    /// The action at `path` of `holder`, the repository and the ref of the
-    /// file with the reference. Without a holder the file is the workflow, or
-    /// an action in the workspace, which counts as part of its repository.
+    fn of_gitea(body: &JobBody) -> Self {
+        let connection = script::system_connection(body).ok();
+        let server = connection.and_then(|connection| connection.url.clone());
+        Self {
+            allowed: true,
+            workflow: workflow(body, "github", ["repository", "sha"], server.clone()),
+            gitea: server,
+        }
+    }
+
+    /// The address of the Gitea server that sent the job; none for a job
+    /// from another kind of server.
+    pub(crate) fn gitea(&self) -> Option<&str> {
+        self.gitea.as_deref()
+    }
+
+    /// The action at `path` of `holder`, the action whose file holds the
+    /// reference. Without a holder the file is the workflow, or an action in
+    /// the workspace, which counts as part of its repository.
     ///
     /// # Errors
     ///
@@ -45,19 +66,33 @@ impl SelfRepository {
     pub(crate) fn resolve(
         &self,
         path: &str,
-        holder: Option<(&str, &str)>,
+        holder: Option<&ActionReference>,
     ) -> Result<ActionReference, String> {
-        let workflow = self.workflow.as_ref();
         holder
-            .or(workflow.map(|(name, sha)| (name.as_str(), sha.as_str())))
+            .or(self.workflow.as_ref())
             .filter(|_| self.allowed)
-            .map(|(name, git_ref)| ActionReference {
-                name_with_owner: name.to_owned(),
-                git_ref: git_ref.to_owned(),
+            .map(|holder| ActionReference {
                 path: Some(path.to_owned()),
+                ..holder.clone()
             })
             .ok_or_else(|| UNRESOLVED.to_owned())
     }
+}
+
+/// The repository and the commit that `context` names in `fields`.
+fn workflow(
+    body: &JobBody,
+    context: &str,
+    [name, sha]: [&str; 2],
+    server: Option<String>,
+) -> Option<ActionReference> {
+    let field = |field| context_field(body, context, field).filter(|text| !text.is_empty());
+    Some(ActionReference {
+        server,
+        name_with_owner: field(name)?.to_owned(),
+        git_ref: field(sha)?.to_owned(),
+        path: None,
+    })
 }
 
 /// The path that `uses` names in its own repository, if it is such a
@@ -108,6 +143,7 @@ pub(crate) fn resolve_steps(body: &JobBody) -> (Cow<'_, JobBody>, Vec<String>) {
 /// is resolved.
 pub(crate) fn unresolved(path: &str) -> StepReference {
     StepReference::Repository {
+        server: None,
         name: None,
         git_ref: None,
         repository_type: Some(REPOSITORY_TYPE.to_owned()),
@@ -118,6 +154,7 @@ pub(crate) fn unresolved(path: &str) -> StepReference {
 /// The step reference to an action of a repository.
 pub(crate) fn remote(action: ActionReference) -> StepReference {
     StepReference::Repository {
+        server: action.server,
         name: Some(action.name_with_owner),
         git_ref: Some(action.git_ref),
         repository_type: Some("GitHub".to_owned()),

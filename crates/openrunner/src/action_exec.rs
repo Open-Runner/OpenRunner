@@ -934,6 +934,7 @@ fn print_action_details(
             git_ref,
             repository_type,
             path,
+            ..
         } => {
             if repository_type
                 .as_deref()
