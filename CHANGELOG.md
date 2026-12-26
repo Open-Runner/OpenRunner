@@ -5,6 +5,7 @@
 ### Added
 - The web interface shows the repository, organization or enterprise of each registration with a link to it. The MCP tool `get_status` gives the address too.
 - The web interface and the MCP tool `get_status` show why a registration failed, until it is connected again. The reason was only in the log of the service before.
+- The log of a step has a button that leads to its first error when that error is far down.
 
 ### Changed
 - The **Status** page of the web interface lists the registrations with a problem first and then the ones that run a job, tells how many have a problem, and leads to the form when there is no registration. The version and the machine are on the **System** page only.

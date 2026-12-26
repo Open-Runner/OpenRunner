@@ -11,6 +11,9 @@ const WAIT = 1500;
 /** The lines that are shown before the reader asks for more. */
 const LINES_AT_ONCE = 20000;
 
+/** An error further down than this many lines gets a button that leads to it. */
+const LINES_IN_SIGHT = 20;
+
 /** The lines of one block, which the browser lays out only when seen. */
 const BLOCK_LINES = 200;
 
@@ -72,9 +75,16 @@ class Lines {
   /** The log and the parts that are open in it, each inside the one before. */
   #open;
   #block = null;
+  /** The first line that is an error. */
+  #error = null;
 
   constructor(root) {
     this.#open = [{ lines: root, depth: 0 }];
+  }
+
+  /** The first line that is an error, when it is far from the first line. */
+  get farError() {
+    return this.#error;
   }
 
   /** Adds the lines that `text` completes and returns their count. */
@@ -99,7 +109,11 @@ class Lines {
     } else if (ended && line.kind === "end") {
       ended.finish(line.conclusion, line.milliseconds);
     } else if (line.kind !== "endgroup") {
-      this.#append(lineNode(line));
+      const node = lineNode(line);
+      this.#append(node);
+      if (line.kind === "error" && line.number > LINES_IN_SIGHT) {
+        this.#error ??= node;
+      }
     }
   }
 
@@ -136,6 +150,16 @@ class Lines {
   }
 }
 
+/** Opens the groups around the line `node` and brings it into sight. */
+function reveal(node) {
+  for (let part = node.closest("details"); part; part = part.parentElement.closest("details")) {
+    part.open = true;
+  }
+  node.tabIndex = -1;
+  node.focus({ preventScroll: true });
+  node.scrollIntoView({ block: "center" });
+}
+
 function isAtEnd() {
   const page = document.documentElement;
   return page.scrollHeight - page.scrollTop - page.clientHeight < 80;
@@ -150,7 +174,9 @@ export function showLog(container, path, signal, { ended, follows }) {
   const root = el("div", { class: "log-lines" });
   const lines = new Lines(root);
   const notice = el("p", { class: "log-notice" }, t("log.waiting"));
-  container.append(root, notice);
+  const jump = el("button", { type: "button", class: "button", hidden: true }, t("log.first_error"));
+  jump.addEventListener("click", () => reveal(lines.farError));
+  container.append(jump, root, notice);
   let next = { block: 1, offset: 0 };
   let shown = 0;
   let allowed = LINES_AT_ONCE;
@@ -170,6 +196,7 @@ export function showLog(container, path, signal, { ended, follows }) {
     const atEnd = follows() && isAtEnd();
     const part = await get(`${path}?block=${next.block}&offset=${next.offset}`, signal);
     shown += lines.add(part.text);
+    jump.hidden = !lines.farError;
     next = part.next;
     if (atEnd) {
       window.scrollTo(0, document.documentElement.scrollHeight);

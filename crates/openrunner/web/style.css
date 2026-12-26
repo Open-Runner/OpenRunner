@@ -861,6 +861,7 @@ fieldset {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
 }
+  font: 14px/1.5 system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
 
 /* A step of a composite action; what it wrote is one level further in. */
 .line-state {
