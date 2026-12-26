@@ -1,13 +1,15 @@
 //! Client for the GitHub Actions runner protocol: registration, OAuth access
 //! tokens, the broker session and messages, and the run service.
 //!
-//! The protocol is described in `docs/protocol.md`.
+//! The protocol is described in `docs/protocol.md`. The module [`gitea`] is the
+//! client for the runner service of a Gitea server.
 
 pub mod blob;
 pub mod broker;
 pub mod config_refresh;
 mod der;
 pub mod feed;
+pub mod gitea;
 pub mod github;
 pub mod github_app;
 pub mod guid;

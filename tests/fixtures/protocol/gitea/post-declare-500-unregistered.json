@@ -1,0 +1,39 @@
+{
+  "measured": true,
+  "source": {
+    "server": "Gitea 28.5.0",
+    "refs": [
+      "gitea.dev/actionslib@v1.8.0/runner/v1/messages.pb.go"
+    ]
+  },
+  "notes": "The answer is recorded from a Gitea server, with fake values. The request is written from the message types in source.refs.",
+  "request": {
+    "method": "POST",
+    "url": "https://gitea.example.com/api/actions/runner.v1.RunnerService/Declare",
+    "headers": {
+      "Content-Type": "application/json",
+      "Connect-Protocol-Version": "1",
+      "X-Runner-Uuid": "00000000-0000-4000-8000-000000000007",
+      "X-Runner-Token": "<redacted>"
+    },
+    "body": {
+      "version": "1.2.3",
+      "labels": [
+        "ubuntu-latest"
+      ],
+      "capabilities": [
+        "cancelling"
+      ]
+    }
+  },
+  "response": {
+    "status": 500,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "code": "unknown",
+      "message": "rpc error: code = Unauthenticated desc = unregistered runner"
+    }
+  }
+}

@@ -1,0 +1,30 @@
+{
+  "measured": true,
+  "source": {
+    "server": "Gitea 28.5.0",
+    "refs": [
+      "gitea.dev/actionslib@v1.8.0/runner/v1/messages.pb.go"
+    ]
+  },
+  "notes": "The answer is recorded from a Gitea server, with fake values. The request is written from the message types in source.refs.",
+  "request": {
+    "method": "POST",
+    "url": "https://gitea.example.com/api/actions/ping.v1.PingService/Ping",
+    "headers": {
+      "Content-Type": "application/json",
+      "Connect-Protocol-Version": "1"
+    },
+    "body": {
+      "data": "x"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "data": "Hello, x!"
+    }
+  }
+}

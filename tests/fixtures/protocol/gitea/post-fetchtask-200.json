@@ -1,0 +1,81 @@
+{
+  "measured": true,
+  "source": {
+    "server": "Gitea 28.5.0",
+    "refs": [
+      "gitea.dev/actionslib@v1.8.0/runner/v1/messages.pb.go"
+    ]
+  },
+  "notes": "The answer is recorded from a Gitea server, with fake values. The request is written from the message types in source.refs.",
+  "request": {
+    "method": "POST",
+    "url": "https://gitea.example.com/api/actions/runner.v1.RunnerService/FetchTask",
+    "headers": {
+      "Content-Type": "application/json",
+      "Connect-Protocol-Version": "1",
+      "X-Runner-Uuid": "00000000-0000-4000-8000-000000000007",
+      "X-Runner-Token": "<redacted>"
+    },
+    "body": {
+      "tasksVersion": "0"
+    }
+  },
+  "response": {
+    "status": 200,
+    "headers": {
+      "Content-Type": "application/json"
+    },
+    "body": {
+      "task": {
+        "id": "4",
+        "workflowPayload": "J29uJzogcHVzaApqb2JzOgogIG1hbnk6CiAgICBuYW1lOiBtYW55ICgxKQogICAgcnVucy1vbjogcHJvYmUKICAgIGlmOiBhbHdheXMoKQogICAgc3RlcHM6CiAgICAgIC0gcnVuOiBlY2hvICIke3sgbWF0cml4Lm4gfX0gJHt7IG5lZWRzLnBsYWluLm91dHB1dHMud29yZCB9fSIKICAgIHN0cmF0ZWd5OgogICAgICBtYXRyaXg6CiAgICAgICAgJ24nOgogICAgICAgICAgLSAxCiAgICAgIGpvYi10b3RhbDogMgo=",
+        "context": {
+          "event_name": "push",
+          "job": "many",
+          "ref": "refs/heads/example",
+          "ref_name": "example",
+          "ref_type": "branch",
+          "run_attempt": "1",
+          "run_id": "1",
+          "run_number": "1",
+          "retention_days": "90",
+          "secret_source": "Actions",
+          "actor": "example-user",
+          "repository": "example-user/example-repo",
+          "repository_owner": "example-user",
+          "server_url": "https://gitea.example.com/",
+          "api_url": "https://gitea.example.com/api/v1",
+          "sha": "0123456789abcdef0123456789abcdef01234567",
+          "token": "fake-job-token",
+          "gitea_runtime_token": "fake-runtime-token",
+          "gitea_default_actions_url": "https://github.com",
+          "ref_protected": false,
+          "event": {
+            "ref": "refs/heads/example",
+            "repository": {
+              "full_name": "example-user/example-repo",
+              "id": 1
+            }
+          }
+        },
+        "secrets": {
+          "GITEA_TOKEN": "fake-job-token",
+          "GITHUB_TOKEN": "fake-job-token",
+          "PROBE": "fake-secret"
+        },
+        "needs": {
+          "plain": {
+            "outputs": {
+              "word": "hello"
+            },
+            "result": "RESULT_SUCCESS"
+          }
+        },
+        "vars": {
+          "PLACE": "here"
+        }
+      },
+      "tasksVersion": "10"
+    }
+  }
+}
