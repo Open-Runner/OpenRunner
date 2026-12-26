@@ -138,6 +138,8 @@ export const TEXTS = {
     "settings.next_command": "Used by the next command",
     "settings.registrations": "Settings of each registration",
     "settings.default": "As in the general settings",
+    "settings.on": "On",
+    "settings.off": "Off",
     "settings.no_limit": "No limit",
     "settings.extra_env":
       "Environment variables of the jobs of this registration, one NAME=value on each line. Steps inside a container do not get them. Everyone who can open this page sees the values.",
@@ -455,6 +457,8 @@ export const TEXTS = {
     "settings.next_command": "Sonraki komutta uygulananlar",
     "settings.registrations": "Kayıtların kendi ayarları",
     "settings.default": "Genel ayarla aynı",
+    "settings.on": "Açık",
+    "settings.off": "Kapalı",
     "settings.no_limit": "Sınır yok",
     "settings.extra_env":
       "Bu kaydın işlerine verilen environment variable'lar. Her satıra bir AD=değer yazılır. Container içindeki adımlar bunları almaz. Bu sayfayı açabilen herkes değerleri görür.",

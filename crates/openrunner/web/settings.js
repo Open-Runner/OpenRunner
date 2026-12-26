@@ -202,14 +202,13 @@ function variables(id, value, disabled) {
   return control(el("textarea", attributes, value));
 }
 
-/** The control for one value of a registration. */
+/** The control for one value of a registration; `choices` are values with texts. */
 function fieldControl(id, field, value, disabled, choices) {
   if (field === "extra_env") {
     return variables(id, value, disabled);
   }
   if (choices) {
-    const options = choices.map((name) => [name, name]);
-    return choice(id, value, [["", t("settings.default")], ...options], disabled);
+    return choice(id, value, [["", t("settings.default")], ...choices], disabled);
   }
   const placeholder = t("settings.no_limit");
   return control(el("input", { id, value, disabled, placeholder, spellcheck: "false" }));
@@ -324,8 +323,14 @@ class Form {
 
   #registration(registration, index) {
     const mode = this.#view.settings.find(({ key }) => key === "execution_mode");
-    const switches = SWITCHES.map((field) => [field, ["true", "false"]]);
-    const choices = { execution_mode: mode.kind.choice, ...Object.fromEntries(switches) };
+    const onOff = [
+      ["true", t("settings.on")],
+      ["false", t("settings.off")],
+    ];
+    const choices = {
+      execution_mode: mode.kind.choice.map((name) => [name, name]),
+      ...Object.fromEntries(SWITCHES.map((field) => [field, onOff])),
+    };
     const controls = new Map();
     const labels = FIELDS.map((field) => {
       const id = `registration-${index}-${field}`;
