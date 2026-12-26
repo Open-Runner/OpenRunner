@@ -14,7 +14,9 @@ use crate::app_sync::{LastRead, Seen as AppRead};
 use crate::gate::{Gate, Hold};
 use crate::github_app::ConnectedApp;
 use crate::history::History;
-use crate::history_reader::{Cursor, JobDetail, JobPage, LogPart, ReadError, SummaryPart};
+use crate::history_reader::{
+    Choices, Cursor, JobDetail, JobFilter, JobPage, LogPart, ReadError, SummaryPart,
+};
 use crate::list::{NONE, columns};
 use crate::listener::Host;
 use crate::live::{Link, Live, Seen};
@@ -458,13 +460,22 @@ impl Manager {
         }
     }
 
-    /// The jobs of page `page`, counted from 1.
+    /// The jobs of page `page`, counted from 1, that `filter` takes.
     ///
     /// # Errors
     ///
     /// Fails when the history cannot be read.
-    pub async fn jobs(&self, page: usize) -> Result<JobPage, ReadError> {
-        self.history.page(page).await
+    pub async fn jobs(&self, page: usize, filter: JobFilter) -> Result<JobPage, ReadError> {
+        self.history.page(page, filter).await
+    }
+
+    /// The repositories and the registrations of the jobs in the history.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the history cannot be read.
+    pub async fn job_choices(&self) -> Result<Choices, ReadError> {
+        self.history.choices().await
     }
 
     /// The job `id` with its steps.

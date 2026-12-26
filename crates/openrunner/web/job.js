@@ -185,9 +185,8 @@ function head(job) {
     el("h1", {}, stateIcon(state), job.record.name),
     el(
       "p",
-      { class: "muted" },
-      t(`state.${state}`),
-      address && " · ",
+      { class: "job-about muted" },
+      el("span", {}, t(`state.${state}`)),
       address &&
         el("a", { href: address, target: "_blank", rel: "noopener noreferrer" }, t("job.github")),
     ),

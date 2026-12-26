@@ -37,7 +37,7 @@ use crate::access::{Access, SESSION_LIFE};
 use crate::app_connect::{self, Created};
 use crate::app_page::{self, Told};
 use crate::command::Terminal;
-use crate::history_reader::{Cursor, ReadError};
+use crate::history_reader::{Cursor, JobFilter, ReadError};
 use crate::manage::Manager;
 use crate::mcp;
 use crate::operation::{Operation, OperationError};
@@ -424,6 +424,7 @@ enum Guarded {
     Session,
     Status,
     Jobs,
+    JobChoices,
     Job(String),
     Log(String, String),
     Summary(String, String),
@@ -470,6 +471,7 @@ impl Target {
                 Guarded::Session
                 | Guarded::Status
                 | Guarded::Jobs
+                | Guarded::JobChoices
                 | Guarded::Job(_)
                 | Guarded::Log(..)
                 | Guarded::Summary(..)
@@ -494,6 +496,7 @@ impl Guarded {
             ["github-app", "connect"] => Some(Self::ConnectApp),
             ["github-app", "created"] => Some(Self::Start(Start::App)),
             ["jobs"] => Some(Self::Jobs),
+            ["job-choices"] => Some(Self::JobChoices),
             ["jobs", id] => Some(Self::Job(id.to_owned())),
             ["jobs", id, "cancel"] => Some(Self::Cancel(id.to_owned())),
             ["jobs", id, "logs", step] => Some(Self::Log(id.to_owned(), step.to_owned())),
@@ -670,9 +673,15 @@ async fn carry_out(
         Guarded::Session => Ok(json_answer(&json!({ "user": user }))),
         Guarded::Status => serialized(Ok(manager.status())),
         Guarded::Jobs => {
-            let page = number(query, "page")?.map_or(1, NonZeroUsize::get);
-            serialized(manager.jobs(page).await)
+            let page = parameter(query, "page")?.map_or(1, NonZeroUsize::get);
+            let filter = JobFilter {
+                state: parameter(query, "state")?,
+                repository: parameter(query, "repository")?,
+                registration: parameter(query, "registration")?,
+            };
+            serialized(manager.jobs(page, filter).await)
         }
+        Guarded::JobChoices => serialized(manager.job_choices().await),
         Guarded::Job(id) => serialized(manager.job(id).await),
         Guarded::Log(id, step) => {
             serialized(manager.log(id, step, cursor(query)?, TEXT_PART).await)
@@ -718,7 +727,7 @@ async fn summary(
     query: &str,
     manager: &Manager,
 ) -> Result<Answer, Refusal> {
-    let offset = number(query, "offset")?.unwrap_or(0);
+    let offset = parameter(query, "offset")?.unwrap_or(0);
     serialized(manager.summary(id, step, offset, TEXT_PART).await)
 }
 
@@ -733,15 +742,15 @@ fn cancel(id: &str, manager: &Manager) -> Result<Answer, Refusal> {
 
 /// The place in a log that `query` names; the start of the log without one.
 fn cursor(query: &str) -> Result<Cursor, Refusal> {
-    let block: Option<NonZeroU32> = number(query, "block")?;
+    let block: Option<NonZeroU32> = parameter(query, "block")?;
     Ok(Cursor {
         block: block.map_or(Cursor::START.block, NonZeroU32::get),
-        offset: number(query, "offset")?.unwrap_or(Cursor::START.offset),
+        offset: parameter(query, "offset")?.unwrap_or(Cursor::START.offset),
     })
 }
 
-/// The number `name` of `query`; none when it is left out.
-fn number<T: FromStr>(query: &str, name: &str) -> Result<Option<T>, Refusal> {
+/// The value `name` of `query`; none when it is left out.
+fn parameter<T: FromStr>(query: &str, name: &str) -> Result<Option<T>, Refusal> {
     url::form_urlencoded::parse(query.as_bytes())
         .find(|(key, _)| key == name)
         .map(|(_, value)| value.parse().map_err(|_| BAD_REQUEST))

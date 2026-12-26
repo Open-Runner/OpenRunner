@@ -116,7 +116,7 @@ Arayüzün dili tarayıcınıza, teması sisteminize göre seçilir. İkisini de
 | Sayfa        | Yapabilecekleriniz                                                                                                                                                              |
 |--------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | **Durum**    | Her kaydın GitHub bağlantısını ve son işleri görürsünüz. Sorunlu kayıtlar en üsttedir                                                                                           |
-| **İşler**    | Bir işin adımlarını, log'larını ve özetlerini açar, çalışan adımı canlı izler veya işi iptal edersiniz                                                                          |
+| **İşler**    | İşleri duruma, repoya ve kayda göre filtrelersiniz. Bir işin adımlarını, log'larını ve özetlerini açar, çalışan adımı canlı izler veya işi iptal edersiniz                      |
 | **Kayıtlar** | Repository, organization veya enterprise ekler ya da silersiniz; sunucuyu bir [GitHub App](github-app.tr.md)'e bağlarsınız                                                      |
 | **Ayarlar**  | `config.toml` ayarlarını değiştirirsiniz. Sayfa, yeniden başlatmayı veya sonraki komutu bekleyen ayarları belirtir ve bir environment variable'ın belirlediği ayarları kilitler |
 | **Sistem**   | Sürümü ve makineyi görür, yeni sürümü yükler veya servisi yeniden başlatırsınız                                                                                                 |
@@ -194,22 +194,22 @@ JSON ile ayarlanan istemciler genellikle şu biçimi kullanır:
 
 ### Tool'lar
 
-| Tool                  | Değişiklik yapar mı? | Ne yapar?                                                                                   |
-|-----------------------|----------------------|---------------------------------------------------------------------------------------------|
-| `get_status`          | Hayır                | Sürümü, varsa yeni sürümü, kayıtları ve yeni iş alınmıyorsa nedenini gösterir               |
-| `list_jobs`           | Hayır                | Geçmişteki işleri listeler, bir sayfada 25 iş vardır                                        |
-| `get_job`             | Hayır                | Bir işi, adımlarını ve hatalarını gösterir                                                  |
-| `get_step_log`        | Hayır                | Bir adımın log'unu en çok 32 KiB'lık parçalarla okur                                        |
-| `get_step_summary`    | Hayır                | Bir adımın özetini en çok 32 KiB'lık parçalarla okur                                        |
-| `cancel_job`          | Evet                 | Çalışan bir işi iptal eder                                                                  |
-| `get_settings`        | Hayır                | Ayarları ve her değişikliğin ne zaman uygulandığını gösterir                                |
-| `change_settings`     | Evet                 | `config.toml` ayarlarını değiştirir                                                         |
-| `add_registration`    | Evet                 | Repository, organization veya enterprise ekler                                              |
-| `connect_github_app`  | Evet                 | Servisi kendisine ait bir [GitHub App](github-app.tr.md)'e bağlayan sayfanın adresini verir |
-| `remove_registration` | Evet                 | Kaydı ve `config.toml` içindeki kendi ayarlarını siler                                      |
-| `install_update`      | Evet                 | `get_status` tool'unun gösterdiği yeni sürümü yükler                                        |
-| `get_operation`       | Hayır                | Son kayıt ekleme, kayıt silme veya sürüm yükleme işleminin sonucunu gösterir                |
-| `restart_service`     | Evet                 | Çalışan işler bitince servisi yeniden başlatır                                              |
+| Tool                  | Değişiklik yapar mı? | Ne yapar?                                                                                    |
+|-----------------------|----------------------|----------------------------------------------------------------------------------------------|
+| `get_status`          | Hayır                | Sürümü, varsa yeni sürümü, kayıtları ve yeni iş alınmıyorsa nedenini gösterir                |
+| `list_jobs`           | Hayır                | Geçmişteki işleri listeler, bir sayfada 25 iş vardır. Duruma, repoya ve kayda göre filtreler |
+| `get_job`             | Hayır                | Bir işi, adımlarını ve hatalarını gösterir                                                   |
+| `get_step_log`        | Hayır                | Bir adımın log'unu en çok 32 KiB'lık parçalarla okur                                         |
+| `get_step_summary`    | Hayır                | Bir adımın özetini en çok 32 KiB'lık parçalarla okur                                         |
+| `cancel_job`          | Evet                 | Çalışan bir işi iptal eder                                                                   |
+| `get_settings`        | Hayır                | Ayarları ve her değişikliğin ne zaman uygulandığını gösterir                                 |
+| `change_settings`     | Evet                 | `config.toml` ayarlarını değiştirir                                                          |
+| `add_registration`    | Evet                 | Repository, organization veya enterprise ekler                                               |
+| `connect_github_app`  | Evet                 | Servisi kendisine ait bir [GitHub App](github-app.tr.md)'e bağlayan sayfanın adresini verir  |
+| `remove_registration` | Evet                 | Kaydı ve `config.toml` içindeki kendi ayarlarını siler                                       |
+| `install_update`      | Evet                 | `get_status` tool'unun gösterdiği yeni sürümü yükler                                         |
+| `get_operation`       | Hayır                | Son kayıt ekleme, kayıt silme veya sürüm yükleme işleminin sonucunu gösterir                 |
+| `restart_service`     | Evet                 | Çalışan işler bitince servisi yeniden başlatır                                               |
 
 ### Yapay Zekâ İstemcisine Erişim Vermeden Önce
 

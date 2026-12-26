@@ -9,10 +9,10 @@ import { LineReader, Outline, styled } from "../log_lines.js";
 import { markdown } from "../markdown.js";
 import { latest, told } from "../operation.js";
 import { requestOf } from "../registrations.js";
-import { aboutAll, ordered, placeOf } from "../jobs.js";
+import { aboutAll, askedFor, ordered, placeOf, queryOf } from "../jobs.js";
 import { changeOf, grouped, ownFields, refusedValue, risksOf, stateFor } from "../settings.js";
 import { aboutUpdate } from "../system.js";
-import { TEXTS, clock, elapsed } from "../texts.js";
+import { TEXTS, ago, clock, elapsed } from "../texts.js";
 
 const TIME = "2026-01-02T03:04:05.1234567Z ";
 
@@ -475,6 +475,31 @@ test("only connected registrations are told to be connected", () => {
   assert.equal(aboutAll([{ link: "connected" }, { link: "waiting" }]), null);
   assert.equal(aboutAll([{ link: "starting" }]), null);
   assert.equal(aboutAll([]), null);
+});
+
+// The address is shared and typed by hand, and the server refuses a state
+// that it does not know.
+test("the filter of the jobs is in the address and a wrong part of it is left out", () => {
+  const asked = { page: 2, state: "failure", repository: "octo-org/api", registration: "a & b" };
+  assert.deepEqual(askedFor(queryOf(asked)), asked);
+  const none = { page: 1, state: "", repository: "", registration: "" };
+  assert.equal(queryOf(none), "");
+  for (const wrong of [undefined, "page=0&state=broken", "page=x&state=", "page=-1", "page=1.5"]) {
+    assert.deepEqual(askedFor(wrong), none, wrong);
+  }
+});
+
+test("a job of today tells how long ago it was and an older one its date", () => {
+  const now = Date.parse("2026-01-02T12:00:00Z");
+  globalThis.document = { documentElement: { lang: "en" } };
+  try {
+    assert.equal(ago("2026-01-02T11:55:00Z", now), "5 minutes ago");
+    assert.equal(ago("2026-01-02T09:00:00Z", now), "3 hours ago");
+    assert.match(ago("2025-12-24T09:00:30Z", now), /^Dec 2[345], 2025, \d+:00/);
+    assert.equal(ago("no time", now), "no time");
+  } finally {
+    delete globalThis.document;
+  }
 });
 
 test("a registration leads to its address on GitHub and nowhere else", () => {

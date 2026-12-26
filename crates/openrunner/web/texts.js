@@ -82,6 +82,15 @@ export const TEXTS = {
     "link.ended": "Ended",
     "link.failed": "Failed, tried again every minute",
     "jobs.none": "No job has run yet.",
+    "jobs.no_match": "No job matches the filter.",
+    "jobs.show_all": "Show all jobs",
+    "jobs.state": "State",
+    "jobs.state.all": "All states",
+    "jobs.repository": "Repository",
+    "jobs.repository.all": "All repositories",
+    "jobs.registration": "Registration",
+    "jobs.registration.all": "All registrations",
+    "loading": "Loading…",
     "log.first_error": "Go to the first error",
     "jobs.pages": "Pages",
     "jobs.page": "Page {page} of {pages}",
@@ -409,6 +418,16 @@ export const TEXTS = {
     "link.ended": "Sona erdi",
     "link.failed": "Hata verdi, dakikada bir yeniden denenir",
     "jobs.none": "Henüz hiç iş çalışmadı.",
+    "jobs.no_match": "Filtreye uyan iş yok.",
+    "jobs.show_all": "Bütün işleri göster",
+    "jobs.state": "Durum",
+    "jobs.state.all": "Bütün durumlar",
+    "jobs.repository": "Repository",
+    "jobs.repository.all": "Bütün repolar",
+    "jobs.registration": "Kayıt",
+    "jobs.registration.all": "Bütün kayıtlar",
+    "loading": "Yükleniyor…",
+    "log.first_error": "İlk hataya git",
     "jobs.pages": "Sayfalar",
     "jobs.page": "Sayfa {page} / {pages}",
     "jobs.newer": "Daha yeni",
@@ -418,7 +437,6 @@ export const TEXTS = {
     "job.github": "GitHub'da aç",
     "job.cancel": "İşi iptal et",
     "job.cancel.question": "Bu iş iptal edilsin mi? İş, GitHub'da iptal edilmiş olarak görünür.",
-    "log.first_error": "İlk hataya git",
     "job.cancelling": "İptal ediliyor…",
     "job.steps": "Adımlar",
     "job.errors": "İşin hataları",
@@ -681,6 +699,26 @@ export function dateTime(text) {
   const time = new Date(text);
   const format = new Intl.DateTimeFormat(language(), { dateStyle: "medium", timeStyle: "medium" });
   return Number.isNaN(time.getTime()) ? text : format.format(time);
+}
+
+/**
+ * How long ago `text` was, for less than a day, and the local date and time
+ * without seconds before that. A text that is no time stays as it is.
+ */
+export function ago(text, now = Date.now()) {
+  const time = new Date(text).getTime();
+  if (Number.isNaN(time)) {
+    return text;
+  }
+  const minutes = Math.round((time - now) / 60000);
+  if (Math.abs(minutes) >= 24 * 60) {
+    const format = { dateStyle: "medium", timeStyle: "short" };
+    return new Intl.DateTimeFormat(language(), format).format(time);
+  }
+  const relative = new Intl.RelativeTimeFormat(language(), { numeric: "auto" });
+  return Math.abs(minutes) < 60
+    ? relative.format(minutes, "minute")
+    : relative.format(Math.round(minutes / 60), "hour");
 }
 
 /** The time of day of `text` in the time zone of the browser. */

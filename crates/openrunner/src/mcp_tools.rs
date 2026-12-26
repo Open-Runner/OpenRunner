@@ -7,7 +7,7 @@ use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 
-use crate::history_reader::Cursor;
+use crate::history_reader::{Cursor, JobFilter, JobState};
 use crate::manage::Manager;
 use crate::operation::Operation;
 use crate::web::{BAD_REQUEST, NOT_RUNNING, Refusal};
@@ -57,7 +57,20 @@ pub(crate) const TOOLS: [Tool; 14] = [
         reads: true,
         input: || {
             object(
-                &json!({ "page": number(1, "The page, from 1. The default is 1.") }),
+                &json!({
+                    "page": number(1, "The page, from 1. The default is 1."),
+                    "state": {
+                        "type": "string",
+                        "enum": [
+                            "success", "failure", "cancelled", "skipped", "abandoned", "running",
+                            "cut",
+                        ],
+                        "description": "Only the jobs in this state. 'cut' is a job that was cut \
+                                        off by the end of the service.",
+                    },
+                    "repository": text("Only the jobs of this repository, as owner/name."),
+                    "registration": text("Only the jobs of the registration of this name."),
+                }),
                 &[],
             )
         },
@@ -261,6 +274,9 @@ struct Nothing {}
 #[serde(deny_unknown_fields)]
 struct Page {
     page: Option<NonZeroUsize>,
+    state: Option<JobState>,
+    repository: Option<String>,
+    registration: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -337,8 +353,19 @@ fn started(operation: &Operation) -> Result<Value, Refusal> {
 }
 
 async fn list_jobs(arguments: Value, manager: &Manager) -> Result<Value, Refusal> {
-    let Page { page } = read(arguments)?;
-    shown(manager.jobs(page.map_or(1, NonZeroUsize::get)).await?)
+    let Page {
+        page,
+        state,
+        repository,
+        registration,
+    } = read(arguments)?;
+    let filter = JobFilter {
+        state,
+        repository,
+        registration,
+    };
+    let page = page.map_or(1, NonZeroUsize::get);
+    shown(manager.jobs(page, filter).await?)
 }
 
 async fn get_job(arguments: Value, manager: &Manager) -> Result<Value, Refusal> {

@@ -64,7 +64,12 @@ impl Disk {
     }
 
     fn page(&self, number: usize) -> JobPage {
-        page(&self.dir(), &self.running, number).unwrap()
+        page(&self.dir(), &self.running, number, &JobFilter::default()).unwrap()
+    }
+
+    /// The jobs that `filter` takes.
+    fn filtered(&self, filter: &JobFilter) -> Vec<String> {
+        ids(&page(&self.dir(), &self.running, 1, filter).unwrap())
     }
 
     fn log(&self, from: Cursor) -> LogPart {
@@ -115,8 +120,100 @@ fn the_jobs_come_in_pages_with_the_running_and_the_newest_first() {
 #[test]
 fn a_history_without_a_directory_has_no_jobs() {
     let root = TempDir::new().unwrap();
-    let page = page(&root.path().join("history"), &RunningJobs::default(), 1).unwrap();
+    let dir = root.path().join("history");
+    let page = page(&dir, &RunningJobs::default(), 1, &JobFilter::default()).unwrap();
     assert_eq!((page.total, page.jobs), (0, Vec::new()));
+    assert!(choices(&dir).unwrap().repositories.is_empty());
+}
+
+/// A job of `repository` that `registration` ran to `conclusion`.
+fn of(repository: &str, registration: &str, conclusion: Option<Verdict>) -> JobRecord {
+    JobRecord {
+        repository: repository.to_owned(),
+        registration: registration.to_owned(),
+        conclusion,
+        ..empty_record()
+    }
+}
+
+#[test]
+fn a_filter_takes_the_jobs_that_match_each_part_of_it() {
+    let disk = Disk::new();
+    let jobs = [
+        of("octo-org/api", "a", Some(Verdict::Success)),
+        of("octo-org/api", "a", Some(Verdict::Failure)),
+        of("octo-org/docs", "b", Some(Verdict::Failure)),
+        of("octo-org/docs", "a", None),
+        of("octo-org/api", "b", None),
+    ];
+    for (number, record) in jobs.iter().enumerate() {
+        let age = Duration::from_hours(u64::try_from(number).unwrap());
+        disk.record(&numbered(number), record, age);
+    }
+    disk.runs(&numbered(4));
+    // A record that cannot be read matches nothing.
+    disk.write(&numbered(9), RECORD, "{");
+    let filter = |state: Option<&str>, repository: Option<&str>, registration: Option<&str>| {
+        let filter = JobFilter {
+            state: state.map(|state| state.parse().unwrap()),
+            repository: repository.map(str::to_owned),
+            registration: registration.map(str::to_owned),
+        };
+        disk.filtered(&filter)
+    };
+    let api = Some("octo-org/api");
+    assert_eq!(filter(Some("failure"), None, None), [1, 2].map(numbered));
+    assert_eq!(filter(Some("running"), None, None), [numbered(4)]);
+    assert_eq!(filter(Some("cut"), None, None), [numbered(3)]);
+    assert_eq!(filter(None, api, None), [4, 0, 1].map(numbered));
+    assert_eq!(filter(None, Some("Octo-Org/API"), None).len(), 3);
+    assert_eq!(filter(None, None, Some("b")), [4, 2].map(numbered));
+    assert_eq!(filter(Some("failure"), api, Some("a")), [numbered(1)]);
+    for hostile in ["", "octo-org", "../outside", "octo-org/api\0"] {
+        assert_eq!(filter(None, Some(hostile), None), Vec::<String>::new());
+    }
+    for unknown in ["", "Failure", "unreadable", "success,failure"] {
+        assert!(unknown.parse::<JobState>().is_err(), "{unknown}");
+    }
+}
+
+/// The pages count only the jobs that the filter takes.
+#[test]
+fn a_filtered_list_has_pages_of_its_own() {
+    let disk = Disk::new();
+    for number in 0..60 {
+        let name = if number % 2 == 0 { "a" } else { "b" };
+        let age = Duration::from_hours(u64::try_from(number).unwrap());
+        disk.record(&numbered(number), &of("octo-org/api", name, None), age);
+    }
+    let filter = JobFilter {
+        registration: Some("b".to_owned()),
+        ..JobFilter::default()
+    };
+    let second = page(&disk.dir(), &disk.running, 2, &filter).unwrap();
+    assert_eq!(second.total, 30);
+    assert_eq!(ids(&second), [51, 53, 55, 57, 59].map(numbered));
+}
+
+#[test]
+fn the_choices_name_each_repository_and_registration_once() {
+    let disk = Disk::new();
+    let jobs = [
+        of("octo-org/docs", "b", None),
+        of("octo-org/api", "a", None),
+        of("octo-org/api", "b", None),
+        of("", "a", None),
+    ];
+    for (number, record) in jobs.iter().enumerate() {
+        disk.record(&numbered(number), record, Duration::ZERO);
+    }
+    let found = choices(&disk.dir()).unwrap();
+    let names = |names: &BTreeSet<String>| names.iter().cloned().collect::<Vec<_>>();
+    assert_eq!(
+        names(&found.repositories),
+        ["octo-org/api", "octo-org/docs"]
+    );
+    assert_eq!(names(&found.registrations), ["a", "b"]);
 }
 
 /// A list leaves out what only the page of the job shows.

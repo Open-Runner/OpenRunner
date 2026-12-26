@@ -29,7 +29,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::files::{self, FileError};
 use crate::history_reader::{
-    self as reader, Cursor, JobDetail, JobPage, LogPart, ReadError, SummaryPart,
+    self as reader, Choices, Cursor, JobDetail, JobFilter, JobPage, LogPart, ReadError, SummaryPart,
 };
 use crate::job::Canceller;
 use crate::setup::github_field;
@@ -309,14 +309,23 @@ impl History {
         true
     }
 
-    /// The jobs of page `page`, counted from 1.
+    /// The jobs of page `page`, counted from 1, that `filter` takes.
     ///
     /// # Errors
     ///
     /// Fails when the history cannot be read.
-    pub async fn page(&self, page: usize) -> Result<JobPage, ReadError> {
-        self.read(move |dir, running| reader::page(dir, running, page))
+    pub async fn page(&self, page: usize, filter: JobFilter) -> Result<JobPage, ReadError> {
+        self.read(move |dir, running| reader::page(dir, running, page, &filter))
             .await
+    }
+
+    /// The repositories and the registrations of the jobs.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the history cannot be read.
+    pub async fn choices(&self) -> Result<Choices, ReadError> {
+        self.read(|dir, _| reader::choices(dir)).await
     }
 
     /// The job `id` with its steps.

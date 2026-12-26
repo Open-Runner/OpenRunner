@@ -57,6 +57,11 @@ export function icon(name) {
   return svg;
 }
 
+/** What stands in a page until its data is there; `text` comes only after a while. */
+export function loading(text) {
+  return el("p", { class: "loading muted", role: "status" }, text);
+}
+
 /**
  * Replaces what `container` shows and keeps the focus on the link that had
  * it.

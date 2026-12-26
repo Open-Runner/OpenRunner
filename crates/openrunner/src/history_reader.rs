@@ -3,15 +3,19 @@
 //! it is followed.
 
 use std::cmp::Reverse;
+use std::collections::BTreeSet;
 use std::fs::{self, File};
 use std::io::{self, Read, Seek, SeekFrom};
 use std::path::{Path, PathBuf};
+use std::str::FromStr;
 use std::time::SystemTime;
 
 use openrunner_worker::log::{BOM, is_guid};
-use serde::Serialize;
+use serde::de::value::Error as WrongName;
+use serde::de::{DeserializeOwned, IntoDeserializer};
+use serde::{Deserialize, Serialize};
 
-use crate::history::{JobRecord, RECORD, RunningJobs, SUMMARY, locked};
+use crate::history::{JobRecord, RECORD, RunningJobs, SUMMARY, Verdict, locked};
 
 /// The jobs of one page.
 pub const PAGE_SIZE: usize = 25;
@@ -49,12 +53,95 @@ pub struct JobEntry {
     pub record: Option<JobRecord>,
 }
 
+/// What a job does or how it ended.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "snake_case")]
+pub enum JobState {
+    Success,
+    Failure,
+    Cancelled,
+    Skipped,
+    Abandoned,
+    Running,
+    /// The end of the process cut it.
+    Cut,
+}
+
+impl JobState {
+    fn of(runs: bool, conclusion: Option<Verdict>) -> Self {
+        match conclusion {
+            Some(Verdict::Success) => Self::Success,
+            Some(Verdict::Failure) => Self::Failure,
+            Some(Verdict::Cancelled) => Self::Cancelled,
+            Some(Verdict::Skipped) => Self::Skipped,
+            Some(Verdict::Abandoned) => Self::Abandoned,
+            None if runs => Self::Running,
+            None => Self::Cut,
+        }
+    }
+}
+
+impl FromStr for JobState {
+    type Err = WrongName;
+
+    fn from_str(name: &str) -> Result<Self, Self::Err> {
+        Self::deserialize(name.into_deserializer())
+    }
+}
+
+/// Which jobs a list has; a part that is left out takes every job.
+#[derive(Clone, Debug, Default, PartialEq, Eq, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct JobFilter {
+    pub state: Option<JobState>,
+    /// The owner and the name of the repository, in any case of the letters.
+    pub repository: Option<String>,
+    pub registration: Option<String>,
+}
+
+impl JobFilter {
+    /// Whether the list has the job in the directory `job`, which `runs` or
+    /// not. A job without a record that can be read is only in the list of
+    /// all jobs.
+    fn takes(&self, job: &Path, runs: bool) -> bool {
+        *self == Self::default()
+            || read_record::<Brief>(job).is_some_and(|brief| self.matches(&brief, runs))
+    }
+
+    fn matches(&self, brief: &Brief, runs: bool) -> bool {
+        let state = JobState::of(runs, brief.conclusion);
+        let is_in = |name: &String| name.eq_ignore_ascii_case(&brief.repository);
+        self.state.is_none_or(|wanted| wanted == state)
+            && self.repository.as_ref().is_none_or(is_in)
+            && self
+                .registration
+                .as_ref()
+                .is_none_or(|name| *name == brief.registration)
+    }
+}
+
+/// The part of a record that a filter looks at.
+#[derive(Deserialize)]
+struct Brief {
+    registration: String,
+    repository: String,
+    conclusion: Option<Verdict>,
+}
+
+/// What the jobs of the history can be filtered by, in the order of the
+/// names.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct Choices {
+    pub repositories: BTreeSet<String>,
+    pub registrations: BTreeSet<String>,
+}
+
 /// One page of the jobs: the running ones, then the ones that ended last.
 #[derive(Clone, Debug, PartialEq, Serialize)]
 pub struct JobPage {
     pub page: usize,
     pub page_size: usize,
-    /// The jobs of all pages.
+    /// The jobs of all pages, without those that the filter leaves out.
     pub total: usize,
     pub jobs: Vec<JobEntry>,
 }
@@ -101,15 +188,19 @@ pub struct SummaryPart {
     pub more: bool,
 }
 
-/// The jobs of page `page` (counted from 1) of the history in `dir`.
-pub(crate) fn page(dir: &Path, running: &RunningJobs, page: usize) -> Result<JobPage, ReadError> {
-    let mut jobs = match recorded(dir) {
-        Err(ReadError::NotFound) => Vec::new(),
-        jobs => jobs?,
-    };
+/// The jobs of page `page` (counted from 1) of the history in `dir` that
+/// `filter` takes.
+pub(crate) fn page(
+    dir: &Path,
+    running: &RunningJobs,
+    page: usize,
+    filter: &JobFilter,
+) -> Result<JobPage, ReadError> {
+    let mut jobs = recorded(dir)?;
     // Taken after the look at the directory: a job runs before its directory
     // exists, and its record has the conclusion before it stops running.
     let runs = locked(running).clone();
+    jobs.retain(|(id, _)| filter.takes(&dir.join(id), runs.contains_key(id)));
     jobs.sort_by_cached_key(|(id, changed)| {
         (!runs.contains_key(id), Reverse(*changed), id.clone())
     });
@@ -120,7 +211,7 @@ pub(crate) fn page(dir: &Path, running: &RunningJobs, page: usize) -> Result<Job
         .skip(first)
         .take(PAGE_SIZE)
         .map(|(id, _)| {
-            let record = read_record(&dir.join(&id)).map(|record| JobRecord {
+            let record = read_record(&dir.join(&id)).map(|record: JobRecord| JobRecord {
                 steps: Vec::new(),
                 errors: Vec::new(),
                 ..record
@@ -140,11 +231,29 @@ pub(crate) fn page(dir: &Path, running: &RunningJobs, page: usize) -> Result<Job
     })
 }
 
-/// The jobs in `dir` that have a record, with its last change. One that is
-/// removed meanwhile is left out.
+/// What the jobs of the history in `dir` can be filtered by.
+pub(crate) fn choices(dir: &Path) -> Result<Choices, ReadError> {
+    let jobs = recorded(dir)?.into_iter();
+    let (repositories, registrations): (BTreeSet<_>, BTreeSet<_>) = jobs
+        .filter_map(|(id, _)| read_record::<Brief>(&dir.join(id)))
+        .map(|brief| (brief.repository, brief.registration))
+        .unzip();
+    let named = |names: BTreeSet<String>| names.into_iter().filter(|name| !name.is_empty());
+    Ok(Choices {
+        repositories: named(repositories).collect(),
+        registrations: named(registrations).collect(),
+    })
+}
+
+/// The jobs in `dir` that have a record, with its last change; none before
+/// the first job. One that is removed meanwhile is left out.
 fn recorded(dir: &Path) -> Result<Vec<(String, SystemTime)>, ReadError> {
+    let entries = match fs::read_dir(dir).map_err(io_error(dir)) {
+        Err(ReadError::NotFound) => return Ok(Vec::new()),
+        entries => entries?,
+    };
     let mut jobs = Vec::new();
-    for entry in fs::read_dir(dir).map_err(io_error(dir))? {
+    for entry in entries {
         let entry = entry.map_err(io_error(dir))?;
         let Some(id) = entry.file_name().to_str().map(str::to_owned) else {
             continue;
@@ -165,7 +274,7 @@ fn is_dir(path: &Path) -> bool {
     fs::symlink_metadata(path).is_ok_and(|entry| entry.is_dir())
 }
 
-fn read_record(job: &Path) -> Option<JobRecord> {
+fn read_record<T: DeserializeOwned>(job: &Path) -> Option<T> {
     let text = read_part(&job.join(RECORD), 0, MAX_RECORD).ok()?;
     serde_json::from_slice(&text).ok()
 }
@@ -198,7 +307,7 @@ pub(crate) fn job(dir: &Path, running: &RunningJobs, id: &str) -> Result<JobDeta
     let job = job_dir(dir, id)?;
     // Before the record is read, see `page`.
     let runs = locked(running).contains_key(id);
-    let record = read_record(&job);
+    let record: Option<JobRecord> = read_record(&job);
     let mut summaries = Vec::new();
     for entry in fs::read_dir(&job).map_err(io_error(&job))? {
         let name = entry.map_err(io_error(&job))?.file_name();

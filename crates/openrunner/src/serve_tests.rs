@@ -18,6 +18,7 @@ use super::*;
 use crate::gate::Gate;
 use crate::gate::tests::limited_to;
 use crate::history::{History, Limits, Verdict};
+use crate::history_reader::JobFilter;
 use crate::job::tests::{RESULTS_ENDPOINT, job_message, job_request, renew_gone, renewed};
 use crate::listener::Host;
 use crate::listener::tests::{
@@ -2055,7 +2056,7 @@ async fn a_job_cancelled_in_the_history_completes_as_canceled() {
     assert_eq!(sent["conclusion"], "canceled");
     assert_eq!(sent["annotations"], json!([]));
     assert!(lines.has("Job basic completed with result: Canceled"));
-    let page = history.page(1).await.unwrap();
+    let page = history.page(1, JobFilter::default()).await.unwrap();
     let record = page.jobs[0].record.as_ref().unwrap();
     assert_eq!(record.conclusion, Some(Verdict::Cancelled));
     assert!(!history.cancel(&page.jobs[0].id, Duration::ZERO));

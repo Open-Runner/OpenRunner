@@ -1,10 +1,13 @@
 /** The status page and the list of the jobs. */
 
 import { get, repeat } from "./api.js";
-import { el, icon, refresh } from "./dom.js";
-import { dateTime, duration, t } from "./texts.js";
+import { el, icon, loading, refresh, show } from "./dom.js";
+import { ago, dateTime, duration, t } from "./texts.js";
 
 const WAIT = 3000;
+
+/** A filter makes the server read the record of each job. */
+const WAIT_FILTERED = 10000;
 
 /** The jobs that the status page shows. */
 const RECENT = 8;
@@ -73,15 +76,20 @@ function jobRow(job) {
       "div",
       { class: "job-main" },
       el("a", { href: `#/jobs/${job.id}` }, record?.name || job.id),
-      el("p", { class: "muted" }, about.filter(Boolean).join(" · ")),
+      el("p", { class: "job-about muted" }, ...about.filter(Boolean).map((one) => el("span", {}, one))),
     ),
     record &&
       el(
         "div",
         { class: "job-time muted" },
-        el("time", { datetime: record.started_at }, dateTime(record.started_at)),
+        el(
+          "time",
+          { datetime: record.started_at, title: dateTime(record.started_at) },
+          ago(record.started_at),
+        ),
         el("span", {}, took(record, job.running)),
       ),
+    icon("chevron"),
   );
 }
 
@@ -230,13 +238,87 @@ export function statusView(root, signal) {
   });
 }
 
-function pager(page) {
+/** The states that the list can be filtered by. */
+const STATES = ["failure", "success", "cancelled", "skipped", "running", "cut", "abandoned"];
+
+/** The parts of a filter, in the order of the page. */
+const PARTS = ["state", "repository", "registration"];
+
+/** The page and the filter that the query `query` of the address asks for. */
+export function askedFor(query) {
+  const values = new URLSearchParams(query);
+  const page = Number(values.get("page"));
+  const state = values.get("state");
+  return {
+    page: Number.isInteger(page) && page > 0 ? page : 1,
+    state: STATES.includes(state) ? state : "",
+    repository: values.get("repository") ?? "",
+    registration: values.get("registration") ?? "",
+  };
+}
+
+/** The query for what `askedFor` gave; it leaves out what is not filtered. */
+export function queryOf({ page, ...filter }) {
+  const parts = PARTS.filter((part) => filter[part]).map((part) => [part, filter[part]]);
+  return new URLSearchParams([...parts, ...(page > 1 ? [["page", page]] : [])]).toString();
+}
+
+function listAddress(asked) {
+  const query = queryOf(asked);
+  return query ? `#/jobs?${query}` : "#/jobs";
+}
+
+/** The lists that filter the jobs. A choice leads to the address of its list. */
+class Filter {
+  #asked;
+  #selects;
+
+  constructor(asked) {
+    this.#asked = asked;
+    this.#selects = new Map(PARTS.map((part) => [part, this.#select(part)]));
+    this.#fill("state", STATES, (state) => t(`state.${state}`));
+    this.#fill("repository", []);
+    this.#fill("registration", []);
+    this.element = el("div", { class: "filter" }, ...this.#selects.values());
+  }
+
+  /** Offers the names that the jobs of the history have. */
+  offer({ repositories, registrations }) {
+    this.#fill("repository", repositories);
+    this.#fill("registration", registrations);
+  }
+
+  #select(part) {
+    const change = () => {
+      const next = { ...this.#asked, page: 1, [part]: select.value };
+      location.hash = listAddress(next);
+    };
+    const select = el("select", { id: `filter-${part}`, "aria-label": t(`jobs.${part}`), on: { change } });
+    return select;
+  }
+
+  /** A list with one name only is no choice, unless it is in use. */
+  #fill(part, names, textOf = (name) => name) {
+    const chosen = this.#asked[part];
+    const all = chosen && !names.includes(chosen) ? [chosen, ...names] : names;
+    const options = [["", t(`jobs.${part}.all`)], ...all.map((name) => [name, textOf(name)])];
+    const select = this.#selects.get(part);
+    select.replaceChildren(
+      ...options.map(([value, text]) => el("option", { value, selected: value === chosen }, text)),
+    );
+    select.hidden = !chosen && names.length < 2;
+  }
+}
+
+function pager(page, asked) {
   const pages = Math.ceil(page.total / page.page_size);
   if (pages <= 1 && page.page === 1) {
     return null;
   }
   const link = (number, key, there) =>
-    there ? el("a", { class: "button", href: `#/jobs?page=${number}` }, t(key)) : null;
+    there
+      ? el("a", { class: "button", href: listAddress({ ...asked, page: number }) }, t(key))
+      : null;
   return el(
     "nav",
     { class: "pager", "aria-label": t("jobs.pages") },
@@ -246,9 +328,25 @@ function pager(page) {
   );
 }
 
-export function jobsView(root, signal, number) {
+function noMatch() {
+  const all = el("a", { class: "button", href: "#/jobs" }, t("jobs.show_all"));
+  return el("div", { class: "empty" }, el("p", {}, t("jobs.no_match")), all);
+}
+
+/** The jobs that the query `query` of the address asks for. */
+export function jobsView(root, signal, query) {
+  const asked = askedFor(query);
+  const isFiltered = PARTS.some((part) => asked[part]);
+  const filter = new Filter(asked);
+  const list = el("div", {}, loading(t("loading")));
+  show(root, el("h1", {}, t("menu.jobs")), filter.element, list);
   repeat(signal, WAIT, async () => {
-    const page = await get(`/api/jobs?page=${number}`, signal);
-    refresh(root, el("h1", {}, t("menu.jobs")), jobList(page.jobs), pager(page));
+    filter.offer(await get("/api/job-choices", signal));
+    return false;
+  });
+  repeat(signal, isFiltered ? WAIT_FILTERED : WAIT, async () => {
+    const page = await get(`/api/jobs?${queryOf(asked)}`, signal);
+    const jobs = isFiltered && page.total === 0 ? noMatch() : jobList(page.jobs);
+    refresh(list, jobs, pager(page, asked));
   });
 }

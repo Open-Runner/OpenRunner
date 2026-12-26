@@ -133,8 +133,9 @@ fn each_path_of_the_web_interface_has_its_tools() {
     fn tools(path: &Guarded) -> &'static [&'static str] {
         match path {
             // The browser of the owner brings the answer of GitHub to the
-            // path that takes the App.
-            Guarded::Session | Guarded::Start(Start::App) => &[],
+            // path that takes the App. The choices are for the lists of the
+            // page: get_status and list_jobs give the same names.
+            Guarded::Session | Guarded::Start(Start::App) | Guarded::JobChoices => &[],
             Guarded::Status => &["get_status"],
             Guarded::Jobs => &["list_jobs"],
             Guarded::Job(_) => &["get_job"],
@@ -155,6 +156,7 @@ fn each_path_of_the_web_interface_has_its_tools() {
         Guarded::Session,
         Guarded::Status,
         Guarded::Jobs,
+        Guarded::JobChoices,
         Guarded::Job(text()),
         Guarded::Log(text(), text()),
         Guarded::Summary(text(), text()),
@@ -180,6 +182,9 @@ fn each_path_of_the_web_interface_has_its_tools() {
 
 /// A value of the type that `schema` names.
 fn example(schema: &Value) -> Value {
+    if let Some(first) = schema["enum"].get(0) {
+        return first.clone();
+    }
     match schema["type"].as_str().unwrap() {
         "string" => json!("x"),
         "integer" => json!(1),

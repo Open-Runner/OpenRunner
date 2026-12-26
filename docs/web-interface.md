@@ -116,7 +116,7 @@ The language follows your browser and the theme follows your system. You can cha
 | Page              | What you do there                                                                                                                                                       |
 |-------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | **Status**        | See each registration with its connection to GitHub, the ones with a problem first, and the latest jobs                                                                 |
-| **Jobs**          | Open a job to see its steps, logs and summaries, follow a running step live, or cancel the job                                                                          |
+| **Jobs**          | Filter the jobs by state, repository and registration; open a job to see its steps, logs and summaries, follow a running step live, or cancel the job                   |
 | **Registrations** | Add a repository, an organization, or an enterprise, or remove one; connect the server with a [GitHub App](github-app.md)                                               |
 | **Settings**      | Change the settings of `config.toml`; the page names the settings that wait for a restart or for the next command, and locks the ones that an environment variable sets |
 | **System**        | See the version and the machine, install a new version, or restart the service                                                                                          |
@@ -197,7 +197,7 @@ Clients with a JSON configuration often take this form:
 | Tool                  | Changes something | What it does                                                                                        |
 |-----------------------|-------------------|-----------------------------------------------------------------------------------------------------|
 | `get_status`          | No                | Shows the version, a newer version, each registration, and why no new job is taken                  |
-| `list_jobs`           | No                | Lists the jobs in the history, 25 on a page                                                         |
+| `list_jobs`           | No                | Lists the jobs in the history, 25 on a page, all or by state, repository and registration           |
 | `get_job`             | No                | Shows a job with its steps and errors                                                               |
 | `get_step_log`        | No                | Reads the log of a step in parts of at most 32 KiB                                                  |
 | `get_step_summary`    | No                | Reads the summary of a step in parts of at most 32 KiB                                              |

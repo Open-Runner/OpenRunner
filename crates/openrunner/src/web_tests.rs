@@ -510,6 +510,7 @@ async fn every_path_with_data_needs_an_open_session() {
             SETTINGS.to_owned(),
             OPERATION.to_owned(),
             "/api/jobs".to_owned(),
+            "/api/job-choices".to_owned(),
             format!("/api/jobs/{job}"),
             format!("/api/jobs/{job}/logs/{STEP}"),
             format!("/api/jobs/{job}/summaries/{STEP}"),
@@ -1022,6 +1023,40 @@ async fn only_the_admin_cancels_a_job_and_only_the_named_one() {
             assert_eq!(refused, refused_with(409, "not_running"), "{id}");
         }
         assert_eq!(*other_told.borrow(), Stop::Run);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn the_admin_filters_the_jobs_and_a_wrong_filter_is_refused() {
+    Server::run(async |server| {
+        let mut record = empty_record();
+        record.repository = "octo-org/api".to_owned();
+        record.registration = "a".to_owned();
+        let recorder = started(&server.history, record).await;
+        let pair = server.cookie().await;
+        for (query, total) in [
+            ("", 1),
+            ("?state=running&repository=octo-org%2Fapi&registration=a", 1),
+            ("?state=failure", 0),
+            ("?repository=octo-org%2Fdocs", 0),
+            ("?registration=b", 0),
+        ] {
+            let (status, jobs) = server.get(&format!("/api/jobs{query}"), &pair).await;
+            assert_eq!((status, &jobs["total"]), (200, &json!(total)), "{query}");
+        }
+        for wrong in ["?state=", "?state=broken", "?state=running&page=0"] {
+            let (status, body) = server.get(&format!("/api/jobs{wrong}"), &pair).await;
+            assert_eq!(
+                (status, &body["error"]),
+                (400, &json!("bad_request")),
+                "{wrong}"
+            );
+        }
+        let (_, choices) = server.get("/api/job-choices", &pair).await;
+        let expected = json!({ "repositories": ["octo-org/api"], "registrations": ["a"] });
+        assert_eq!(choices, expected);
+        drop(recorder);
     })
     .await;
 }

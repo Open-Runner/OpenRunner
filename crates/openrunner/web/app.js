@@ -195,8 +195,7 @@ function showJobs(main, id, query) {
     jobView(main, view.signal, encodeURIComponent(id));
     return;
   }
-  const page = Number(new URLSearchParams(query).get("page"));
-  jobsView(main, view.signal, Number.isInteger(page) && page > 0 ? page : 1);
+  jobsView(main, view.signal, query);
 }
 
 function showSection(main, section, id, query, kept) {
