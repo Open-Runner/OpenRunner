@@ -11,6 +11,7 @@ use serde_json::{Map, Value};
 
 use crate::action_exec::{PIPELINES_URL, RESULTS_URL};
 use crate::contexts::{GITHUB_TOKEN, RUNNER_ENVIRONMENT};
+use crate::gitea_actions::DEFAULT_SERVER;
 use crate::gitea_job::{self, GiteaJob, JobError};
 use crate::script::{ACCESS_TOKEN, ID_TOKEN_ACCESS, ID_TOKEN_URL, SYSTEM_CONNECTION};
 use crate::setup::SERVICE_COMMAND;
@@ -322,6 +323,10 @@ fn variables(task: &Task) -> Vec<(String, VariableValue)> {
     let own = [
         plain(RUNNER_ENVIRONMENT, "self-hosted"),
         plain(SERVICE_COMMAND, "true"),
+        plain(
+            DEFAULT_SERVER,
+            text(&task.context, "gitea_default_actions_url"),
+        ),
         (GITHUB_TOKEN.to_owned(), token),
     ];
     own.into_iter().chain(secrets).collect()

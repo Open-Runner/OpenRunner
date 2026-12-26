@@ -1,0 +1,273 @@
+//! The archives of the actions of a Gitea job reach the cache under the name
+//! of their server, and the token of the job reaches its own server only.
+
+use std::path::PathBuf;
+
+use flate2::Compression;
+use flate2::write::GzEncoder;
+use openrunner_protocol::http;
+use openrunner_protocol::job_message::{Endpoint, VariableValue};
+use openrunner_testkit::TlsMock;
+use reqwest::Client;
+use tar::{Builder, EntryType, Header};
+use tempfile::TempDir;
+use wiremock::matchers::{header, path};
+use wiremock::{Mock, ResponseTemplate};
+
+use super::*;
+use crate::action_downloads::ArchiveAccess;
+use crate::setup::JobSettings;
+use crate::setup::tests::with_docker;
+
+const ACCESS: ArchiveAccess = ArchiveAccess {
+    token: None,
+    use_bearer: false,
+};
+const ONE: &str = "1111111111111111111111111111111111111111";
+const TWO: &str = "2222222222222222222222222222222222222222";
+
+/// `text` as the only file of an action at `commit`.
+fn action(commit: Option<&str>, text: &str) -> Vec<u8> {
+    archive(commit, &[("top/action.yml", text)])
+}
+
+/// An archive of `files` at `commit`, as git writes it.
+pub(crate) fn archive(commit: Option<&str>, files: &[(&str, &str)]) -> Vec<u8> {
+    let mut builder = Builder::new(GzEncoder::new(Vec::new(), Compression::fast()));
+    let mut append = |kind, name: &str, data: &[u8]| {
+        let mut header = Header::new_ustar();
+        header.set_entry_type(kind);
+        header.set_path(name).unwrap();
+        header.set_size(data.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder.append(&header, data).unwrap();
+    };
+    if let Some(commit) = commit {
+        // The length of the record is a part of it.
+        let record = format!(
+            "{} comment={commit}\n",
+            commit.len() + " comment=\n".len() + 2
+        );
+        let kind = EntryType::XGlobalHeader;
+        append(kind, "pax_global_header", record.as_bytes());
+    }
+    for (name, text) in files {
+        append(EntryType::Regular, name, text.as_bytes());
+    }
+    builder.into_inner().unwrap().finish().unwrap()
+}
+
+fn body(own: &str, default: &str) -> JobBody {
+    let plain = |value: &str| VariableValue::Plain(value.to_owned());
+    JobBody {
+        gitea: true,
+        variables: vec![
+            (DEFAULT_SERVER.to_owned(), plain(default)),
+            (contexts::GITHUB_TOKEN.to_owned(), plain("t0k")),
+        ],
+        endpoints: vec![Endpoint {
+            name: Some("SystemVssConnection".to_owned()),
+            url: Some(own.to_owned()),
+            scheme: None,
+            parameters: Vec::new(),
+            data: Vec::new(),
+        }],
+        ..JobBody::default()
+    }
+}
+
+struct Fixture {
+    root: TempDir,
+    settings: JobSettings,
+    client: Client,
+    actions: GiteaActions,
+    lease: CacheLease,
+}
+
+impl Fixture {
+    /// A job of the server `own` on a machine without git.
+    fn new(own: &TlsMock, client: Client) -> Self {
+        let root = TempDir::new().unwrap();
+        let settings = with_docker(root.path());
+        let own = own.url("");
+        Self {
+            client,
+            lease: settings.cache.begin_job(),
+            actions: GiteaActions::of(&body(&own, &own)).unwrap(),
+            settings,
+            root,
+        }
+    }
+
+    async fn resolve(
+        &mut self,
+        server: Option<String>,
+        git_ref: &str,
+    ) -> Result<ActionDownloadInfo, String> {
+        let source = ActionSource {
+            client: &self.client,
+            settings: &self.settings,
+            access: &ACCESS,
+        };
+        let reference = ActionReference {
+            server,
+            name_with_owner: "a/b".to_owned(),
+            git_ref: git_ref.to_owned(),
+            path: None,
+        };
+        let wanted = self.actions.wanted(source, reference, &mut self.lease)?;
+        let dir = self.root.path().join("actions");
+        let fetched = self.actions.fetch(source, wanted, &dir).await;
+        fetched.map(|(_, info)| info)
+    }
+
+    fn cached(&self, name: &str, sha: &str) -> Option<PathBuf> {
+        let key = ActionCacheKey::new(name, sha).unwrap();
+        self.settings.cache.cached_action_dir(&key)
+    }
+}
+
+async fn one() -> (TlsMock, Fixture) {
+    let own = TlsMock::start().await;
+    let client = own.trusting(http::client_builder()).build().unwrap();
+    let fixture = Fixture::new(&own, client);
+    (own, fixture)
+}
+
+async fn serve(tls: &TlsMock, git_ref: &str, bytes: Vec<u8>, etag: &str) {
+    let found = ResponseTemplate::new(200).set_body_bytes(bytes);
+    let get = Mock::given(path(format!("/a/b/archive/{git_ref}.tar.gz")));
+    get.respond_with(found.insert_header("etag", etag))
+        .mount(tls.server())
+        .await;
+}
+
+async fn requests(tls: &TlsMock) -> usize {
+    tls.server().received_requests().await.unwrap().len()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn an_action_is_cached_under_the_name_of_its_server() {
+    let (own, mut fixture) = one().await;
+    serve(&own, "v1", action(Some(ONE), "mine"), "\"e\"").await;
+
+    let info = fixture.resolve(None, "v1").await.unwrap();
+
+    assert_eq!(info.resolved_sha, ONE);
+    let dir = fixture.cached(&info.resolved_name_with_owner, ONE).unwrap();
+    let text = std::fs::read_to_string(dir.join("action.yml")).unwrap();
+    assert_eq!(text, "mine");
+    // A job of another kind of server looks for the action there.
+    assert_eq!(fixture.cached("a/b", ONE), None);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn an_unchanged_archive_is_not_sent_again() {
+    let (own, mut fixture) = one().await;
+    let unchanged = Mock::given(header("if-none-match", "\"e\""));
+    let unchanged = unchanged.respond_with(ResponseTemplate::new(304));
+    unchanged.expect(1).mount(own.server()).await;
+    serve(&own, "v1", action(Some(ONE), "x"), "\"e\"").await;
+    for _ in 0..2 {
+        let info = fixture.resolve(None, "v1").await.unwrap();
+        assert_eq!(info.resolved_sha, ONE);
+    }
+    assert_eq!(requests(&own).await, 2);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_cached_action_that_the_job_may_not_read_is_refused() {
+    let (own, mut fixture) = one().await;
+    let ok = ResponseTemplate::new(200).set_body_bytes(action(Some(ONE), "x"));
+    let first = Mock::given(path(format!("/a/b/archive/{ONE}.tar.gz")));
+    let first = first.respond_with(ok).up_to_n_times(1);
+    first.mount(own.server()).await;
+    let info = fixture.resolve(None, ONE).await.unwrap();
+    let name = info.resolved_name_with_owner;
+    assert!(fixture.cached(&name, ONE).is_some());
+
+    // The server knows no archive for this job any more.
+    let error = fixture.resolve(None, ONE).await.unwrap_err();
+    assert!(error.contains("HTTP 404"), "{error}");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_commit_of_an_open_server_is_asked_for_once() {
+    let (_own, mut fixture) = one().await;
+    let other = TlsMock::start().await;
+    fixture.client = other.trusting(http::client_builder()).build().unwrap();
+    serve(&other, ONE, action(Some(ONE), "x"), "\"e\"").await;
+    for _ in 0..2 {
+        fixture.resolve(Some(other.url("")), ONE).await.unwrap();
+    }
+    let requests = other.server().received_requests().await.unwrap();
+    assert_eq!(requests.len(), 1);
+    // The job names this server, but its token is for another one.
+    assert_eq!(requests[0].headers.get("authorization"), None);
+}
+
+#[test]
+fn the_token_goes_to_the_servers_of_the_job() {
+    let own = "https://git.example.com";
+    let url = |text: &str| Url::parse(text).unwrap();
+    for (default, server, is_sent) in [
+        ("https://github.com", own, true),
+        ("https://github.com", "https://github.com", false),
+        ("github.com", "https://github.com", false),
+        (
+            "https://mirror.example.com",
+            "https://mirror.example.com",
+            true,
+        ),
+        ("https://github.com", "http://git.example.com", false),
+        ("https://github.com", "https://git.example.com:8443", false),
+        (
+            "https://github.com",
+            "https://git.example.com.evil.example",
+            false,
+        ),
+        ("https://github.com", "ssh://git@git.example.com", false),
+    ] {
+        let actions = GiteaActions::of(&body(own, default)).unwrap();
+        let token = actions.token_for(&url(server));
+        assert_eq!(token.is_some(), is_sent, "{default} {server}");
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn an_archive_of_another_commit_is_refused() {
+    let (own, mut fixture) = one().await;
+    serve(&own, ONE, action(Some(TWO), "x"), "\"e\"").await;
+    serve(&own, "v1", action(None, "x"), "\"e\"").await;
+    let error = fixture.resolve(None, ONE).await.unwrap_err();
+    let pinned = format!("action pinned to {ONE}, got commit {TWO}");
+    assert_eq!(error, pinned);
+    let error = fixture.resolve(None, "v1").await.unwrap_err();
+    assert_eq!(error, "The archive of 'a/b@v1' names no commit");
+    // Nothing of a refused archive stays.
+    let cache = fixture.settings.cache.actions_dir();
+    assert!(!cache.exists() || cache.read_dir().unwrap().next().is_none());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn what_has_no_archive_needs_git() {
+    let (own, mut fixture) = one().await;
+    let ssh = Some("ssh://git@git.example.com".to_owned());
+    for (server, git_ref, requested) in [(None, "gone", 1), (None, "abcdef1", 0), (ssh, "v1", 0)] {
+        let before = requests(&own).await;
+        let error = fixture.resolve(server, git_ref).await.unwrap_err();
+        let end = "git is needed for it, but it is not in the PATH of this machine";
+        assert!(error.ends_with(end), "{error}");
+        assert_eq!(requests(&own).await - before, requested, "{git_ref}");
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_server_without_encryption_is_not_asked() {
+    let (_own, mut fixture) = one().await;
+    let plain = wiremock::MockServer::start().await;
+    let error = fixture.resolve(Some(plain.uri()), "v1").await.unwrap_err();
+    assert!(error.contains("is not an https URL"), "{error}");
+    assert!(plain.received_requests().await.unwrap().is_empty());
+}

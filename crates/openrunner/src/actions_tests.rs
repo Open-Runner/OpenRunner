@@ -632,6 +632,55 @@ fn gitea_store(root: &Path, url: &str) -> ActionStore {
     store
 }
 
+/// The step and the action it uses come from the archives of two servers.
+#[tokio::test(flavor = "current_thread")]
+async fn a_gitea_job_gets_its_actions_without_a_launch_service() {
+    use crate::gitea_actions::tests::archive;
+
+    let root = TempDir::new().unwrap();
+    let (tls, other) = (TlsMock::start().await, TlsMock::start().await);
+    let sha = |digit: &str| digit.repeat(40);
+    let outer = format!(
+        "runs:\n  using: composite\n  steps:\n    - uses: {}org/inner@v2\n    - uses: $/sub\n",
+        other.url("/")
+    );
+    let inner = "runs:\n  using: node24\n  main: main.js\n";
+    for (server, at, digit, files) in [
+        (
+            &tls,
+            "/org/outer/archive/v1.tar.gz",
+            "1",
+            vec![
+                ("top/action.yml", outer.as_str()),
+                ("top/sub/action.yml", inner),
+            ],
+        ),
+        (
+            &other,
+            "/org/inner/archive/v2.tar.gz",
+            "2",
+            vec![("top/action.yml", inner)],
+        ),
+    ] {
+        let bytes = archive(Some(&sha(digit)), &files);
+        let found = ResponseTemplate::new(200).set_body_bytes(bytes);
+        let get = Mock::given(method("GET")).and(path(at));
+        get.respond_with(found).mount(server.server()).await;
+    }
+    let mut h = new_harness(root.path(), &tls, "org/outer", "v1");
+    let builder = other.trusting(tls.trusting(http::client_builder()));
+    h.client = builder.build().unwrap();
+    h.body.gitea = true;
+    h.body.variables.clear();
+    h.body.endpoints[0].url = Some(tls.url(""));
+
+    let (is_ok, logged) = prepare_named(&mut h, root.path(), &["outer"]).await;
+
+    assert!(is_ok);
+    // Both uses of the repository `outer` are one download.
+    assert_eq!(logged, ["outer", "inner"]);
+}
+
 #[test]
 fn the_same_action_of_two_servers_is_two_actions() {
     let root = TempDir::new().unwrap();

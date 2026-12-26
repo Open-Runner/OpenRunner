@@ -21,10 +21,10 @@ use crate::setup::JobSettings;
 /// every other system.
 const IS_ZIP: bool = cfg!(windows);
 
-const MAX_ACTION_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
+pub(crate) const MAX_ACTION_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
 
 /// The archives of one job that are downloaded at the same time.
-const PARALLEL_DOWNLOADS: usize = 4;
+pub(crate) const PARALLEL_DOWNLOADS: usize = 4;
 
 /// The directory of an action in the cache, or why it is not there.
 type Fetched = Result<PathBuf, String>;
@@ -154,18 +154,21 @@ fn unpack_error(error: &ArchiveError, archive: &Path, info: &ActionDownloadInfo)
 }
 
 /// The files of one download, removed when it ends.
-struct Staging {
-    archive: PathBuf,
-    unpacked: PathBuf,
+pub(crate) struct Staging {
+    pub archive: PathBuf,
+    pub unpacked: PathBuf,
+    /// A repository from which the archive is made, when no server has it.
+    pub repository: PathBuf,
 }
 
 impl Staging {
-    fn new(root: &Path) -> Result<Self, String> {
+    pub(crate) fn new(root: &Path) -> Result<Self, String> {
         fs::create_dir_all(root).map_err(|error| error.to_string())?;
         let id = new_guid().map_err(|error| error.to_string())?;
         Ok(Self {
             archive: root.join(format!("{id}.{}", if IS_ZIP { "zip" } else { "tar.gz" })),
             unpacked: root.join(format!("{id}-unpack")),
+            repository: root.join(format!("{id}-git")),
         })
     }
 
@@ -185,6 +188,7 @@ impl Drop for Staging {
     fn drop(&mut self) {
         let _ = fs::remove_file(&self.archive);
         let _ = fs::remove_dir_all(&self.unpacked);
+        let _ = fs::remove_dir_all(&self.repository);
     }
 }
 

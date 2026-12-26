@@ -4,6 +4,7 @@ use std::collections::{BTreeMap, HashMap, HashSet};
 use std::fs;
 use std::path::{Component, Path, PathBuf};
 
+use futures_util::stream::{self, StreamExt as _};
 use openrunner_protocol::github::Secret;
 use openrunner_protocol::guid::{RandomError, new_guid};
 use openrunner_protocol::job_message::{ContextData, JobBody, Step, StepReference};
@@ -24,10 +25,11 @@ use openrunner_worker::queue::Sender;
 use openrunner_worker::timeline::{StepRun, Timeline};
 use reqwest::Client;
 
-use crate::action_downloads::{ActionSource, ArchiveAccess, Downloads};
+use crate::action_downloads::{ActionSource, ArchiveAccess, Downloads, PARALLEL_DOWNLOADS};
 use crate::action_exec::without_outputs;
 use crate::contexts;
 use crate::display_name::StepDisplayName;
+use crate::gitea_actions::GiteaActions;
 use crate::gitea_uses;
 use crate::script::{self, Sink as ScriptSink};
 use crate::self_repository::{self, SelfRepository};
@@ -379,7 +381,7 @@ pub async fn prepare_actions<S: Sender>(
         });
     }
 
-    let (launch, access) = launch_config(body, settings)?;
+    let resolver = Resolver::of(body, settings, (&job.plan_id, &job.job_id))?;
     let mut out = TimelinePrepLogger {
         timeline,
         run: step_log,
@@ -390,10 +392,7 @@ pub async fn prepare_actions<S: Sender>(
         &mut out,
         client,
         settings,
-        (&job.plan_id, &job.job_id),
-        &body.actions_dependencies,
-        &launch,
-        &access,
+        &resolver,
         top_level.clone(),
         0,
         &mut resolved_cache,
@@ -447,7 +446,7 @@ pub(crate) async fn prepare_jit_uses(
     if pending.is_empty() {
         return Ok(());
     }
-    let (launch, access) = launch_config(body, settings).map_err(step_msg)?;
+    let resolver = Resolver::of(body, settings, (plan_id, job_id)).map_err(step_msg)?;
     let mut out = SinkPrepLogger { sink: log };
     let mut resolved_cache: HashMap<String, ActionDownloadInfo> = HashMap::new();
     let mut visited_dirs: HashSet<PathBuf> = HashSet::new();
@@ -455,10 +454,7 @@ pub(crate) async fn prepare_jit_uses(
         &mut out,
         client,
         settings,
-        (plan_id, job_id),
-        &body.actions_dependencies,
-        &launch,
-        &access,
+        &resolver,
         pending,
         0,
         &mut resolved_cache,
@@ -473,6 +469,51 @@ fn step_msg(err: PrepareActionError) -> String {
     match err {
         PrepareActionError::Step(msg) => msg,
         PrepareActionError::Log(err) => err.to_string(),
+    }
+}
+
+/// How the actions of one job are found.
+struct Resolver<'a> {
+    way: Way<'a>,
+    access: ArchiveAccess,
+}
+
+enum Way<'a> {
+    /// A service tells the archives of the actions.
+    Launch {
+        service: LaunchService,
+        /// The ids of the plan and the job.
+        job: (&'a str, &'a str),
+        dependencies: &'a [String],
+    },
+    Gitea(GiteaActions),
+}
+
+impl<'a> Resolver<'a> {
+    fn of(
+        body: &'a JobBody,
+        settings: &JobSettings,
+        job: (&'a str, &'a str),
+    ) -> Result<Self, PrepareActionError> {
+        if body.gitea {
+            return Ok(Self {
+                way: Way::Gitea(GiteaActions::of(body).map_err(PrepareActionError::Step)?),
+                access: ArchiveAccess {
+                    token: None,
+                    use_bearer: false,
+                },
+            });
+        }
+        let (service, access) = launch_config(body, settings)?;
+        let dependencies = &body.actions_dependencies;
+        Ok(Self {
+            way: Way::Launch {
+                service,
+                job,
+                dependencies,
+            },
+            access,
+        })
     }
 }
 
@@ -572,10 +613,7 @@ async fn prepare_level(
     out: &mut dyn PrepLogger,
     client: &Client,
     settings: &JobSettings,
-    (plan_id, job_id): (&str, &str),
-    deps: &[String],
-    launch: &LaunchService,
-    access: &ArchiveAccess,
+    resolver: &Resolver<'_>,
     pending: Vec<PendingRepoRef>,
     depth: usize,
     resolved_cache: &mut HashMap<String, ActionDownloadInfo>,
@@ -588,23 +626,13 @@ async fn prepare_level(
         for note in level.iter().filter_map(|item| item.note.as_deref()) {
             out.debug(note)?;
         }
-        resolve_batch(
-            out,
-            client,
-            plan_id,
-            job_id,
-            deps,
-            launch,
-            &level,
-            resolved_cache,
-        )
-        .await?;
-        let mut next_level = Vec::new();
         let source = ActionSource {
             client,
             settings,
-            access,
+            access: &resolver.access,
         };
+        resolve_batch(out, source, resolver, &level, resolved_cache, store).await?;
+        let mut next_level = Vec::new();
         let mut downloads = start_downloads(source, &level, resolved_cache, store);
         for item in level {
             download_and_inspect(
@@ -626,37 +654,82 @@ async fn prepare_level(
     Ok(())
 }
 
-#[expect(clippy::too_many_arguments, reason = "batch launch resolve helper")]
+/// The actions of `pending` that are not in `resolved_cache`, each once.
+fn unresolved(
+    pending: &[PendingRepoRef],
+    resolved_cache: &HashMap<String, ActionDownloadInfo>,
+) -> Vec<ActionReference> {
+    let mut seen = HashSet::new();
+    let is_new = |item: &&PendingRepoRef| {
+        let key = item.lookup_key.to_ascii_lowercase();
+        !resolved_cache.contains_key(&key) && seen.insert(key)
+    };
+    let new = pending.iter().filter(is_new);
+    new.map(|item| item.reference.clone()).collect()
+}
+
 async fn resolve_batch(
     out: &mut dyn PrepLogger,
-    client: &Client,
-    plan_id: &str,
-    job_id: &str,
-    deps: &[String],
-    launch: &LaunchService,
+    source: ActionSource<'_>,
+    resolver: &Resolver<'_>,
     pending: &[PendingRepoRef],
     resolved_cache: &mut HashMap<String, ActionDownloadInfo>,
+    store: &mut ActionStore,
 ) -> Result<(), PrepareActionError> {
-    let mut seen = HashSet::new();
-    let mut to_resolve = Vec::new();
-    for item in pending {
-        let key = item.lookup_key.to_ascii_lowercase();
-        if !resolved_cache.contains_key(&key) && seen.insert(key) {
-            to_resolve.push(item.reference.clone());
-        }
-    }
+    let to_resolve = unresolved(pending, resolved_cache);
     if to_resolve.is_empty() {
         return Ok(());
     }
     out.output("Getting action download info")?;
-    let deps_opt = (!deps.is_empty()).then_some(deps);
-    let resolved = launch
-        .resolve_actions(client, plan_id, job_id, &to_resolve, deps_opt)
-        .await
-        .map_err(|e| PrepareActionError::Step(e.to_string()))?;
-    for (k, info) in resolved {
-        hide_token(out, info.token.as_ref())?;
-        resolved_cache.insert(k.to_ascii_lowercase(), info);
+    match &resolver.way {
+        Way::Launch {
+            service,
+            job: (plan_id, job_id),
+            dependencies,
+        } => {
+            let dependencies = (!dependencies.is_empty()).then_some(*dependencies);
+            let answer = service
+                .resolve_actions(source.client, plan_id, job_id, &to_resolve, dependencies)
+                .await
+                .map_err(|e| PrepareActionError::Step(e.to_string()))?;
+            for (k, info) in answer {
+                hide_token(out, info.token.as_ref())?;
+                resolved_cache.insert(k.to_ascii_lowercase(), info);
+            }
+            Ok(())
+        }
+        Way::Gitea(actions) => {
+            if let Some(credentials) = actions.credentials() {
+                out.hide(&credentials)?;
+            }
+            resolve_gitea(source, actions, to_resolve, resolved_cache, store)
+                .await
+                .map_err(PrepareActionError::Step)
+        }
+    }
+}
+
+/// Gets the actions `references` of a job of a Gitea server into the cache,
+/// several at the same time.
+async fn resolve_gitea(
+    source: ActionSource<'_>,
+    actions: &GiteaActions,
+    references: Vec<ActionReference>,
+    resolved_cache: &mut HashMap<String, ActionDownloadInfo>,
+    store: &mut ActionStore,
+) -> Result<(), String> {
+    let mut fetches = Vec::new();
+    for reference in references {
+        let key = lookup_key(&reference).to_ascii_lowercase();
+        let wanted = actions.wanted(source, reference, &mut store.lease)?;
+        let fetch = actions.fetch(source, wanted, &store.actions_dir);
+        fetches.push(async move { fetch.await.map(|(cached, info)| (key, cached, info)) });
+    }
+    let mut running = stream::iter(fetches).buffer_unordered(PARALLEL_DOWNLOADS);
+    while let Some(fetched) = running.next().await {
+        let (key, cached, info) = fetched?;
+        store.lease.pin(&cached);
+        resolved_cache.insert(key, info);
     }
     Ok(())
 }

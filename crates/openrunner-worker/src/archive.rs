@@ -43,9 +43,14 @@ struct ExtractState<'a> {
     top_dir: Option<OsString>,
     max_bytes: u64,
     remaining: u64,
+    comment: Option<String>,
 }
 
+/// The largest record for the whole archive that is read.
+const MAX_GLOBAL_RECORD: u64 = 64 * 1024;
+
 /// Extracts `.tar.gz` `archive` into `dest`, optionally stripping a single top-level directory.
+/// Returns the comment on the whole archive; git writes the commit there.
 ///
 /// # Errors
 ///
@@ -56,7 +61,7 @@ pub fn extract_tar_gz(
     dest: &Path,
     strip_top_dir: bool,
     max_bytes: u64,
-) -> Result<(), ArchiveError> {
+) -> Result<Option<String>, ArchiveError> {
     fs::create_dir_all(dest)?;
     let dest_root = fs::canonicalize(dest)?;
     let file = File::open(archive)?;
@@ -68,12 +73,13 @@ pub fn extract_tar_gz(
         top_dir: None,
         max_bytes,
         remaining: max_bytes,
+        comment: None,
     };
     let entries = tar.entries()?;
     for item in entries {
         process_entry(&mut state, item?)?;
     }
-    Ok(())
+    Ok(state.comment)
 }
 
 /// Returns the lowercase hex SHA-256 digest of `path`.
@@ -117,9 +123,12 @@ fn is_metadata_entry(kind: EntryType) -> bool {
 
 fn process_entry<R: Read>(
     state: &mut ExtractState<'_>,
-    entry: Entry<'_, R>,
+    mut entry: Entry<'_, R>,
 ) -> Result<(), ArchiveError> {
     let kind = entry.header().entry_type();
+    if kind == EntryType::XGlobalHeader {
+        state.comment = comment(&mut entry)?.or(state.comment.take());
+    }
     if is_metadata_entry(kind) {
         return Ok(());
     }
@@ -135,6 +144,23 @@ fn process_entry<R: Read>(
     }
     let mode = entry.header().mode().unwrap_or(0o644);
     dispatch_entry(state, kind, &rel, entry, mode)
+}
+
+/// The `comment` in the record `entry` for the whole archive.
+fn comment<R: Read>(entry: &mut Entry<'_, R>) -> Result<Option<String>, ArchiveError> {
+    if entry.size() > MAX_GLOBAL_RECORD {
+        return Ok(None);
+    }
+    let Some(pairs) = entry.pax_extensions()? else {
+        return Ok(None);
+    };
+    for pair in pairs {
+        let pair = pair?;
+        if pair.key_bytes() == b"comment" {
+            return Ok(pair.value().ok().map(str::to_owned));
+        }
+    }
+    Ok(None)
 }
 
 fn dispatch_entry<R: Read>(
@@ -314,6 +340,11 @@ fn extract_symlink<R: Read>(
     validate_symlink_target(&link_name, rel.len().saturating_sub(1))?;
     let target = target_location(dest_root, rel)?;
     remove_existing_non_dir(&target)?;
+    if cfg!(windows) {
+        // The target may come later, so the link becomes a file with its text.
+        fs::write(&target, link_name.as_os_str().as_encoded_bytes())?;
+        return Ok(());
+    }
     crate::modes::symlink(&link_name, &target)?;
     Ok(())
 }

@@ -99,8 +99,20 @@ struct CacheState {
     max_bytes: u64,
     active_jobs: usize,
     pinned_actions: HashMap<ActionCacheKey, usize>,
+    archives: HashMap<String, KnownArchive>,
     clock: fn() -> SystemTime,
 }
+
+/// The archive that a server last gave for a ref.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct KnownArchive {
+    pub sha: String,
+    /// The `ETag` that tells whether the archive is still the current one.
+    pub etag: String,
+}
+
+/// The archives that are remembered at the same time.
+const MAX_KNOWN_ARCHIVES: usize = 512;
 
 impl CacheManager {
     #[must_use]
@@ -122,6 +134,7 @@ impl CacheManager {
                 max_bytes,
                 active_jobs: 0,
                 pinned_actions: HashMap::new(),
+                archives: HashMap::new(),
                 clock,
             })),
             evicting: Rc::default(),
@@ -167,6 +180,21 @@ impl CacheManager {
             return Some(entry);
         }
         None
+    }
+
+    /// The last archive from the address `url`, until the process ends.
+    #[must_use]
+    pub fn known_archive(&self, url: &str) -> Option<KnownArchive> {
+        self.inner.borrow().archives.get(url).cloned()
+    }
+
+    /// Remembers `archive` as the last one from the address `url`.
+    pub fn remember_archive(&self, url: &str, archive: KnownArchive) {
+        let archives = &mut self.inner.borrow_mut().archives;
+        if archives.len() >= MAX_KNOWN_ARCHIVES {
+            archives.clear();
+        }
+        archives.insert(url.to_owned(), archive);
     }
 
     /// Atomically moves extracted `staging_dir` into the shared cache entry for `key`.

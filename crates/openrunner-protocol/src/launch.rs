@@ -30,7 +30,7 @@ const JSON_UTF8: &str = "application/json; charset=utf-8";
 const RESOLVE_ATTEMPTS: u32 = 3;
 const DOWNLOAD_ATTEMPTS: u32 = 3;
 const MAX_REDIRECTS: usize = 5;
-const BACKOFF_MS: Range<u64> = 10_000..30_000;
+pub(crate) const BACKOFF_MS: Range<u64> = 10_000..30_000;
 const DOWNLOAD_TIMEOUT: Duration = Duration::from_mins(20);
 const RATE_LIMIT_SUFFIX: &str =
     " (GitHub has reached an internal rate limit, please try again later)";
@@ -69,6 +69,8 @@ pub enum LaunchError {
     TooLarge { url: String, limit: u64 },
     #[error("too many redirects while downloading {url}")]
     TooManyRedirects { url: String },
+    #[error("the server answered {url} with HTTP {status}")]
+    Refused { url: String, status: StatusCode },
     #[error("failed to write archive to {}: {source}", path.display())]
     Write {
         path: PathBuf,
@@ -167,7 +169,8 @@ struct ResolvePackage {
     manifest_digest: Option<String>,
 }
 
-enum StepFailure {
+/// Why one attempt failed.
+pub(crate) enum StepFailure {
     Fatal(LaunchError),
     Retryable {
         reason: String,
@@ -583,7 +586,7 @@ async fn download_attempt(
     }))
 }
 
-fn is_redirect(status: StatusCode) -> bool {
+pub(crate) fn is_redirect(status: StatusCode) -> bool {
     matches!(
         status,
         StatusCode::MOVED_PERMANENTLY
@@ -668,7 +671,7 @@ async fn finish_download(
     }
 }
 
-async fn stream_to_file(
+pub(crate) async fn stream_to_file(
     mut response: Response,
     url: &Url,
     dest: &Path,
