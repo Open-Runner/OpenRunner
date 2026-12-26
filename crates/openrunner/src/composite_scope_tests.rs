@@ -44,6 +44,8 @@ pub(super) struct Bench {
     pub(super) cancelled: bool,
     /// Whether the job runs on a system without containers.
     without_containers: bool,
+    /// Whether the job runs in its container.
+    in_container: bool,
 }
 
 impl Bench {
@@ -71,6 +73,7 @@ impl Bench {
             states: HashMap::new(),
             cancelled: false,
             without_containers: false,
+            in_container: false,
         }
     }
 
@@ -112,8 +115,10 @@ impl Bench {
         let loaded = load_action(&mut self.store, &step.reference, &self.fix.ws).unwrap();
         let client = reqwest::Client::new();
         let mut host = make_host(&self.fix, &client);
-        host.container = None;
-        host.container_id = None;
+        if !self.in_container {
+            host.container = None;
+            host.container_id = None;
+        }
         if self.without_containers {
             host.allow_docker_actions = false;
             host.is_linux = false;
@@ -487,6 +492,30 @@ async fn a_go_action_is_built_in_its_directory_and_runs_in_the_workspace() {
             format!("build -o end.go.out end.go|{dir}"),
             format!("end|{workspace}"),
         ]
+    );
+}
+
+#[cfg(unix)]
+#[tokio::test(flavor = "current_thread")]
+async fn a_go_action_of_a_container_job_is_built_and_runs_in_the_container() {
+    let mut bench = go_bench();
+    bench.in_container = true;
+    bench.run_main(&outer("owner/go", "v1", None, None)).await;
+    let calls = fs::read_to_string(bench.fix.fake_dir.join("exec_calls")).unwrap();
+    let calls: Vec<&str> = calls.lines().collect();
+    let [build, run] = calls[..] else {
+        panic!("{calls:?}");
+    };
+    let dir = "/__w/_actions/owner/go/v1";
+    assert!(build.contains(&format!("--workdir {dir} ")), "{build}");
+    assert!(
+        build.ends_with("go build -o main.go.out main.go"),
+        "{build}"
+    );
+    assert!(!run.contains(&format!("--workdir {dir} ")), "{run}");
+    assert!(
+        run.trim_end().ends_with(&format!("{dir}/main.go.out")),
+        "{run}"
     );
 }
 

@@ -174,7 +174,7 @@ pub(super) struct CompFixture {
     container: JobContainer,
     pub(super) ws: PathBuf,
     docker_bin: PathBuf,
-    fake_dir: PathBuf,
+    pub(super) fake_dir: PathBuf,
     /// Tells the job to stop.
     pub(super) stop: watch::Sender<Stop>,
     stopped: watch::Receiver<Stop>,

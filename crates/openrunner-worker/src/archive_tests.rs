@@ -133,9 +133,9 @@ fn extracts_with_strip_top_dir_pax_header_and_exec_bits() {
         );
     });
 
-    if let Err(err) = extract_tar_gz(&archive, &dest, true, DEFAULT_MAX_EXTRACT_BYTES) {
-        panic!("extract failed: {err}");
-    }
+    let comment = extract_tar_gz(&archive, &dest, true, DEFAULT_MAX_EXTRACT_BYTES).unwrap();
+    let commit = "3d3c42e5aac5ba805825da76410c181273ba90b1";
+    assert_eq!(comment.as_deref(), Some(commit));
     assert!(!dest.join("pax_global_header").exists());
     assert_eq!(
         fs::read(dest.join("action.yml")).ok().as_deref(),
@@ -248,4 +248,27 @@ fn rejects_multiple_top_dirs_and_size_overflow_and_computes_sha256() {
         hex,
         "ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad"
     );
+}
+
+/// The archive comes from outside, so its comment has a limit.
+#[test]
+fn a_comment_that_is_too_long_is_not_read() {
+    let dir = tempdir().unwrap();
+    let archive = dir.path().join("action.tar.gz");
+    build_tar_gz(&archive, |b| {
+        let text = "x".repeat(70_000);
+        let record = format!("{} comment={text}\n", text.len() + 16);
+        let mut pax = Header::new_gnu();
+        pax.set_size(record.len() as u64);
+        pax.set_mode(0o644);
+        pax.set_entry_type(EntryType::XGlobalHeader);
+        pax.set_cksum();
+        b.append_data(&mut pax, "pax_global_header", record.as_bytes())
+            .unwrap();
+        append_bytes(b, "top/action.yml", b"name: Demo\n", 0o644);
+    });
+    let dest = dir.path().join("out");
+    let comment = extract_tar_gz(&archive, &dest, true, DEFAULT_MAX_EXTRACT_BYTES).unwrap();
+    assert_eq!(comment, None);
+    assert!(dest.join("action.yml").exists());
 }
