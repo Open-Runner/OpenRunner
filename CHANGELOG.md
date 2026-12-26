@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.6.1] - 2026-12-26
 
 ### Added
 - The web interface shows the repository, organization or enterprise of each registration with a link to it. The MCP tool `get_status` gives the address too.
