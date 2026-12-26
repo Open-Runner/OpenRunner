@@ -123,6 +123,11 @@ fn registration_rows(registration: &RegistrationView) -> impl Iterator<Item = Ve
         ("memory", registration.memory.as_deref()),
         ("execution_mode", registration.execution_mode),
         ("cache_server", registration.cache_server),
+        ("keep_workspace", registration.keep_workspace),
+        (
+            "keep_workspace_fork_pull_requests",
+            registration.keep_workspace_fork_pull_requests,
+        ),
     ];
     let values = values
         .into_iter()

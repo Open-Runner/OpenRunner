@@ -45,14 +45,14 @@ OpenRunner daemon'u job çalışırken beklenmedik biçimde durursa, kayıt sorg
 1. `<data_dir>/pages` altında kalmış log yükleme bloklarını ve `<data_dir>/actions-cache/uploads` altındaki yarım yüklemeleri temizler. `<data_dir>/externals` altındaki `node20`, `node20_alpine` ve `node20_darwin` dizinlerini siler, çünkü artık hiçbir action bu runtime'ları kullanmaz. Silinemeyen bir dizin açılışta bir uyarı yazar.
 2. `<data_dir>/registrations/` altındaki her kaydı tarar:
    - Kaydın etkin `execution_mode` ayarı `auto` veya `container` ise eski container'ları ve Docker ağlarını kaldırır.
-   - `<data_dir>/work/<kayıt>` altındaki artık `_temp` klasörlerini ve çalışma dizinlerini temizler.
+   - `<data_dir>/work/<kayıt>` altındaki artık `_temp` klasörlerini ve çalışma dizinlerini temizler. [`keep_workspace`](execution-modes.tr.md#host-joblarnn-calsma-klasoru) ayarının sonraki job'a bıraktığı çalışma klasörleri kalır.
    - `execution_mode = "host"` olan kayıtlarda Docker sorgularını tamamen atlar; `auto` modunda ise Docker yokluğu uyarılarını bastırır.
 3. Linux üzerinde servis `root` olarak çalışmıyorsa tool cache dizinini bir kez tarar. Başka bir kullanıcıya ait bir girdi bulursa `default_image` ile bir `docker run --rm --user 0` container'ı çalıştırır. Bu container tool cache dizinini `/__t` olarak mount eder ve bu girdileri servis kullanıcısına geri verir. Şu durumların her biri açılışta bir uyarı yazar: Docker yoktur, `default_image` boştur, container sıfırdan farklı bir exit code ile biter veya container'dan sonra bir girdi hâlâ başka bir kullanıcıya aittir. Bu onarım `openrunner_crash_cleanups_total` sayacına girmez.
 4. Temizlenen toplam öğe sayısını `openrunner_crash_cleanups_total` metriğine ekler.
 
 Tool cache'i büyük olan bir sunucuda bu adımlar dakikalar sürebilir. 2. adımın başladığı log'a yazılır. Web arayüzü, MCP server ve `/metrics` bu sırada da cevap verir ve her kayıt "başlıyor" durumunda görünür. Son adım bitene kadar iş alınmaz. Servisi durdurmak temizliğin bitmesini beklemez, temizlik sonraki açılışta yeniden yapılır. O sırada çalışan onarım container'ı işini bitirir ve kendini siler.
 
-Servis çalışırken eklenen bir kayıt için 2. adım, kaydın sorgulamaları başlamadan önce çalışır. Bu adımda temizlenen öğeler de aynı metriğe eklenir. 1. ve 3. adım yalnızca açılışta çalışır, çünkü çalışan job'lar log bloklarını ve tool cache dizinini kullanır.
+Servis çalışırken eklenen bir kayıt için 2. adım, kaydın sorgulamaları başlamadan önce çalışır. Aynı ad artık başka bir repository'ye ait olabileceği için `keep_workspace` ayarının bıraktığı çalışma klasörleri de silinir. Bu adımda temizlenen öğeler de aynı metriğe eklenir. 1. ve 3. adım yalnızca açılışta çalışır, çünkü çalışan job'lar log bloklarını ve tool cache dizinini kullanır.
 
 ## Ortak Action ve Tool Cache
 

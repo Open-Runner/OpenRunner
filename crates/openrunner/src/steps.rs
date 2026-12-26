@@ -47,6 +47,7 @@ use crate::script::{
 use crate::set_up::{ExecutionMode, Prepared};
 use crate::setup::{HookStep, JobSettings, PreparedJob, Reached};
 use crate::step_cancel::{Notes, StepCancel, once_cancelled, until_shutdown};
+use crate::workspace;
 
 /// The name of the pre-job hook step.
 pub const SET_UP_RUNNER: &str = "Set up runner";
@@ -443,7 +444,8 @@ async fn finish_job_phases<S: Sender>(
     let prepared = container_job.prepared;
     // "Stop containers" emptied the workspace of a job in a container.
     let on_host = prepared.mode == ExecutionMode::Host || prepared.refusal.is_some();
-    let used = on_host.then_some(prepared.workspace.as_path());
+    let is_done = on_host && !prepared.keeps_workspace();
+    let used = is_done.then_some(prepared.workspace.as_path());
     let job_outputs = complete_job_step(timeline, complete_id, body, settings, used, state).await?;
     let reached = if started {
         Reached::Completed(state.job_result.unwrap_or(TaskResult::Succeeded))
@@ -496,7 +498,7 @@ async fn complete_job_step<S: Sender>(
     }
     upload_diag_logs(timeline, &mut complete, body, (settings.clock)())?;
     end_orphans(timeline, &mut complete, state.tracking).await?;
-    empty_workspace(timeline, &mut complete, used).await?;
+    workspace::finish(timeline, &mut complete, used).await?;
     timeline.debug(&mut complete, "Finishing: Complete job")?;
     timeline.complete(complete, complete_result)?;
     Ok(job_outputs)
@@ -504,45 +506,6 @@ async fn complete_job_step<S: Sender>(
 
 const END_LOOKS: u32 = 20;
 const END_WAIT: Duration = Duration::from_millis(50);
-
-/// The start of the warning about what stays in the workspace.
-const NOT_EMPTIED: &str =
-    "The workspace holds files that could not be removed. The next job can find them:";
-/// How many of the paths that stay a warning names.
-const NAMED: usize = 5;
-
-/// Empties the workspace `used`. What cannot be removed is a warning of
-/// `step`, since the next job finds it, and does not change the result of the
-/// job.
-async fn empty_workspace<S: Sender>(
-    timeline: &mut Timeline<'_, S>,
-    step: &mut StepRun,
-    used: Option<&Path>,
-) -> Result<(), LogError> {
-    let Some(workspace) = used else {
-        return Ok(());
-    };
-    let shown = workspace.display();
-    timeline.debug(step, &format!("Cleaning the workspace: {shown}"))?;
-    let left = match prepare::empty(workspace).await {
-        Ok(left) if left.is_empty() => return Ok(()),
-        Ok(left) => left,
-        Err(error) => {
-            let text = format!("The workspace '{shown}' could not be cleaned: {error}");
-            timeline.warning(step, &text)?;
-            return Ok(());
-        }
-    };
-    let names = left.iter().take(NAMED).map(|path| {
-        let inside = path.strip_prefix(workspace).unwrap_or(path);
-        format!("'{}'", inside.display())
-    });
-    let names = names.collect::<Vec<_>>().join(", ");
-    let more = if left.len() > NAMED { ", ..." } else { "" };
-    let text = format!("{NOT_EMPTIED} {names}{more}");
-    timeline.warning(step, &text)?;
-    Ok(())
-}
 
 /// Ends the processes with the id `tracking` that the job left running. One
 /// that cannot be ended does not change the result of the job.

@@ -219,6 +219,41 @@ impl FromStr for ExecutionPolicy {
 /// the variable.
 pub type Variables = BTreeMap<String, String>;
 
+/// A setting that is on or off, for all registrations or for one.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Switch {
+    pub is_on: bool,
+    /// The registrations with a value of their own.
+    pub registrations: BTreeMap<String, bool>,
+}
+
+impl Switch {
+    /// Whether it is on for `registration`.
+    #[must_use]
+    pub fn is_on_for(&self, registration: &str) -> bool {
+        let own = self.registrations.get(registration).copied();
+        own.unwrap_or(self.is_on)
+    }
+}
+
+/// Which jobs on the host leave their workspace to the next job.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct KeepWorkspace {
+    pub jobs: Switch,
+    /// Whether the jobs of pull requests from forks are among them.
+    pub fork_pull_requests: Switch,
+}
+
+impl KeepWorkspace {
+    /// Whether a job of `registration` leaves its workspace; `is_fork` tells
+    /// that it belongs to a pull request from a fork.
+    #[must_use]
+    pub fn holds_for(&self, registration: &str, is_fork: bool) -> bool {
+        self.jobs.is_on_for(registration)
+            && (!is_fork || self.fork_pull_requests.is_on_for(registration))
+    }
+}
+
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Config {
     /// Holds registrations, caches and work directories.
@@ -235,6 +270,7 @@ pub struct Config {
     pub execution_mode: ExecutionPolicy,
     /// Registration names whose fork pull request jobs are refused.
     pub fork_pull_requests_disabled: Vec<String>,
+    pub keep_workspace: KeepWorkspace,
     /// Shared action and tool cache limit in bytes.
     pub cache_max_size: u64,
     /// Whether the jobs keep their dependency caches on this machine.
@@ -281,6 +317,8 @@ struct FileRegistrationLimits {
     memory: Option<String>,
     execution_mode: Option<String>,
     cache_server: Option<bool>,
+    keep_workspace: Option<bool>,
+    keep_workspace_fork_pull_requests: Option<bool>,
     extra_env: Option<Variables>,
 }
 
@@ -297,6 +335,8 @@ struct FileValues {
     default_image: Option<String>,
     execution_mode: Option<String>,
     fork_pull_requests_disabled: Option<Vec<String>>,
+    keep_workspace: Option<bool>,
+    keep_workspace_fork_pull_requests: Option<bool>,
     cache_max_size: Option<toml::Value>,
     cache_server: Option<bool>,
     cache_server_max_size: Option<toml::Value>,
@@ -390,6 +430,7 @@ impl Config {
         )?;
         let github_app_sync = file.github_app_sync.map(|is_on| is_on.to_string());
         let github_app_sync = pick("github_app_sync", github_app_sync, origin, env);
+        let keep_workspace = parse_keep_workspace(&file, origin, env)?;
         let own = parse_registration_settings(file.registrations, origin, env)?;
         Ok(Self {
             github_app_sync: parse_switch_or(github_app_sync, true)?,
@@ -405,6 +446,7 @@ impl Config {
                 origin,
                 env,
             )?,
+            keep_workspace,
             cache_max_size: limits.cache_max_size,
             cache_server: limits.cache_server,
             cache_server_max_size: limits.cache_server_max_size,
@@ -574,7 +616,13 @@ fn parse_registration_settings(
 ) -> Result<RegistrationSettings, ConfigError> {
     Ok(RegistrationSettings {
         execution_modes: parse_registration_execution_modes(file.as_ref(), origin, env)?,
-        cache_servers: parse_registration_cache_servers(file.as_ref(), origin, env)?,
+        cache_servers: parse_registration_switches(
+            "registration_cache_servers",
+            |own| own.cache_server,
+            file.as_ref(),
+            origin,
+            env,
+        )?,
         extra_env: parse_registration_extra_env(file.as_ref(), origin, env)?,
         limits: parse_registration_limits(file, origin, env)?,
     })
@@ -669,20 +717,51 @@ fn parse_env_execution_modes(raw: &str) -> Result<BTreeMap<String, ExecutionPoli
     parse_env_entries(raw, "auto|host|container", str::parse)
 }
 
-/// The registrations with a value of their own for `cache_server`.
-fn parse_registration_cache_servers(
+fn parse_keep_workspace(
+    file: &FileValues,
+    origin: &str,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<KeepWorkspace, ConfigError> {
+    let switch = |key, value: Option<bool>| {
+        let value = value.map(|is_on| is_on.to_string());
+        parse_switch(pick(key, value, origin, env))
+    };
+    let own = |key, field: fn(&FileRegistrationLimits) -> Option<bool>| {
+        parse_registration_switches(key, field, file.registrations.as_ref(), origin, env)
+    };
+    Ok(KeepWorkspace {
+        jobs: Switch {
+            is_on: switch("keep_workspace", file.keep_workspace)?,
+            registrations: own("registration_keep_workspaces", |own| own.keep_workspace)?,
+        },
+        fork_pull_requests: Switch {
+            is_on: switch(
+                "keep_workspace_fork_pull_requests",
+                file.keep_workspace_fork_pull_requests,
+            )?,
+            registrations: own("registration_keep_workspaces_fork_pull_requests", |own| {
+                own.keep_workspace_fork_pull_requests
+            })?,
+        },
+    })
+}
+
+/// The registrations with a value of their own for a setting that is on or
+/// off: `field` of the file, or the environment variable of `key`.
+fn parse_registration_switches(
+    key: &'static str,
+    field: fn(&FileRegistrationLimits) -> Option<bool>,
     file_value: Option<&BTreeMap<String, FileRegistrationLimits>>,
     file_origin: &str,
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<BTreeMap<String, bool>, ConfigError> {
-    const KEY: &str = "registration_cache_servers";
-    let env_name = env_name(KEY);
+    let env_name = env_name(key);
     if let Some(raw) = env(&env_name) {
         let parse = |raw: &str| raw.parse().map_err(|_| "must be true or false".to_owned());
         return parse_env_entries(&raw, "true|false", parse).map_err(|reason| {
             ConfigError::Invalid {
                 origin: format!("environment variable {env_name}"),
-                key: KEY,
+                key,
                 reason,
             }
         });
@@ -691,10 +770,10 @@ fn parse_registration_cache_servers(
     for (name, item) in file_value.into_iter().flatten() {
         check_reg_name(name).map_err(|reason| ConfigError::Invalid {
             origin: file_origin.to_owned(),
-            key: KEY,
+            key,
             reason,
         })?;
-        if let Some(is_on) = item.cache_server {
+        if let Some(is_on) = field(item) {
             out.insert(name.clone(), is_on);
         }
     }
@@ -1348,6 +1427,8 @@ mod tests {
                 default_image: "ghcr.io/open-runner/openrunner-job:full".to_owned(),
                 execution_mode: ExecutionPolicy::Auto,
                 fork_pull_requests_disabled: Vec::new(),
+                // An update must not leave the files of a job by itself.
+                keep_workspace: KeepWorkspace::default(),
                 cache_max_size: DEFAULT_CACHE_MAX_BYTES,
                 // An update must not move the caches of a job by itself.
                 cache_server: false,
@@ -2207,6 +2288,43 @@ mod tests {
             let error = read(&text, &[]).unwrap_err().to_string();
             assert!(!error.contains("s3cret"), "{error}");
             assert!(!error.contains("7531"), "{error}");
+        }
+    }
+
+    #[test]
+    fn who_keeps_the_workspace_comes_from_the_file_or_the_environment() {
+        let read = |text: &str, env: &[(&str, &str)]| {
+            Config::parse(text, Path::new("config.toml"), &env_of(env))
+        };
+        // Each case names what a job of the repository and one of a fork keep.
+        let keeps = |config: &Config, name: &str| {
+            let keep = &config.keep_workspace;
+            (keep.holds_for(name, false), keep.holds_for(name, true))
+        };
+        let file = "keep_workspace = true\n[registrations.off]\nkeep_workspace = false\nkeep_workspace_fork_pull_requests = true\n[registrations.forks]\nkeep_workspace_fork_pull_requests = true\n";
+        let config = read(file, &[]).unwrap();
+        assert_eq!(keeps(&config, "other"), (true, false));
+        assert_eq!(keeps(&config, "forks"), (true, true));
+        // The setting for forks alone keeps nothing.
+        assert_eq!(keeps(&config, "off"), (false, false));
+
+        let env = [
+            ("OPENRUNNER_KEEP_WORKSPACE", "false"),
+            ("OPENRUNNER_KEEP_WORKSPACE_FORK_PULL_REQUESTS", "true"),
+            ("OPENRUNNER_REGISTRATION_KEEP_WORKSPACES", "a=true,b=true"),
+            (
+                "OPENRUNNER_REGISTRATION_KEEP_WORKSPACES_FORK_PULL_REQUESTS",
+                "b=false",
+            ),
+        ];
+        let config = read(file, &env).unwrap();
+        assert_eq!(keeps(&config, "other"), (false, false));
+        assert_eq!(keeps(&config, "a"), (true, true));
+        assert_eq!(keeps(&config, "b"), (true, false));
+        for (name, _) in env {
+            let error = read("", &[(name, "maybe")]).unwrap_err();
+            let key = name.strip_prefix("OPENRUNNER_").unwrap().to_lowercase();
+            assert_eq!(error.key(), Some(key.as_str()));
         }
     }
 

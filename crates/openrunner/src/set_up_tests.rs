@@ -46,6 +46,7 @@ fn settings(root: &Path) -> JobSettings {
         cancel_timeout: openrunner_protocol::job_cancel::kill_after,
         step_timeout_unit: Duration::from_secs(60),
         fork_pull_requests_disabled: Vec::new(),
+        keep_workspace: crate::config::KeepWorkspace::default(),
         cache: openrunner_worker::cache::CacheManager::new(
             root.join("cache/actions"),
             root.join("cache/tools"),
@@ -318,6 +319,24 @@ fn fork_body(fork_val: &Value) -> JobBody {
             ]
         });
     })
+}
+
+#[test]
+fn only_a_job_on_the_host_keeps_its_workspace() {
+    let root = TempDir::new().unwrap();
+    let mut settings = settings(root.path());
+    add_docker(root.path());
+    settings.keep_workspace.jobs.is_on = true;
+    let label = Ok("label".to_owned());
+    for (mode, keeps) in [
+        (ExecutionPolicy::Host, true),
+        (ExecutionPolicy::Container, false),
+    ] {
+        settings.execution_mode = mode;
+        let body = fork_body(&json!(false));
+        let prepared = prepare(&settings, &registered("runner", &label), &body).unwrap();
+        assert_eq!(prepared.keeps_workspace(), keeps, "{mode:?}");
+    }
 }
 
 #[test]

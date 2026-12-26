@@ -70,6 +70,17 @@ pub struct Prepared {
     pub allow_docker_actions: bool,
     /// Why the containers that the job asks for do not start.
     pub refusal: Option<&'static str>,
+    /// Whether the job leaves its workspace to the next one when it runs on
+    /// the host.
+    pub keep_workspace: bool,
+}
+
+impl Prepared {
+    /// Whether the files of the job stay, and those of the one before it.
+    #[must_use]
+    pub fn keeps_workspace(&self) -> bool {
+        self.keep_workspace && self.mode == ExecutionMode::Host
+    }
 }
 
 /// What a registration gives the set up of its job.
@@ -127,14 +138,20 @@ pub fn prepare_for_os(
     if mode == ExecutionMode::Host || !is_linux {
         canonicalize_host_paths(&mut directories, &mut pipeline_dir, &mut workspace);
     }
-    prepare_with_mode(
+    let keep = &settings.keep_workspace;
+    let keep_workspace = keep.holds_for(registered.work_name, is_fork_pull_request(body));
+    let prepared = prepare_with_mode(
         settings,
         registered,
         (mode, is_linux, allow_docker_actions),
         directories,
         pipeline_dir,
         workspace,
-    )
+    )?;
+    Ok(Prepared {
+        keep_workspace,
+        ..prepared
+    })
 }
 
 fn prepare_with_mode(
@@ -159,6 +176,7 @@ fn prepare_with_mode(
             directories,
             allow_docker_actions,
             refusal: (mode == ExecutionMode::Container).then(|| container_refusal(is_linux)),
+            keep_workspace: false,
         });
     }
     let docker = find_docker_path(settings)?;
@@ -185,6 +203,7 @@ fn prepare_with_mode(
         directories,
         allow_docker_actions,
         refusal: None,
+        keep_workspace: false,
     })
 }
 

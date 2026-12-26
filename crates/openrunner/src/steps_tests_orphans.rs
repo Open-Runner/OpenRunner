@@ -94,6 +94,8 @@ impl Place {
         let root = self.0.path();
         let mut settings = settings(root);
         settings.execution_mode = ExecutionPolicy::Auto;
+        // The workspace holds a local action before the job.
+        settings.keep_workspace.jobs.is_on = true;
         settings.cwd = root.display().to_string();
         settings.env = vec![
             ("PATH".to_owned(), "/usr/bin:/bin".to_owned()),

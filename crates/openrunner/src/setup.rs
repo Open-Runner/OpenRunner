@@ -46,7 +46,7 @@ use tokio::sync::watch;
 
 use crate::actions::{self, ActionStore, PreStepSpec, PrepareActionError, PreparedActions};
 use crate::cache_server::CacheServing;
-use crate::config::{ExecutionPolicy, LogLevel, ResourceLimits, Variables};
+use crate::config::{ExecutionPolicy, KeepWorkspace, LogLevel, ResourceLimits, Variables};
 use crate::contexts::{self, JobContexts, RunnerFacts};
 use crate::display_name::StepDisplayName;
 use crate::expression_log::{ExpressionLog, traced};
@@ -65,6 +65,7 @@ use crate::set_up::{
     ExecutionMode, Prepared, Registered, container_refusal, prepare_for_os, promote_to_container,
 };
 use crate::steps::{self, RunPlan};
+use crate::workspace;
 
 const RESULTS_ENDPOINT: &str = "system.github.results_endpoint";
 const UPLOAD_WITH_SDK: &str = "system.github.results_upload_with_sdk";
@@ -148,6 +149,8 @@ pub struct JobSettings {
     pub step_timeout_unit: Duration,
     /// Registration names whose fork pull request jobs are refused.
     pub fork_pull_requests_disabled: Vec<String>,
+    /// Which jobs on the host leave their workspace to the next job.
+    pub keep_workspace: KeepWorkspace,
     /// Shared action and tool caches with LRU eviction.
     pub cache: CacheManager,
     /// Per-runtime locks coordinating Node.js externals downloads.
@@ -893,6 +896,20 @@ fn parse_permissions(raw: &str) -> Result<Vec<(String, String)>, serde_json::Err
     Ok(result)
 }
 
+/// Decides where the job runs and gives it its workspace.
+async fn prepare_place<S: Sender, O>(
+    timeline: &mut Timeline<'_, S>,
+    step_log: &mut StepRun,
+    inputs: &JobInputs<O>,
+    body: &JobBody,
+    contexts: &JobContexts,
+    prepared: &mut Prepared,
+) -> Result<(), PrepareStepError> {
+    evaluate_job_containers(timeline, step_log, inputs, body, contexts, prepared)?;
+    let begun = workspace::begin(timeline, step_log, prepared).await?;
+    begun.map_err(PrepareStepError::Step)
+}
+
 async fn prepare_job_state<S: Sender, O>(
     timeline: &mut Timeline<'_, S>,
     step_log: &mut StepRun,
@@ -912,7 +929,7 @@ async fn prepare_job_state<S: Sender, O>(
     let job_env = traced_part(timeline, step_log, |log| {
         evaluate_job_env(body, &mut contexts, log.trace())
     })?;
-    evaluate_job_containers(timeline, step_log, inputs, body, &contexts, &mut prepared)?;
+    prepare_place(timeline, step_log, inputs, body, &contexts, &mut prepared).await?;
     let defaults_run = traced_part(timeline, step_log, |log| {
         evaluate_job_defaults(body, &contexts, log.trace())
     })?;

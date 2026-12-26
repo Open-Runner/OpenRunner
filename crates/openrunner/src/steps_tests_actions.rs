@@ -357,8 +357,10 @@ async fn docker_container_action_pulls_builds_runs_post_and_cleans_built_image()
     let Ok(root) = TempDir::new() else {
         panic!("create temp dir");
     };
-    prepare_local_dockerfile_action(root.path(), "Dockerfile", false);
+    let action = prepare_local_dockerfile_action(root.path(), "Dockerfile", false);
     let (settings, fake_dir) = on_workflow_fake(&root, &[]);
+    // The first action makes the second one.
+    made_by(&fake_dir, "docker_action.sh", action.parent().unwrap());
     run_job(&tls, hosting(settings)).await;
 
     let finished = records(&tls).await;
@@ -405,19 +407,21 @@ async fn docker_container_action_pulls_builds_runs_post_and_cleans_built_image()
 async fn docker_container_action_refuses_escaping_dockerfile_path() {
     let tls = TlsMock::start().await;
     let mut body = job_body(&tls);
-    body["steps"] = json!([local_repo_step(
+    let bad = local_repo_step(
         "00000000-0000-0000-0000-000000000023",
         "Bad Dock",
-        "./local-docker"
-    )]);
+        "./local-docker",
+    );
+    body["steps"] = json!([script_step("01", "make", "success()", "make it"), bad]);
     serving(&tls, &body).await;
     blobs(&tls, 201).await;
     let Ok(root) = TempDir::new() else {
         panic!("create temp dir");
     };
     assert!(fs::write(root.path().join("outside.Dockerfile"), "FROM alpine:3.20\n").is_ok());
-    prepare_local_dockerfile_action(root.path(), "../../outside.Dockerfile", true);
-    let (settings, fake_dir) = on_workflow_fake(&root, &[]);
+    let action = prepare_local_dockerfile_action(root.path(), "../../outside.Dockerfile", true);
+    let (settings, fake_dir) = on_workflow_fake(&root, &[ok_exec()]);
+    made_by(&fake_dir, "exec_1.sh", action.parent().unwrap());
     run_job(&tls, hosting(settings)).await;
     let finished = records(&tls).await;
     assert!(
@@ -431,6 +435,10 @@ async fn docker_container_action_refuses_escaping_dockerfile_path() {
         calls.is_empty(),
         "must not build escaping dockerfile: {calls:?}"
     );
+    let log = job_log(&tls).await;
+    let refused = "##[error]Can't find '../../outside.Dockerfile' in action directory";
+    let is_refused = log.iter().any(|line| line.starts_with(refused));
+    assert!(is_refused, "{log:#?}");
 }
 
 #[tokio::test(flavor = "current_thread")]

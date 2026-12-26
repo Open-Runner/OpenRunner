@@ -81,3 +81,4 @@ pub mod update;
 pub mod updates;
 pub mod web;
 pub mod web_page;
+mod workspace;

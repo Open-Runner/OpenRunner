@@ -9,8 +9,8 @@ use serde_json::{Value, json};
 use tempfile::TempDir;
 
 use super::self_repository_tests::WORKSPACE;
-use super::{completion, job_log, sh_step};
-use crate::config::ExecutionPolicy;
+use super::{add_fork_pr_event, completion, job_log, sh_step};
+use crate::config::{ExecutionPolicy, KeepWorkspace, Switch};
 use crate::listener::tests::hosting;
 use crate::setup::JobSettings;
 use crate::setup::tests::{blobs, job_body, run_job, serving, settings};
@@ -189,4 +189,84 @@ async fn a_file_that_cannot_be_removed_is_named_in_the_log() {
         shown.display()
     );
     assert!(log.contains(&warning), "{log:#?}");
+}
+
+/// What the jobs of a registration find in the workspace, one after another.
+struct Jobs(TempDir);
+
+impl Jobs {
+    /// Runs a job that leaves the file `name`; returns the files it found.
+    async fn run(&self, name: &str, is_fork: bool, keep: &KeepWorkspace) -> Vec<String> {
+        let tls = TlsMock::start().await;
+        let mut body = job_body(&tls);
+        if is_fork {
+            add_fork_pr_event(&mut body);
+        }
+        let script = format!("for file in *; do echo \"found:$file\"; done; : > {name}");
+        body["steps"] = json!([sh_step("01", "look", "success()", &script)]);
+        serving(&tls, &body).await;
+        blobs(&tls, 201).await;
+        let mut settings = host(self.0.path());
+        settings.keep_workspace = keep.clone();
+        run_job(&tls, hosting(settings)).await;
+        let log = job_log(&tls).await;
+        assert_eq!(completion(&tls).await.0, "succeeded", "{log:#?}");
+        let found = log.iter().filter_map(|line| line.strip_prefix("found:"));
+        // The shell gives the pattern itself for an empty directory.
+        found
+            .filter(|name| *name != "*")
+            .map(str::to_owned)
+            .collect()
+    }
+
+    fn left(&self) -> Vec<String> {
+        let mut names = names(&self.0.path().join(WORKSPACE));
+        names.sort();
+        names
+    }
+}
+
+fn keep(jobs: bool, fork_pull_requests: bool) -> KeepWorkspace {
+    let switch = |is_on| Switch {
+        is_on,
+        ..Switch::default()
+    };
+    KeepWorkspace {
+        jobs: switch(jobs),
+        fork_pull_requests: switch(fork_pull_requests),
+    }
+}
+
+const NOTHING: [&str; 0] = [];
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_job_finds_the_files_of_the_one_before_it_only_when_they_are_kept() {
+    let jobs = Jobs(TempDir::new().unwrap());
+    let on = keep(true, false);
+    assert_eq!(jobs.run("a", false, &on).await, NOTHING);
+    assert_eq!(jobs.run("b", false, &on).await, ["a"]);
+    assert_eq!(jobs.left(), ["a", "b"]);
+    // The setting is off again: neither the old files nor new ones stay.
+    let off = KeepWorkspace::default();
+    assert_eq!(jobs.run("c", false, &off).await, NOTHING);
+    assert_eq!(jobs.left(), NOTHING);
+    // Such a job did not come to its end, and the setting is on again.
+    fs::write(jobs.0.path().join(WORKSPACE).join("cut"), "").unwrap();
+    assert_eq!(jobs.run("d", false, &on).await, NOTHING);
+    assert_eq!(jobs.run("e", false, &on).await, ["d"]);
+}
+
+/// The code of a fork must not read the files of the repository, nor leave
+/// files that a later job runs.
+#[tokio::test(flavor = "current_thread")]
+async fn a_pull_request_from_a_fork_shares_no_files_unless_it_is_allowed() {
+    let jobs = Jobs(TempDir::new().unwrap());
+    let own = keep(true, false);
+    assert_eq!(jobs.run("own", false, &own).await, NOTHING);
+    assert_eq!(jobs.run("fork", true, &own).await, NOTHING);
+    assert_eq!(jobs.left(), NOTHING);
+    assert_eq!(jobs.run("own", false, &own).await, NOTHING);
+    let all = keep(true, true);
+    assert_eq!(jobs.run("fork", true, &all).await, ["own"]);
+    assert_eq!(jobs.run("next", false, &all).await, ["fork", "own"]);
 }

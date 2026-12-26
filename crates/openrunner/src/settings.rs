@@ -131,7 +131,7 @@ const fn hidden(
 }
 
 /// Every setting.
-pub const SETTINGS: [Setting; 26] = [
+pub const SETTINGS: [Setting; 28] = [
     shown(
         "default_image",
         Applies::NewJobs,
@@ -152,6 +152,23 @@ pub const SETTINGS: [Setting; 26] = [
         Kind::Names,
         |config| json!(config.fork_pull_requests_disabled),
         |old, new| old.fork_pull_requests_disabled != new.fork_pull_requests_disabled,
+    ),
+    shown(
+        KEEP_WORKSPACE,
+        Applies::NewJobs,
+        Kind::Switch,
+        |config| json!(config.keep_workspace.jobs.is_on),
+        |old, new| old.keep_workspace.jobs.is_on != new.keep_workspace.jobs.is_on,
+    ),
+    shown(
+        KEEP_WORKSPACE_FORKS,
+        Applies::NewJobs,
+        Kind::Switch,
+        |config| json!(config.keep_workspace.fork_pull_requests.is_on),
+        |old, new| {
+            old.keep_workspace.fork_pull_requests.is_on
+                != new.keep_workspace.fork_pull_requests.is_on
+        },
     ),
     shown(
         "cache_max_size",
@@ -192,6 +209,7 @@ pub const SETTINGS: [Setting; 26] = [
         old.registration_limits != new.registration_limits
             || old.registration_execution_modes != new.registration_execution_modes
             || old.registration_cache_servers != new.registration_cache_servers
+            || kept_by_registrations(old) != kept_by_registrations(new)
             || old.registration_extra_env != new.registration_extra_env
     }),
     shown(
@@ -312,16 +330,35 @@ const FORK_PULL_REQUESTS: &str = "fork_pull_requests_disabled";
 
 /// The values a registration can have in the file, each with the setting
 /// whose environment variable replaces it.
-const REGISTRATION_FIELDS: [(&str, &str); 5] = [
+const REGISTRATION_FIELDS: [(&str, &str); 7] = [
     ("cpus", "registration_limits"),
     ("memory", "registration_limits"),
     ("execution_mode", "registration_execution_modes"),
     (CACHE_SERVER, "registration_cache_servers"),
+    (KEEP_WORKSPACE, "registration_keep_workspaces"),
+    (
+        KEEP_WORKSPACE_FORKS,
+        "registration_keep_workspaces_fork_pull_requests",
+    ),
     (EXTRA_ENV, "registration_extra_env"),
 ];
 
-/// The one of them that is true or false in the file.
 const CACHE_SERVER: &str = "cache_server";
+const KEEP_WORKSPACE: &str = "keep_workspace";
+const KEEP_WORKSPACE_FORKS: &str = "keep_workspace_fork_pull_requests";
+
+/// Those of them that are true or false in the file.
+const REGISTRATION_SWITCHES: [&str; 3] = [CACHE_SERVER, KEEP_WORKSPACE, KEEP_WORKSPACE_FORKS];
+
+/// The own values of the registrations for the two settings about the
+/// workspace.
+fn kept_by_registrations(config: &Config) -> [&BTreeMap<String, bool>; 2] {
+    let keep = &config.keep_workspace;
+    [
+        &keep.jobs.registrations,
+        &keep.fork_pull_requests.registrations,
+    ]
+}
 
 /// The one of them that is a table in the file: environment variables. A
 /// change and the view have it as text with a line `NAME=value` for each.
@@ -400,6 +437,8 @@ pub struct RegistrationView {
     pub memory: Option<String>,
     pub execution_mode: Option<&'static str>,
     pub cache_server: Option<&'static str>,
+    pub keep_workspace: Option<&'static str>,
+    pub keep_workspace_fork_pull_requests: Option<&'static str>,
     pub extra_env: Option<String>,
 }
 
@@ -716,22 +755,33 @@ fn registrations_of(config: &Config, names: Vec<String>) -> Vec<RegistrationView
     let names: BTreeSet<String> = limited
         .chain(config.registration_execution_modes.keys())
         .chain(config.registration_cache_servers.keys())
+        .chain(
+            kept_by_registrations(config)
+                .into_iter()
+                .flat_map(BTreeMap::keys),
+        )
         .chain(config.registration_extra_env.keys())
         .chain(&config.fork_pull_requests_disabled)
         .cloned()
         .chain(names)
         .collect();
+    let switch = |values: &BTreeMap<String, bool>, name: &str| {
+        let own = values.get(name);
+        own.map(|is_on| if *is_on { "true" } else { "false" })
+    };
+    let [kept, kept_forks] = kept_by_registrations(config);
     names
         .into_iter()
         .map(|name| {
             let limits = config.registration_limits.get(&name);
             let mode = config.registration_execution_modes.get(&name);
-            let cache_server = config.registration_cache_servers.get(&name);
             RegistrationView {
                 cpus: limits.and_then(|limits| limits.cpus.clone()),
                 memory: limits.and_then(|limits| limits.memory.clone()),
                 execution_mode: mode.map(|mode| mode.name()),
-                cache_server: cache_server.map(|is_on| if *is_on { "true" } else { "false" }),
+                cache_server: switch(&config.registration_cache_servers, &name),
+                keep_workspace: switch(kept, &name),
+                keep_workspace_fork_pull_requests: switch(kept_forks, &name),
                 extra_env: config.registration_extra_env.get(&name).map(lines_of),
                 name,
             }
@@ -754,13 +804,12 @@ fn put(table: &mut dyn TableLike, key: &str, mut value: Value) {
 
 /// `text` as the file has the value of `field` of a registration.
 fn field_value(field: &str, text: &str) -> Result<Value, SettingsError> {
-    if field != CACHE_SERVER {
+    let switch = REGISTRATION_SWITCHES.into_iter().find(|key| *key == field);
+    let Some(key) = switch else {
         return Ok(text.into());
-    }
+    };
     let is_on = text.parse::<bool>();
-    is_on
-        .map(Value::from)
-        .map_err(|_| SettingsError::Type(CACHE_SERVER))
+    is_on.map(Value::from).map_err(|_| SettingsError::Type(key))
 }
 
 fn edit_registration(

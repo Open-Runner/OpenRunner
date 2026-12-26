@@ -16,6 +16,8 @@ Listedeki bir kayda fork repository kaynaklı bir job geldiğinde `Set up job` h
 Fork pull request jobs are disabled for this registration.
 ```
 
+`keep_workspace = true` ayarında host job'ları dosyalarını sonraki job'a bırakır. Fork'lardan gelen pull request job'ları bunun dışındadır: boş bir çalışma klasörüyle başlar ve klasörü boş bırakır. Herkese açık repository'lerde `keep_workspace_fork_pull_requests` ayarını kapalı tutun. Bu ayar açıkken fork'un kodu, sonraki job'ın çalıştıracağı dosyalar bırakabilir ([Host Job'larının Çalışma Klasörü](execution-modes.tr.md#host-joblarnn-calsma-klasoru) bölümüne bakın).
+
 ## Kimlik Bilgisi Saklama ve Dosya İzinleri
 
 - Tüm kayıt dosyaları (`.runner`, `.credentials`, `.credentials_rsaparams`, `.service`, session key'leri) ve installer tarafından oluşturulan `config.toml` dosyaları geçici dosya üzerinden atomik olarak `0600` izniyle yazılır.

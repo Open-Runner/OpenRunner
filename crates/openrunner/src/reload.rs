@@ -339,6 +339,7 @@ impl Reloader {
         jobs.execution_mode = next.execution_mode;
         jobs.fork_pull_requests_disabled
             .clone_from(&next.fork_pull_requests_disabled);
+        jobs.keep_workspace.clone_from(&next.keep_workspace);
         jobs.registration_limits
             .clone_from(&next.registration_limits);
         jobs.registration_execution_modes

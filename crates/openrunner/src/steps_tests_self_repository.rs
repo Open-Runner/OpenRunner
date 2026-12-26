@@ -117,6 +117,8 @@ async fn serve(tls: &TlsMock, root: &Path, body: &Value, flow: &[(&str, &str)]) 
 pub(super) async fn run(tls: &TlsMock, root: &Path) {
     let mut settings = settings(root);
     settings.execution_mode = ExecutionPolicy::Auto;
+    // The workspace can hold a local action before the job.
+    settings.keep_workspace.jobs.is_on = true;
     settings.cwd = root.display().to_string();
     settings.env = crate::test_files::host_env();
     run_job(tls, hosting(settings)).await;

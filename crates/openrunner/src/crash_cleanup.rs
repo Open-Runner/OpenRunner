@@ -18,7 +18,7 @@ use openrunner_worker::which;
 
 use crate::cache_store;
 use crate::command::Terminal;
-use crate::config::{ExecutionPolicy, LogLevel};
+use crate::config::{ExecutionPolicy, KeepWorkspace, LogLevel};
 use crate::registrations;
 use crate::serve::Served;
 use crate::setup::JobSettings;
@@ -91,7 +91,12 @@ pub async fn run_for_added<T: Terminal>(
     let served = std::slice::from_ref(served);
     let targets = registration_targets(served, &jobs.work, &mut report);
     let selinux = selinux_enforcing(jobs);
-    clean_targets(&targets, jobs, None, selinux, &mut report).await;
+    // The name can belong to another repository now, so no workspace stays.
+    let jobs = JobSettings {
+        keep_workspace: KeepWorkspace::default(),
+        ..jobs.clone()
+    };
+    clean_targets(&targets, &jobs, None, selinux, &mut report).await;
     write_warnings(&report, terminal)?;
     Ok(report)
 }
@@ -210,6 +215,7 @@ async fn clean_targets(
     for target in targets {
         let (host_only, quiet_docker_errors) = cleanup_flags(jobs, &target.work_name, forced);
         let target_docker = if host_only { None } else { docker.as_deref() };
+        let keeps = jobs.keep_workspace.holds_for(&target.work_name, false);
         let worker_report = cleanup_stale(&StaleCleanup {
             docker: target_docker,
             cwd: Path::new(&jobs.cwd),
@@ -221,6 +227,7 @@ async fn clean_targets(
             selinux: !host_only && selinux,
             host_only,
             quiet_docker_errors,
+            marker: keeps.then_some(prepare::MARKER),
         })
         .await;
         merge_worker_report(report, worker_report);
@@ -662,6 +669,44 @@ mod tests {
         assert!(!reg_work.join("stale-repo").exists());
         assert!(reg_work.join("_actions/a/index.js").is_file());
         assert!(reg_work.join("_tool/n/bin").is_file());
+    }
+
+    /// A repository is in a directory of its own, and only the last job of
+    /// one was to keep the files.
+    #[tokio::test(flavor = "current_thread")]
+    async fn startup_cleanup_keeps_the_workspaces_that_the_next_job_is_to_find() {
+        let root = tempfile::tempdir().unwrap();
+        let mut settings = crate::setup::tests::settings(root.path());
+        settings.execution_mode = ExecutionPolicy::Host;
+        let own = [("reg-a".to_owned(), true)];
+        settings.keep_workspace.jobs.registrations = own.into();
+        let file = |name: &str| settings.work.join(name);
+        let kept = file("reg-a/repo/repo/a");
+        let gone = [
+            file("reg-a/_temp/a"),
+            file("reg-a/fork/fork/a"),
+            file("reg-b/repo/repo/a"),
+        ];
+        for file in gone.iter().chain([&kept]) {
+            fs::create_dir_all(file.parent().unwrap()).unwrap();
+            fs::write(file, "text").unwrap();
+        }
+        fs::write(file("reg-a/fork").join(prepare::MARKER), "").unwrap();
+        let served = [
+            make_reg(root.path(), "reg-a", 1),
+            make_reg(root.path(), "reg-b", 2),
+        ];
+        let terminal = Rc::new(RefCell::new(Recorder::default()));
+        run(&served, &settings, &terminal).await.unwrap();
+        assert!(kept.is_file());
+        for file in gone {
+            assert!(!file.exists(), "{}", file.display());
+        }
+        // A registration that is added later can be one of another repository.
+        run_for_added(&served[0], &settings, &terminal)
+            .await
+            .unwrap();
+        assert!(!kept.exists());
     }
 
     /// A process that does not own the data directory has no cache server, and

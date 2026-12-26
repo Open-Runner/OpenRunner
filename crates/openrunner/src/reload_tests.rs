@@ -298,6 +298,23 @@ async fn later_jobs_get_the_changed_variables_of_their_registration() {
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn the_workspaces_can_be_kept_without_a_restart() {
+    let service = Service::new(Some(""), &[]);
+    let running = service.jobs.get();
+    service
+        .while_running(async {
+            service.write("[registrations.repo-b]\nkeep_workspace = true\nkeep_workspace_fork_pull_requests = true");
+            sleep(NOTICED).await;
+        })
+        .await;
+    let next = &service.jobs.get().keep_workspace;
+    assert!(next.holds_for("repo-b", false) && next.holds_for("repo-b", true));
+    assert!(!next.holds_for("repo-a", false));
+    // A started job ends as it began.
+    assert!(!running.keep_workspace.holds_for("repo-b", false));
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn the_cache_server_can_be_turned_on_without_a_restart() {
     let service = Service::new(Some(""), &[]);
     let running = service.jobs.get();

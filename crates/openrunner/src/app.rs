@@ -927,6 +927,7 @@ fn runner_host(
         cancel_timeout: openrunner_protocol::job_cancel::kill_after,
         step_timeout_unit: Duration::from_secs(60),
         fork_pull_requests_disabled: config.fork_pull_requests_disabled.clone(),
+        keep_workspace: config.keep_workspace.clone(),
         cache: CacheManager::new(
             config.data_dir.join(CACHE).join(CACHE_ACTIONS),
             config.data_dir.join(CACHE).join(CACHE_TOOLS),

@@ -75,6 +75,8 @@ fn put_action(root: &Path, name: &str, children: &str) {
 fn on_the_host(root: &Path) -> JobSettings {
     let mut settings = settings(root);
     settings.execution_mode = ExecutionPolicy::Auto;
+    // The workspace holds a local action before the job.
+    settings.keep_workspace.jobs.is_on = true;
     settings.cwd = root.display().to_string();
     settings.env = vec![("PATH".to_owned(), crate::test_files::shell_path())];
     settings.docker_waits = Waits {

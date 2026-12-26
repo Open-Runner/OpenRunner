@@ -2047,6 +2047,7 @@ fn cleanup_spec<'a>(
         selinux: false,
         host_only: false,
         quiet_docker_errors: false,
+        marker: None,
     }
 }
 

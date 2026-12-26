@@ -159,6 +159,10 @@ export const TEXTS = {
       "Where jobs run. host: on this machine. container: in a Docker container. auto: where the job asks for.",
     "settings.about.fork_pull_requests_disabled":
       "The marked registrations refuse the jobs of pull requests from forks.",
+    "settings.about.keep_workspace":
+      "A job on this machine finds the files of the job before it, so the checkout is faster. Off: each job starts with an empty directory.",
+    "settings.about.keep_workspace_fork_pull_requests":
+      "Holds for the jobs of pull requests from forks too, while keep_workspace is on. The files of a fork then stay for the next job.",
     "settings.about.cache_max_size":
       "The size limit of the cache for actions and tools. Example: 10GB.",
     "settings.about.cache_server":
@@ -473,6 +477,10 @@ export const TEXTS = {
       "İşlerin çalıştığı yer. host: bu makine. container: Docker container'ı. auto: işin istediği yer.",
     "settings.about.fork_pull_requests_disabled":
       "İşaretli kayıtlar, fork'lardan gelen pull request'lerin işlerini reddeder.",
+    "settings.about.keep_workspace":
+      "Bu makinede çalışan iş, önceki işin dosyalarını bulur ve checkout hızlanır. Kapalıyken her iş boş bir klasörle başlar.",
+    "settings.about.keep_workspace_fork_pull_requests":
+      "keep_workspace açıkken fork'lardan gelen pull request'lerin işlerini de kapsar. Bu durumda fork'un dosyaları sonraki işe kalır.",
     "settings.about.cache_max_size":
       "Action ve tool cache'inin boyut sınırı. Örnek: 10GB.",
     "settings.about.cache_server":

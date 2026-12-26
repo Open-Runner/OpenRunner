@@ -34,6 +34,27 @@ Host üzerinde Docker kurulu değilse:
 - `container:`, `services:` veya Docker action içermeyen tüm job'lar Docker olmadan host üzerinde çalışır.
 - Yalnız gerçekten container isteyen bir job geldiğinde `PATH` içinde `docker` bulunamadığı raporlanır.
 
+## Host Job'larının Çalışma Klasörü
+
+Varsayılan ayarda her job boş bir çalışma klasörüyle başlar ve klasörü boş bırakır. Bu yüzden `actions/checkout` her job'da bütün repository'yi yeniden indirir. Büyük bir repository'deki kısa bir job'da sürenin çoğunu bu indirme alır.
+
+`keep_workspace = true` ayarında host job'ı, çalışma klasörünü aynı kaydın aynı repository'deki sonraki job'ına bırakır. `actions/checkout` yalnızca değişiklikleri indirir. Ayarı bütün kayıtlar için veya tek bir kayıt için açabilirsiniz:
+
+```toml
+[registrations.repo-a]
+keep_workspace = true
+```
+
+- **Önceki job'ların dosyaları**: Workflow `clean: false` kullanmıyorsa `actions/checkout`, Git'in tanımadığı dosyaları siler. Checkout yapmayan bir job, önceki job'ın bütün dosyalarını bulur, örneğin derleme çıktılarını.
+- **Klasörü kimler paylaşır**: Çalışma klasörü `<data_dir>/work/<kayıt>/<repository>/<repository>` yolundadır. Yolda repository sahibinin adı yoktur. Bu yüzden tek bir enterprise kaydında, farklı organization'ların aynı adlı repository'leri aynı klasörü kullanır.
+- **Fork'lardan gelen pull request'ler**: Bu job'lar yine boş klasörle başlar ve klasörü boş bırakır. Böylece fork'un kodu başka job'ların dosyalarını okuyamaz ve onlara dosya bırakamaz. Sonraki job repository'yi baştan indirir. `keep_workspace_fork_pull_requests = true` bu korumayı kapatır. `keep_workspace` kapalıyken bu ayarın etkisi yoktur.
+- **Container job'ları**: Container içinde çalışan her job'dan önce ve sonra klasör boşaltılır. `keep_workspace = true` bunu değiştirmez.
+- **Disk alanı**: Klasörler diskte kalır. Ayarı kapattığınızda, repository'nin sonraki job'ı veya servisin sonraki açılışı bunları siler.
+
+Servis yeniden başlatıldığında veya güncellendiğinde bu klasörler korunur. Servis çalışırken eklenen veya değiştirilen bir kayıt boş klasörle başlar.
+
+Bir dosya silinemezse job log'unda dosyanın adını içeren bir uyarı görünür. Örneğin Windows'ta başka bir kullanıcının programı dosyayı açık tutuyorsa dosya silinemez.
+
 ## Host Job'larında `sudo`
 
 Host job'ları `openrunner` kullanıcısıyla çalışır. Kurulan `systemd` unit'i altında `sudo` başarısız olur ve `/usr` gibi sistem yolları salt okunurdur. Bu yüzden host üzerinde paket kuran adımlar başarısız olur. `sudo` izni için kurulumu `deploy/install.sh --host-sudo` ile yapın ([Host Job'larında `sudo`](installation.tr.md#host-joblarnda-sudo) bölümüne bakın) veya bu job'ları container içinde çalıştırın.

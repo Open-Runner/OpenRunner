@@ -16,6 +16,8 @@ When a job's event payload originates from a fork repository on a listed registr
 Fork pull request jobs are disabled for this registration.
 ```
 
+With `keep_workspace = true`, host jobs leave their files to the next job. The jobs of pull requests from forks are not part of this: they start and end with an empty workspace. Keep `keep_workspace_fork_pull_requests` off for a public repository, because the code of a fork could otherwise leave files that a later job runs (see [Workspace of Host Jobs](execution-modes.md#workspace-of-host-jobs)).
+
 ## Credential Storage and File Permissions
 
 - All registration state files (`.runner`, `.credentials`, `.credentials_rsaparams`, `.service`, session keys) and installer-created `config.toml` files are written atomically via temporary files with mode `0600`.

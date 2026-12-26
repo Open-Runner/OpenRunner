@@ -111,6 +111,8 @@ async fn each_kind_of_setting_comes_back_as_it_was_written() {
     let file = File::new(None, &[]);
     let values = json!({
         "cache_max_size": "20GB",
+        "keep_workspace": true,
+        "keep_workspace_fork_pull_requests": true,
         "cache_server": true,
         "cache_server_max_size": "30GB",
         "history_max_days": 30,
@@ -173,6 +175,8 @@ async fn a_value_of_a_registration_can_be_removed() {
         memory: None,
         execution_mode: None,
         cache_server: None,
+        keep_workspace: None,
+        keep_workspace_fork_pull_requests: None,
         extra_env: None,
     };
     assert_eq!(shown.registrations, [none]);
@@ -263,6 +267,35 @@ async fn a_registration_can_leave_the_cache_server_and_come_back() {
     assert!(file.text().starts_with("cache_server = true\n"));
     assert!(!file.text().contains("false"), "{}", file.text());
     assert_eq!(file.text().matches("cache_server").count(), 1);
+}
+
+#[tokio::test(start_paused = true)]
+async fn a_registration_can_keep_its_workspace_and_that_of_forks() {
+    let mut file = File::new(Some(""), &[]);
+    let change = |value: &str| {
+        json!({ "registrations": { "a": {
+            "keep_workspace": "true",
+            "keep_workspace_fork_pull_requests": value,
+        } } })
+    };
+    file.change(change("false")).await.unwrap();
+    // The process is asked to take the change.
+    assert!(file.requests.try_recv().is_ok());
+    let expected =
+        "[registrations.a]\nkeep_workspace = true\nkeep_workspace_fork_pull_requests = false\n";
+    assert_eq!(file.text(), expected);
+    let shown = &file.view().registrations[0];
+    assert_eq!(shown.keep_workspace, Some("true"));
+    assert_eq!(shown.keep_workspace_fork_pull_requests, Some("false"));
+    let error = file.refused(change("maybe")).await;
+    assert!(
+        matches!(
+            error,
+            SettingsError::Type("keep_workspace_fork_pull_requests")
+        ),
+        "{error}"
+    );
+    assert_eq!(file.text(), expected);
 }
 
 /// Registrations written inline stay valid TOML.

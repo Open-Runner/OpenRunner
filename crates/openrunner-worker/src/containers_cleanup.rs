@@ -26,6 +26,9 @@ pub struct StaleCleanup<'a> {
     pub selinux: bool,
     pub host_only: bool,
     pub quiet_docker_errors: bool,
+    /// The file beside a workspace that must go; every other workspace stays.
+    /// None: all of them go.
+    pub marker: Option<&'a str>,
 }
 
 /// Inputs for giving the shared tool cache back to the service at startup.
@@ -377,6 +380,10 @@ async fn clean_workspaces<R: Run>(
         };
         let name = entry.file_name();
         if matches!(name.to_str(), Some("_temp" | "_actions" | "_tool")) {
+            continue;
+        }
+        let is_kept = |marker| !entry.path().join(marker).exists();
+        if spec.marker.is_some_and(is_kept) {
             continue;
         }
         remove_workspace_entry(

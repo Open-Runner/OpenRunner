@@ -766,6 +766,21 @@ fn ok_exec() -> ExecSpec {
     }
 }
 
+/// Moves what `workspace` holds away and lets the commands of the stand-in
+/// that read its file `script` put it there, as a step of the job does: a job
+/// in a container starts with an empty workspace.
+#[cfg(unix)]
+fn made_by(fake: &Path, script: &str, workspace: &Path) {
+    let made = fake.join("made");
+    fs::rename(workspace, &made).unwrap();
+    let copy = format!(
+        "/bin/cp -R '{}/.' '{}'\n",
+        made.display(),
+        workspace.display()
+    );
+    fs::write(fake.join(script), copy).unwrap();
+}
+
 fn on_workflow_fake(root: &TempDir, execs: &[ExecSpec]) -> (JobSettings, PathBuf) {
     let settings = with_docker(root.path());
     let dir = root.path().join("fake");
@@ -2099,7 +2114,8 @@ async fn problem_matcher_emits_repo_annotation_and_tagged_raw_line_end_to_end() 
         hold: false,
         late: false,
     };
-    let (settings, _) = on_workflow_fake(&root, &execs);
+    let (settings, dir) = on_workflow_fake(&root, &execs);
+    made_by(&dir, "exec_1.sh", &ws);
     run_job(&tls, hosting(settings)).await;
 
     let completes = requests(&tls, "POST", "/job/completejob").await;
@@ -2185,6 +2201,7 @@ async fn run_cleanup_case(exec_fail: bool, run_fail: bool) -> (Vec<String>, Vec<
     assert!(fs::create_dir_all(&ws).is_ok());
     assert!(fs::write(ws.join(".hidden"), b"1").is_ok());
     assert!(fs::write(ws.join("artifact.txt"), b"2").is_ok());
+    made_by(&dir, "exec_1.sh", &ws);
     let actions = work_base.join("_actions");
     let tool = root.path().join("work/_tool");
     assert!(fs::create_dir_all(&actions).is_ok());

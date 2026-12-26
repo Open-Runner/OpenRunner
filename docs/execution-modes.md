@@ -34,6 +34,27 @@ If Docker is not installed on the host:
 - Any job that does not declare `container:`, `services:`, or Docker actions runs normally on the host without Docker.
 - Only jobs that actually request containers fail if Docker is unavailable in `PATH`.
 
+## Workspace of Host Jobs
+
+By default each job starts with an empty workspace and leaves an empty one. `actions/checkout` then downloads the whole repository in every job, which takes most of the time of a short job in a large repository.
+
+With `keep_workspace = true`, a host job leaves its workspace to the next job of the same registration and repository. `actions/checkout` then gets only the changes. Turn it on for all registrations or for one:
+
+```toml
+[registrations.repo-a]
+keep_workspace = true
+```
+
+- **Files of earlier jobs**: `actions/checkout` removes files that Git does not know, unless the workflow sets `clean: false`. A job without a checkout finds all files of the job before it, for example build output.
+- **Who shares a workspace**: The workspace is `<data_dir>/work/<registration>/<repository>/<repository>`. The path does not hold the owner, so repositories of the same name from different organizations share it under one enterprise registration.
+- **Pull requests from forks**: Their jobs still start and end with an empty workspace, so the code of a fork neither reads the files of other jobs nor leaves files for them. The next job downloads the repository again. `keep_workspace_fork_pull_requests = true` turns this protection off. It has no effect while `keep_workspace` is off.
+- **Container jobs**: The workspace is emptied before and after each job that runs in a container, also with `keep_workspace = true`.
+- **Disk space**: The workspaces stay on the disk until you turn the setting off and the next job of the repository, or the next start of the service, removes them.
+
+A restart or an update of the service keeps these workspaces. A registration that is added or replaced while the service runs starts without them.
+
+If a file cannot be removed, for example because a program of another user holds it open on Windows, the job log shows a warning with its name.
+
 ## `sudo` in Host Jobs
 
 Host jobs run as the `openrunner` user. Under the shipped `systemd` unit, `sudo` fails and system paths such as `/usr` are read-only, so steps that install packages on the host fail. Install with `deploy/install.sh --host-sudo` to allow `sudo` (see [Host Jobs with `sudo`](installation.md#host-jobs-with-sudo)), or run such jobs in a container.

@@ -16,6 +16,10 @@ use crate::modes;
 /// 100 characters.
 pub const NAME_LIMIT: usize = 100;
 
+/// The file beside a workspace that tells that its last job was not to keep
+/// it. The space makes it no name of a repository, whose workspace is there.
+pub const MARKER: &str = "not kept";
+
 /// The directory levels the read permission check walks at most.
 const PERMISSION_LEVELS: usize = 100;
 

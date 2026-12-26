@@ -16,7 +16,18 @@ const GROUPS = [
 ];
 
 /** The values that a registration can have of its own. */
-const FIELDS = ["execution_mode", "cpus", "memory", "cache_server", "extra_env"];
+const FIELDS = [
+  "execution_mode",
+  "cpus",
+  "memory",
+  "cache_server",
+  "keep_workspace",
+  "keep_workspace_fork_pull_requests",
+  "extra_env",
+];
+
+/** Those of them that are on or off. */
+const SWITCHES = ["cache_server", "keep_workspace", "keep_workspace_fork_pull_requests"];
 
 /** The kinds that the server takes as a number. */
 const NUMBERS = ["days", "count"];
@@ -280,7 +291,8 @@ class Form {
 
   #registration(registration, index) {
     const mode = this.#view.settings.find(({ key }) => key === "execution_mode");
-    const choices = { execution_mode: mode.kind.choice, cache_server: ["true", "false"] };
+    const switches = SWITCHES.map((field) => [field, ["true", "false"]]);
+    const choices = { execution_mode: mode.kind.choice, ...Object.fromEntries(switches) };
     const controls = new Map();
     const labels = FIELDS.map((field) => {
       const id = `registration-${index}-${field}`;

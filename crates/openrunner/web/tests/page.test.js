@@ -318,6 +318,8 @@ const VIEW = {
       cpus: "2",
       memory: null,
       cache_server: "false",
+      keep_workspace: "true",
+      keep_workspace_fork_pull_requests: null,
       extra_env: "A=1\nB=2",
     },
     {
@@ -326,6 +328,8 @@ const VIEW = {
       cpus: null,
       memory: null,
       cache_server: null,
+      keep_workspace: null,
+      keep_workspace_fork_pull_requests: null,
       extra_env: null,
     },
   ],
@@ -354,9 +358,19 @@ function held(settings = {}, registrations = {}) {
         cpus: "2",
         memory: "",
         cache_server: "false",
+        keep_workspace: "true",
+        keep_workspace_fork_pull_requests: "",
         extra_env: "A=1\nB=2",
       }),
-      own("__proto__", { execution_mode: "", cpus: "", memory: "", cache_server: "", extra_env: "" }),
+      own("__proto__", {
+        execution_mode: "",
+        cpus: "",
+        memory: "",
+        cache_server: "",
+        keep_workspace: "",
+        keep_workspace_fork_pull_requests: "",
+        extra_env: "",
+      }),
     ]),
   };
 }
@@ -389,6 +403,10 @@ test("only what the reader changed goes to the server", () => {
   assert.equal(
     sent({}, { a: { cache_server: "" } }),
     '{"revision":"r1","settings":{},"registrations":{"a":{"cache_server":null}}}',
+  );
+  assert.equal(
+    sent({}, { a: { keep_workspace: "", keep_workspace_fork_pull_requests: "true" } }),
+    '{"revision":"r1","settings":{},"registrations":{"a":{"keep_workspace":null,"keep_workspace_fork_pull_requests":"true"}}}',
   );
   assert.equal(
     sent({}, { a: { extra_env: "A=1\nB=3" } }),
