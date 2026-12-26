@@ -14,6 +14,7 @@ mod memory;
 mod node;
 mod reader;
 mod schema;
+mod workflow;
 mod yaml;
 
 use std::fmt::{self, Display, Formatter};
@@ -31,6 +32,7 @@ pub use manifest::{
     ActionInputDef, ActionManifest, ActionRuns, CompositeRuns, CompositeStep, CompositeStepKind,
     DockerRuns, NodeRuns, parse_action_manifest,
 };
+pub use workflow::{WorkflowJob, WorkflowStep, WorkflowStepKind, parse_workflow_job};
 pub use yaml::ManifestError;
 
 use context::Context;

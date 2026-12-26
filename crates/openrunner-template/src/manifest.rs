@@ -26,11 +26,12 @@ const STEP_IF_FUNCS: &[Function] = &[
     Function::HashFiles,
 ];
 
+/// What an expression may use.
 #[derive(Clone, Copy)]
-struct ExprRule {
-    contexts: &'static [&'static str],
-    functions: &'static [Function],
-    allow_insert: bool,
+pub(crate) struct ExprRule {
+    pub contexts: &'static [&'static str],
+    pub functions: &'static [Function],
+    pub allow_insert: bool,
 }
 
 const NO_EXPR: ExprRule = ExprRule {
@@ -150,7 +151,7 @@ pub struct ActionManifest {
     pub runs: ActionRuns,
 }
 
-fn err(msg: impl Into<String>) -> ManifestError {
+pub(crate) fn err(msg: impl Into<String>) -> ManifestError {
     ManifestError::Invalid(msg.into())
 }
 
@@ -214,7 +215,10 @@ pub fn parse_action_manifest(
     })
 }
 
-fn expect_mapping<'a>(token: &'a Token, what: &str) -> Result<&'a [(Token, Token)], ManifestError> {
+pub(crate) fn expect_mapping<'a>(
+    token: &'a Token,
+    what: &str,
+) -> Result<&'a [(Token, Token)], ManifestError> {
     match &token.value {
         TokenValue::Mapping(pairs) => Ok(pairs),
         _ => Err(err(format!("expected mapping for '{what}'"))),
@@ -281,7 +285,7 @@ fn parse_string(
     Ok(text)
 }
 
-fn parse_string_token(
+pub(crate) fn parse_string_token(
     token: &Token,
     rule: ExprRule,
     non_empty: bool,
@@ -307,7 +311,10 @@ fn parse_boolean_token(token: &Token, rule: ExprRule, what: &str) -> Result<Toke
     }
 }
 
-fn coerce_literal_to_string(value: &TokenValue, what: &str) -> Result<String, ManifestError> {
+pub(crate) fn coerce_literal_to_string(
+    value: &TokenValue,
+    what: &str,
+) -> Result<String, ManifestError> {
     match value {
         TokenValue::Null => Ok(String::new()),
         TokenValue::Boolean(_) | TokenValue::Number(_) | TokenValue::String(_) => {
@@ -678,7 +685,10 @@ fn assign_default_step_ids(steps: &mut [CompositeStep], used_ids: &mut HashSet<S
         if !step.id.is_empty() {
             continue;
         }
-        let base = default_id_segment(&step.kind);
+        let base = default_id_segment(match &step.kind {
+            CompositeStepKind::Uses { uses, .. } => Some(uses),
+            CompositeStepKind::Run { .. } => None,
+        });
         let mut candidate = format!("__{base}");
         let mut suffix = 2_u32;
         while !used_ids.insert(candidate.to_ascii_lowercase()) {
@@ -689,8 +699,9 @@ fn assign_default_step_ids(steps: &mut [CompositeStep], used_ids: &mut HashSet<S
     }
 }
 
-fn default_id_segment(kind: &CompositeStepKind) -> String {
-    let CompositeStepKind::Uses { uses, .. } = kind else {
+/// What the id of a step without one is made of: its `uses`, or `run`.
+pub(crate) fn default_id_segment(uses: Option<&str>) -> String {
+    let Some(uses) = uses else {
         return "run".to_owned();
     };
     if let Some(img) = uses.strip_prefix("docker://") {
@@ -742,7 +753,11 @@ fn parse_string_list(token: &Token, rule: ExprRule, what: &str) -> Result<Token,
     })
 }
 
-fn parse_string_mapping(token: &Token, rule: ExprRule, what: &str) -> Result<Token, ManifestError> {
+pub(crate) fn parse_string_mapping(
+    token: &Token,
+    rule: ExprRule,
+    what: &str,
+) -> Result<Token, ManifestError> {
     let pairs = expect_mapping(token, what)?;
     let mut seen = HashSet::new();
     let mut out = Vec::with_capacity(pairs.len());
@@ -809,7 +824,7 @@ enum Segment {
     Insert,
 }
 
-fn parse_scalar(token: &Token, rule: ExprRule) -> Result<Token, ManifestError> {
+pub(crate) fn parse_scalar(token: &Token, rule: ExprRule) -> Result<Token, ManifestError> {
     let TokenValue::String(raw) = &token.value else {
         return Ok(token.clone());
     };
