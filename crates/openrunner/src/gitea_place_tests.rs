@@ -52,7 +52,14 @@ async fn the_label_of_a_job_picks_its_place() {
 
 #[tokio::test]
 async fn a_job_without_a_label_runs_in_a_container_where_there_is_docker() {
-    for lines in ["runs-on: unknown", "name: x"] {
+    for lines in [
+        "runs-on: unknown",
+        "name: x",
+        "runs-on: '${{ matrix.os }}'",
+        "runs-on: [metal, [ubuntu]]",
+        "runs-on: {labels: {a: metal}}",
+        "runs-on: {group: [metal]}",
+    ] {
         let job = job(lines);
         for (labels, docker, expected) in [
             (LABELS.as_slice(), false, Container),

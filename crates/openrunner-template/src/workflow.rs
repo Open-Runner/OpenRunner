@@ -227,21 +227,25 @@ fn runs_on(token: Option<&Token>) -> Result<Vec<String>, ManifestError> {
         return Ok(Vec::new());
     };
     if !matches!(token.value, TokenValue::Mapping(_)) {
-        return names(token);
+        return Ok(names(token));
     }
     let fields = Fields::of(token, "runs-on")?;
-    let mut found = fields.get("labels").map_or(Ok(Vec::new()), names)?;
-    found.extend(fields.text("group")?);
+    let mut found = fields.get("labels").map_or_default(names);
+    found.extend(fields.get("group").and_then(name));
     Ok(found)
 }
 
-/// One name or a list of names.
-fn names(token: &Token) -> Result<Vec<String>, ManifestError> {
-    let name = |token: &Token| coerce_literal_to_string(&token.value, "runs-on");
-    match &token.value {
+/// One name or a list of names; none when a part of it is no name.
+fn names(token: &Token) -> Vec<String> {
+    let found: Option<_> = match &token.value {
         TokenValue::Sequence(items) => items.iter().map(name).collect(),
-        _ => Ok(vec![name(token)?]),
-    }
+        _ => name(token).map(|name| vec![name]),
+    };
+    found.unwrap_or_default()
+}
+
+fn name(token: &Token) -> Option<String> {
+    coerce_literal_to_string(&token.value, "runs-on").ok()
 }
 
 /// The inputs of `workflow_dispatch` in the triggers `on`.

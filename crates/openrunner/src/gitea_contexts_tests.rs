@@ -101,9 +101,20 @@ fn a_recorded_task_gives_the_values_of_its_job() {
     let sent = &recorded["response"]["body"]["task"];
     let workflow = BASE64.decode(sent["workflowPayload"].as_str().unwrap());
     let workflow = String::from_utf8(workflow.unwrap()).unwrap();
-    let job = job_of(&task(&workflow, sent["context"].clone()), SERVER).unwrap();
+    let mut task = task(&workflow, sent["context"].clone());
+    let secrets = sent["secrets"].as_object().unwrap().iter();
+    let secret = |value: &Value| Secret::new(value.as_str().unwrap().to_owned());
+    task.secrets = secrets
+        .map(|(name, value)| (name.clone(), secret(value)))
+        .collect();
+    let job = job_of(&task, SERVER).unwrap();
     assert_eq!(job.id, "many");
+    let secrets: Value = serde_json::from_str(&read(&job.body, "toJSON(secrets)")).unwrap();
+    assert_eq!(secrets, sent["secrets"]);
     for (expression, expected) in [
+        ("secrets.GITHUB_TOKEN", "fake-job-token"),
+        ("secrets.PROBE", "fake-secret"),
+        ("github.token", "fake-job-token"),
         ("matrix.n", "1"),
         ("strategy.job-index", "0"),
         ("strategy.job-total", "2"),
