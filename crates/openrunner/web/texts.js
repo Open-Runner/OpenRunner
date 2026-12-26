@@ -225,11 +225,10 @@ export const TEXTS = {
     "token.registration": "Registration token",
     "token.removal": "Removal token",
     "token.pat": "Personal access token (PAT)",
-    "token.about": "It is used only for this step and is not saved.",
     "add.url": "Address on GitHub",
     "add.about.url": "The address of a repository, an organization or an enterprise.",
-    "add.about.kind":
-      "The registration token is in the command that GitHub shows under Settings > Actions > Runners > New self-hosted runner. It is valid for 1 hour. A classic PAT needs the repo scope for a repository and admin:org for an organization.",
+    "add.about.token":
+      "The registration token is in the command that GitHub shows under Settings > Actions > Runners > New self-hosted runner. It is valid for 1 hour. A classic PAT needs the repo scope for a repository and admin:org for an organization. The token is used only for this step and is not saved.",
     "add.name": "Runner name",
     "add.about.name": "The name that GitHub shows. Empty: the name of this machine.",
     "add.labels": "Labels",
@@ -551,11 +550,10 @@ export const TEXTS = {
     "token.registration": "Registration token",
     "token.removal": "Removal token",
     "token.pat": "Personal access token (PAT)",
-    "token.about": "Token yalnızca bu işlemde kullanılır ve kaydedilmez.",
     "add.url": "GitHub adresi",
     "add.about.url": "Repository, organization veya enterprise adresi.",
-    "add.about.kind":
-      "Registration token, GitHub'da Settings > Actions > Runners > New self-hosted runner sayfasındaki komutta yazar ve 1 saat geçerlidir. Classic PAT için repository'de repo, organization'da admin:org yetkisi gerekir.",
+    "add.about.token":
+      "Registration token, GitHub'da Settings > Actions > Runners > New self-hosted runner sayfasındaki komutta yazar ve 1 saat geçerlidir. Classic PAT için repository'de repo, organization'da admin:org yetkisi gerekir. Token yalnızca bu işlemde kullanılır ve kaydedilmez.",
     "add.name": "Runner adı",
     "add.about.name": "GitHub'da görünen ad. Boşsa bu makinenin adı kullanılır.",
     "add.labels": "Label'lar",

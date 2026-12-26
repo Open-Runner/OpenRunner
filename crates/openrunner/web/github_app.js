@@ -99,7 +99,7 @@ export function appView() {
   };
   const button = el(
     "button",
-    { type: "button", class: "button primary", on: { click: connect } },
+    { type: "button", class: "button", on: { click: connect } },
     t("app.connect"),
   );
   const link = el("a", { class: "button", rel: "noreferrer" }, t("app.install"));

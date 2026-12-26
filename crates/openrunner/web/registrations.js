@@ -111,8 +111,8 @@ class Addition {
       { class: "settings-form", on: { submit: (event) => this.#submit(event) } },
       el("h2", {}, t("registrations.add")),
       row("add.url", "add.about.url", made("url")),
-      row("token.kind", "add.about.kind", made("kind")),
-      row("token", "token.about", made("token")),
+      row("token.kind", null, made("kind")),
+      row("token", "add.about.token", made("token")),
       el(
         "details",
         { class: "options" },

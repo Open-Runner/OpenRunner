@@ -7,6 +7,7 @@
 - The web interface and the MCP tool `get_status` show why a registration failed, until it is connected again. The reason was only in the log of the service before.
 
 ### Changed
+- The form for a new registration tells where the token comes from beside the token.
 - The **Settings** page of the web interface groups the settings by topic. The values of each registration are closed until you open them, and the closed line names the values that the registration has of its own. The button that saves stays in sight.
 - The **Settings** page of the web interface shows the switches of a registration as "On" and "Off" instead of `true` and `false`.
 
