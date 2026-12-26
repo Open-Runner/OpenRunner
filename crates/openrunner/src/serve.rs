@@ -17,6 +17,7 @@ use crate::config_store::ConfigStore;
 use crate::dispatch::Dispatcher;
 use crate::job::{self, Next, Stop};
 use crate::listener::{Ended, Listener, Output};
+use crate::live::Live;
 use crate::registration::{Registration, RegistrationDir, RegistrationError};
 use crate::registrations::Registrations;
 use crate::remove::delete_local_config;
@@ -133,6 +134,8 @@ impl Served {
 pub struct Named<T> {
     name: String,
     terminal: Rc<RefCell<T>>,
+    /// Where its error lines are kept too.
+    live: Option<Rc<Live>>,
 }
 
 impl<T> Named<T> {
@@ -141,6 +144,16 @@ impl<T> Named<T> {
         Self {
             name: name.to_owned(),
             terminal: Rc::clone(terminal),
+            live: None,
+        }
+    }
+
+    /// These lines, whose errors `live` keeps too.
+    #[must_use]
+    pub fn kept_in(self, live: Rc<Live>) -> Self {
+        Self {
+            live: Some(live),
+            ..self
         }
     }
 }
@@ -151,9 +164,11 @@ impl<T: Terminal> Named<T> {
             registration: &one_line(&self.name),
             job,
         };
-        self.terminal
-            .borrow_mut()
-            .log_from(level, source, &one_line(text))
+        let text = one_line(text);
+        if let (LogLevel::Error, Some(live)) = (level, &self.live) {
+            live.keep_error(&self.name, &text);
+        }
+        self.terminal.borrow_mut().log_from(level, source, &text)
     }
 }
 
@@ -162,6 +177,7 @@ impl<T> Clone for Named<T> {
         Self {
             name: self.name.clone(),
             terminal: Rc::clone(&self.terminal),
+            live: self.live.clone(),
         }
     }
 }

@@ -71,7 +71,7 @@ where
     /// Serves one registration to its end. One that was `added` while the
     /// process serves is cleaned up first, as the others were at the start.
     async fn serve_one(&self, served: Served, signals: Signals, added: bool) -> Exit {
-        let mut output = Named::new(&served.name, &self.terminal);
+        let mut output = self.output(&served.name);
         if added && let Err(error) = Box::pin(self.clean_up(&served)).await {
             return Exit::with(refuse(&mut output, &error.to_string()));
         }
@@ -98,6 +98,12 @@ where
                 ..Exit::with(refuse(&mut output, &reason))
             },
         }
+    }
+
+    /// The lines of the registration `name`.
+    fn output(&self, name: &str) -> Named<T> {
+        let live = Rc::clone(&self.host.jobs.get().live);
+        Named::new(name, &self.terminal).kept_in(live)
     }
 
     async fn clean_up(&self, served: &Served) -> io::Result<()> {
@@ -332,6 +338,10 @@ where
         let signals = self.service.signals.retired_by(retired);
         let service = Rc::clone(&self.service);
         let name = served.name.clone();
+        if added {
+            // The reason of an earlier one of this name is not its own.
+            self.live().leave(&name);
+        }
         self.live().enter(&name, served.url());
         let task = self
             .tasks
@@ -376,8 +386,14 @@ where
     }
 
     fn ended(&mut self, ended: Result<(Id, Exit), JoinError>) -> io::Result<()> {
-        // A task that panicked has failed.
-        let (task, exit) = ended.unwrap_or_else(|error| (error.id(), Exit::with(TERMINATED_ERROR)));
+        let (task, exit, panic) = match ended {
+            Ok((task, exit)) => (task, exit, None),
+            // A task that panicked has failed.
+            Err(error) => {
+                let exit = Exit::with(TERMINATED_ERROR);
+                (error.id(), exit, Some(error.to_string()))
+            }
+        };
         let Some(name) = self
             .running
             .iter()
@@ -386,6 +402,9 @@ where
         else {
             return Ok(());
         };
+        if let Some(reason) = panic {
+            refuse(&mut self.service.output(&name), &reason);
+        }
         let retired = self
             .running
             .remove(&name)
@@ -409,13 +428,16 @@ where
     /// ends first.
     fn count(&mut self, name: &str, exit: Exit) -> io::Result<()> {
         let failed = exit.code != SUCCESS;
-        let link = if failed { Link::Failed } else { Link::Ended };
-        self.live().set(name, link);
+        if failed {
+            self.live().fail(name);
+        } else {
+            self.live().set(name, Link::Ended);
+        }
         let wait = self.service.retry;
         let retry = (failed && self.store.is_some()).then(|| Instant::now() + wait);
         if retry.is_some() && !self.is_ending() {
             let text = format!("It is tried again in {} seconds.", wait.as_secs());
-            Named::new(name, &self.service.terminal).log(LogLevel::Warn, &text)?;
+            self.service.output(name).log(LogLevel::Warn, &text)?;
         }
         self.over.insert(name.to_owned(), Over { exit, retry });
         Ok(())

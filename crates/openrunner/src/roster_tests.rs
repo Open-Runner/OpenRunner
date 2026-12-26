@@ -587,6 +587,79 @@ async fn the_live_table_shows_what_each_registration_does() {
     assert_eq!(exit, SUCCEEDED);
 }
 
+/// The reason of the one registration of `process`.
+fn failure(process: &Process) -> Option<String> {
+    let seen = process.live.registrations().into_iter().next();
+    seen.and_then(|seen| seen.failure)
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_failed_registration_tells_why_until_it_is_connected_again() {
+    let tls = TlsMock::start().await;
+    broker_of(&tls, "b", held_poll()).await;
+    let retry = Duration::from_millis(20);
+    let registrations = vec![broken(&tls, "b")];
+    follow_with(&tls, retry, registrations, async |process| {
+        while process.shown("error: [b] ServerUrlV2 is not set") < 1 {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        while failure(process).is_none() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        // No new try takes the reason away for a while.
+        while process.shown("error: [b] ServerUrlV2 is not set") < 4 {
+            assert_eq!(failure(process).as_deref(), Some("ServerUrlV2 is not set"));
+            tokio::task::yield_now().await;
+        }
+        let (_, repaired) = started(&tls, "b");
+        let dir = process.store.dir("b");
+        RegistrationDir::new(&dir).save(&repaired).unwrap();
+        until_polled(&tls, &["b"], 1).await;
+        assert_eq!(process.seen(), [("b".to_owned(), Link::Connected, false)]);
+        assert_eq!(failure(process), None);
+        process.shutdown.send_replace(true);
+    })
+    .await;
+}
+
+/// An error of a job that the registration outlives is no failure of it, and
+/// a server can send a text of any length.
+#[test]
+fn only_a_failure_has_a_reason_and_it_is_short() {
+    let live = Live::default();
+    live.enter("a", None);
+    live.set("a", Link::Connected);
+    live.keep_error("a", "a job had an error");
+    let reason = || live.registrations()[0].failure.clone();
+    assert_eq!(reason(), None);
+    live.keep_error("a", &"\u{e9}".repeat(100_000));
+    live.fail("a");
+    assert_eq!(reason(), Some("\u{e9}".repeat(500)));
+    live.enter("a", None);
+    assert_eq!(reason(), Some("\u{e9}".repeat(500)));
+    live.set("a", Link::Connected);
+    assert_eq!(reason(), None);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_new_registration_does_not_take_over_the_reason_of_the_old_one() {
+    let tls = TlsMock::start().await;
+    broker_of(&tls, "b", held_poll()).await;
+    let registrations = vec![broken(&tls, "b")];
+    follow(&tls, registrations, async |process| {
+        while failure(process).is_none() {
+            tokio::time::sleep(Duration::from_millis(1)).await;
+        }
+        process.add(&tls, "b");
+        while process.seen() == [("b".to_owned(), Link::Failed, false)] {
+            tokio::task::yield_now().await;
+        }
+        assert_eq!(failure(process), None);
+        process.shutdown.send_replace(true);
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn the_live_table_holds_the_address_of_each_registration() {
     let tls = TlsMock::start().await;

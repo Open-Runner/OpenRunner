@@ -35,6 +35,10 @@ pub struct RegistrationStatus {
     /// Its address on GitHub; a registration made for one job has none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
+    /// The error line of its failure, until it is connected again. The server
+    /// can have written a part of it.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub failure: Option<String>,
 }
 
 /// The GitHub App of the server.
@@ -435,6 +439,7 @@ impl Manager {
                 name: seen.name,
                 busy: seen.busy,
                 url: seen.url,
+                failure: seen.failure,
             })
             .collect();
         Status {

@@ -2142,6 +2142,7 @@ fn a_line_with_control_characters_stays_one_line() {
     let mut named = Named {
         name: "jit\n[b] x".to_owned(),
         terminal: Rc::new(RefCell::new(screen.clone())),
+        live: None,
     };
     named.line("first\n[b] Listening for Jobs\r").unwrap();
     named.error("bad\u{1b}[2J\n[b] forged").unwrap();

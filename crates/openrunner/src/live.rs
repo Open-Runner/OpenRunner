@@ -41,11 +41,18 @@ impl Link {
     }
 }
 
+/// The longest reason that is kept, in characters: a server can have sent it.
+const MAX_FAILURE: usize = 500;
+
 #[derive(Default)]
 struct Entry {
     link: Link,
     busy: Option<watch::Receiver<bool>>,
     url: Option<String>,
+    /// The last error line that was written.
+    error: Option<String>,
+    /// The error line of the last failure.
+    failure: Option<String>,
 }
 
 /// One registration as [`Live::registrations`] sees it.
@@ -57,6 +64,8 @@ pub struct Seen {
     pub busy: bool,
     /// Its address on GitHub, if it is known.
     pub url: Option<String>,
+    /// Why it failed, until it is connected again.
+    pub failure: Option<String>,
 }
 
 /// The registrations of the process by name.
@@ -64,13 +73,16 @@ pub struct Seen {
 pub struct Live(RefCell<BTreeMap<String, Entry>>);
 
 impl Live {
-    /// Adds the registration `name` of the address `url`, or starts it again.
+    /// Adds the registration `name` of the address `url`, or starts it again:
+    /// one that failed keeps the reason.
     pub fn enter(&self, name: &str, url: Option<String>) {
-        let entry = Entry {
-            url,
-            ..Entry::default()
-        };
-        self.0.borrow_mut().insert(name.to_owned(), entry);
+        self.entry(name, |entry| {
+            *entry = Entry {
+                url,
+                failure: entry.failure.take(),
+                ..Entry::default()
+            };
+        });
     }
 
     pub fn leave(&self, name: &str) {
@@ -83,7 +95,27 @@ impl Live {
     }
 
     pub fn set(&self, name: &str, link: Link) {
-        self.entry(name, |entry| entry.link = link);
+        self.entry(name, |entry| {
+            entry.link = link;
+            if matches!(link, Link::Connected | Link::Ended) {
+                entry.failure = None;
+            }
+        });
+    }
+
+    /// Keeps the error line `text` of `name`, which is the reason when the
+    /// registration fails after it.
+    pub fn keep_error(&self, name: &str, text: &str) {
+        let text = text.chars().take(MAX_FAILURE).collect();
+        self.entry(name, |entry| entry.error = Some(text));
+    }
+
+    /// Tells that `name` failed for the reason of its last error line.
+    pub fn fail(&self, name: &str) {
+        self.entry(name, |entry| {
+            entry.link = Link::Failed;
+            entry.failure = entry.error.take();
+        });
     }
 
     fn entry(&self, name: &str, change: impl FnOnce(&mut Entry)) {
@@ -101,6 +133,7 @@ impl Live {
                 link: entry.link,
                 busy: entry.busy.as_ref().is_some_and(|busy| *busy.borrow()),
                 url: entry.url.clone(),
+                failure: entry.failure.clone(),
             })
             .collect()
     }

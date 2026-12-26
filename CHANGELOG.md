@@ -4,6 +4,7 @@
 
 ### Added
 - The web interface shows the repository, organization or enterprise of each registration with a link to it. The MCP tool `get_status` gives the address too.
+- The web interface and the MCP tool `get_status` show why a registration failed, until it is connected again. The reason was only in the log of the service before.
 
 ### Changed
 - The **Settings** page of the web interface groups the settings by topic. The values of each registration are closed until you open them, and the closed line names the values that the registration has of its own. The button that saves stays in sight.

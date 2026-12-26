@@ -130,6 +130,7 @@ export function registrationRow(registration, ...actions) {
         placeLink(registration.url),
       ),
       el("p", { class: "muted" }, t(`link.${registration.link}`)),
+      registration.failure && el("p", { class: "field-failure" }, registration.failure),
     ),
     registration.link === "connected" && el("span", { class: "muted" }, job),
     ...actions,

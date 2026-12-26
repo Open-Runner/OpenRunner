@@ -77,8 +77,7 @@ export const TEXTS = {
     "link.disconnected": "Not connected",
     "link.reconnecting": "Reconnecting",
     "link.ended": "Ended",
-    "link.failed":
-      "Failed, tried again every minute; the log of the service has the reason",
+    "link.failed": "Failed, tried again every minute",
     "jobs.none": "No job has run yet.",
     "jobs.pages": "Pages",
     "jobs.page": "Page {page} of {pages}",
@@ -402,8 +401,7 @@ export const TEXTS = {
     "link.disconnected": "Bağlı değil",
     "link.reconnecting": "Yeniden bağlanıyor",
     "link.ended": "Sona erdi",
-    "link.failed":
-      "Hata verdi, dakikada bir yeniden denenir; nedeni servisin log'unda yazar",
+    "link.failed": "Hata verdi, dakikada bir yeniden denenir",
     "jobs.none": "Henüz hiç iş çalışmadı.",
     "jobs.pages": "Sayfalar",
     "jobs.page": "Sayfa {page} / {pages}",
