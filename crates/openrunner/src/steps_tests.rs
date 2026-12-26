@@ -769,7 +769,6 @@ fn ok_exec() -> ExecSpec {
 /// Moves what `workspace` holds away and lets the commands of the stand-in
 /// that read its file `script` put it there, as a step of the job does: a job
 /// in a container starts with an empty workspace.
-#[cfg(unix)]
 fn made_by(fake: &Path, script: &str, workspace: &Path) {
     let made = fake.join("made");
     fs::rename(workspace, &made).unwrap();
