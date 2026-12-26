@@ -113,13 +113,13 @@ web_url = "https://runner.example.com"
 
 The language follows your browser and the theme follows your system. You can change both in the menu.
 
-| Page              | What you do there                                                                                                                  |
-|-------------------|------------------------------------------------------------------------------------------------------------------------------------|
-| **Status**        | See the version, each registration with its connection to GitHub, and the latest jobs                                              |
-| **Jobs**          | Open a job to see its steps, logs and summaries, follow a running step live, or cancel the job                                     |
-| **Registrations** | Add a repository, an organization, or an enterprise, or remove one; connect the server with a [GitHub App](github-app.md)          |
-| **Settings**      | Change the settings of `config.toml`; the page says when each setting is used and locks the ones that an environment variable sets |
-| **System**        | Install a new version or restart the service                                                                                       |
+| Page              | What you do there                                                                                                                                                       |
+|-------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Status**        | See the version, each registration with its connection to GitHub, and the latest jobs                                                                                   |
+| **Jobs**          | Open a job to see its steps, logs and summaries, follow a running step live, or cancel the job                                                                          |
+| **Registrations** | Add a repository, an organization, or an enterprise, or remove one; connect the server with a [GitHub App](github-app.md)                                               |
+| **Settings**      | Change the settings of `config.toml`; the page names the settings that wait for a restart or for the next command, and locks the ones that an environment variable sets |
+| **System**        | Install a new version or restart the service                                                                                                                            |
 
 - **Sessions**: A session ends 7 days after its last use. A restart of the service also ends it.
 - **Starting**: After a start, a registration shows as starting while the service cleans up. It takes no job until then. See [Startup Crash Cleanup](observability-and-maintenance.md#startup-crash-cleanup).

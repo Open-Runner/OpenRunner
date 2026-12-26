@@ -9,7 +9,7 @@ import { LineReader, Outline, styled } from "../log_lines.js";
 import { markdown } from "../markdown.js";
 import { latest, told } from "../operation.js";
 import { requestOf } from "../registrations.js";
-import { changeOf, refusedValue, risksOf, stateFor } from "../settings.js";
+import { changeOf, grouped, ownFields, refusedValue, risksOf, stateFor } from "../settings.js";
 import { aboutUpdate } from "../system.js";
 import { TEXTS, clock, elapsed } from "../texts.js";
 
@@ -420,6 +420,35 @@ test("only what the reader changed goes to the server", () => {
     sent({}, JSON.parse('{"__proto__":{"cpus":"1"}}')),
     '{"revision":"r1","settings":{},"registrations":{"__proto__":{"cpus":"1"}}}',
   );
+});
+
+// A server that is newer than the groups must not lose a setting.
+test("each setting is on the page once, also one that no group names", () => {
+  const settings = [...VIEW.settings, { key: "brand_new" }, { key: "__proto__" }];
+  const groups = grouped(settings);
+  const shown = groups.flatMap(([, found]) => found.map(({ key }) => key));
+  assert.deepEqual([...shown].sort(), settings.map(({ key }) => key).sort());
+  const [last, unknown] = groups.at(-1);
+  assert.equal(last, "other");
+  assert.deepEqual(
+    unknown.map(({ key }) => key),
+    ["brand_new", "__proto__"],
+  );
+  for (const [group] of groups) {
+    assert.ok(`settings.group.${group}` in TEXTS.en, group);
+  }
+});
+
+test("a closed registration names the values of its own", () => {
+  const [a, none] = VIEW.registrations;
+  assert.deepEqual(ownFields(a), [
+    "execution_mode",
+    "cpus",
+    "cache_server",
+    "keep_workspace",
+    "extra_env",
+  ]);
+  assert.deepEqual(ownFields(none), []);
 });
 
 // The server names the setting of the environment for a value of a

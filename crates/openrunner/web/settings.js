@@ -7,13 +7,61 @@ import { errorText, t } from "./texts.js";
 
 const WAIT = 3000;
 
-/** When a setting holds and the heading for it, in the order of the page. */
+/** What the settings are about, in the order of the page. */
 const GROUPS = [
-  ["new_jobs", "settings.new_jobs"],
-  ["at_once", "settings.at_once"],
+  [
+    "jobs",
+    [
+      "execution_mode",
+      "default_image",
+      "max_concurrent_jobs",
+      "min_free_disk",
+      "fork_pull_requests_disabled",
+      "keep_workspace",
+      "keep_workspace_fork_pull_requests",
+    ],
+  ],
+  [
+    "storage",
+    [
+      "cache_server",
+      "cache_server_max_size",
+      "cache_max_size",
+      "history_max_days",
+      "history_max_size",
+    ],
+  ],
+  ["github", ["github_app_sync", "label", "reported_version"]],
+  ["updates", ["auto_update", "update_url"]],
+  ["network", ["web_listen", "web_url", "metrics_listen"]],
+  ["log", ["log_level", "log_format"]],
+  ["files", ["data_dir", "bin_link"]],
+];
+
+/** The texts about a setting that waits for more than the next job. */
+const LATER = new Map([
   ["restart", "settings.after_restart"],
   ["next_command", "settings.next_command"],
-];
+]);
+
+/**
+ * `settings` as pairs of a group and its settings, in the order of the page.
+ * A setting that no group names is in the last one.
+ */
+export function grouped(settings) {
+  const known = new Map(settings.map((setting) => [setting.key, setting]));
+  const groups = GROUPS.map(([group, keys]) => {
+    const found = keys.filter((key) => known.has(key)).map((key) => known.get(key));
+    found.forEach(({ key }) => known.delete(key));
+    return [group, found];
+  });
+  return [...groups, ["other", [...known.values()]]].filter(([, found]) => found.length > 0);
+}
+
+/** The fields that `registration` has a value of its own for. */
+export function ownFields(registration) {
+  return FIELDS.filter((field) => (registration[field] ?? null) !== null);
+}
 
 /** The values that a registration can have of its own. */
 const FIELDS = [
@@ -218,16 +266,22 @@ function lockNote(locked) {
   return locked && el("p", { class: "muted" }, t("settings.locked"));
 }
 
-function settingRow(id, { key, kind, locked }, { element }) {
+function settingRow(id, { key, kind, applies, locked }, { element }) {
   const name = el("code", {}, key);
   const text = t(`settings.about.${key}`);
   const about = text && el("p", { class: "muted" }, text);
+  const later = LATER.has(applies) && el("p", { class: "muted" }, t(LATER.get(applies)));
   // The group of boxes is no single control that a label could name.
   const label =
     kind === "names"
       ? el("span", { id: `${id}-name` }, name)
       : el("label", { for: id }, name);
-  return el("div", { class: "setting" }, el("div", {}, label, about, lockNote(locked)), element);
+  return el(
+    "div",
+    { class: "setting" },
+    el("div", {}, label, about, later, lockNote(locked)),
+    element,
+  );
 }
 
 /** The form for one state of the settings. */
@@ -236,6 +290,8 @@ class Form {
   #page;
   #settings = new Map();
   #registrations = new Map();
+  /** The part of the page of each registration, which can be closed. */
+  #parts = new Map();
   /** Takes back the mark of the value that was refused last. */
   #unmark = () => {};
   #failure = el("p", { class: "failure", role: "alert", hidden: true });
@@ -260,22 +316,35 @@ class Form {
         novalidate: true,
         on: { submit: (event) => this.#save(event) },
       },
+      el("p", { class: "muted" }, t("settings.running_jobs")),
       !view.writable && el("p", { class: "notice" }, t("error.read_only")),
       this.#restart(),
       el(
         "fieldset",
         { class: "settings", disabled: !view.writable },
-        ...GROUPS.map(([applies, heading]) => this.#group(applies, heading)),
+        ...grouped(view.settings).map(([group, settings]) => this.#group(group, settings)),
         el("h2", {}, t("settings.registrations")),
         ...this.#own(),
-        this.#failure,
-        view.writable && buttons,
+        view.writable && el("div", { class: "settings-bar" }, this.#failure, buttons),
       ),
     );
   }
 
-  /** Tells that this state is the saved one. */
-  saved() {
+  /** The names of the registrations whose values are open. */
+  opened() {
+    return [...this.#parts].filter(([, part]) => part.open).map(([name]) => name);
+  }
+
+  /** Opens the values of the registrations `names`. */
+  #openAll(names) {
+    for (const name of names) {
+      this.#parts.get(name)?.setAttribute("open", "");
+    }
+  }
+
+  /** Tells that this state is the saved one; `opened` stay open. */
+  saved(opened) {
+    this.#openAll(opened);
     this.#button.focus({ preventScroll: true });
     this.#done.textContent = t("settings.saved");
   }
@@ -292,6 +361,7 @@ class Form {
     for (const [name, values] of registrations) {
       writeAll(this.#registrations.get(name) ?? new Map(), values);
     }
+    this.#openAll(Object.keys(changeOf(this.#view, this.#values()).registrations));
   }
 
   #restart() {
@@ -301,16 +371,14 @@ class Form {
     return waiting.length > 0 && el("p", { class: "notice" }, text(), " ", link());
   }
 
-  #group(applies, heading) {
-    const rows = this.#view.settings
-      .filter((setting) => setting.applies === applies)
-      .map((setting) => {
-        const id = `setting-${setting.key}`;
-        const made = settingControl(id, setting, this.#view.registrations);
-        this.#settings.set(setting.key, made);
-        return settingRow(id, setting, made);
-      });
-    return rows.length > 0 ? [el("h2", {}, t(heading)), ...rows] : [];
+  #group(group, settings) {
+    const rows = settings.map((setting) => {
+      const id = `setting-${setting.key}`;
+      const made = settingControl(id, setting, this.#view.registrations);
+      this.#settings.set(setting.key, made);
+      return settingRow(id, setting, made);
+    });
+    return el("section", {}, el("h2", {}, t(`settings.group.${group}`)), ...rows);
   }
 
   /** The values of each registration. */
@@ -343,13 +411,17 @@ class Form {
       return el("div", { class: about && "wide" }, label, about, made.element);
     });
     this.#registrations.set(registration.name, controls);
-    return el(
-      "fieldset",
+    // The spaces keep the names apart for a screen reader.
+    const own = ownFields(registration).flatMap((field) => [" ", el("code", {}, field)]);
+    const part = el(
+      "details",
       { class: "registration" },
-      el("legend", {}, registration.name),
-      ...labels,
+      el("summary", {}, el("span", {}, registration.name), ...own),
+      el("div", { class: "registration-values" }, ...labels),
       lockNote(this.#view.registrations_locked.length > 0),
     );
+    this.#parts.set(registration.name, part);
+    return part;
   }
 
   #values() {
@@ -374,7 +446,8 @@ class Form {
     }
     this.#button.disabled = true;
     try {
-      this.#page.show(await put("/api/settings", change)).saved();
+      const saved = await put("/api/settings", change);
+      this.#page.show(saved).saved(this.opened());
     } catch (error) {
       this.#fail(error, change);
     }
@@ -409,6 +482,8 @@ class Form {
   /** Shows `text` below `element` until its value changes or is saved again. */
   #mark(element, text) {
     const id = `${element.id}-failure`;
+    // A closed part of the page takes no focus.
+    element.closest("details")?.setAttribute("open", "");
     const line = el("p", { class: "field-failure", role: "alert", id }, text);
     element.after(line);
     element.setAttribute("aria-invalid", "true");

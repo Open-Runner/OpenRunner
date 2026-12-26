@@ -481,6 +481,10 @@ fieldset {
   max-width: 860px;
 }
 
+.settings-form > .muted {
+  margin-bottom: 16px;
+}
+
 .setting {
   display: grid;
   grid-template-columns: minmax(0, 1fr) minmax(0, 320px);
@@ -539,31 +543,41 @@ fieldset {
 }
 
 .registration {
+  border-top: 1px solid var(--border);
+}
+
+.registration > summary {
+  padding: 12px 0;
+  font-weight: 600;
+  overflow-wrap: anywhere;
+  cursor: pointer;
+}
+
+.registration > summary code {
+  margin-left: 12px;
+  color: var(--muted);
+  font-weight: 400;
+}
+
+.registration-values {
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
   gap: 12px 16px;
-  margin-bottom: 12px;
-  padding: 6px 14px 14px;
-  border: 1px solid var(--border);
-  border-radius: 6px;
+  padding-bottom: 16px;
 }
 
-.registration legend {
-  max-width: 100%;
-  padding: 0 6px;
-  font-weight: 600;
-  overflow-wrap: anywhere;
-}
-
-.registration > div {
+.registration-values > div {
   display: grid;
   align-content: start;
   gap: 4px;
 }
 
-.registration > .wide,
-.registration > p {
+.registration-values > .wide {
   grid-column: 1 / -1;
+}
+
+.registration > p {
+  padding-bottom: 16px;
 }
 
 .registration textarea {
@@ -572,8 +586,26 @@ fieldset {
   resize: vertical;
 }
 
-.settings > .failure {
+/* Always in sight, since the page is long. */
+.settings-bar {
+  position: sticky;
+  bottom: 0;
+  z-index: 1;
+  display: grid;
+  gap: 12px;
   margin-top: 20px;
+  padding: 12px 0;
+  border-top: 1px solid var(--border);
+  background: var(--page);
+}
+
+.settings-bar > .settings-buttons {
+  margin-top: 0;
+}
+
+/* The bars at the top and at the bottom do not cover what has the focus. */
+.settings :is(input, select, textarea, summary) {
+  scroll-margin: 80px 0 140px;
 }
 
 .settings-buttons {
@@ -1090,7 +1122,7 @@ fieldset {
   }
 
   .setting,
-  .registration {
+  .registration-values {
     grid-template-columns: minmax(0, 1fr);
   }
 
