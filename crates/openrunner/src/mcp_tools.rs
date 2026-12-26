@@ -272,7 +272,7 @@ struct Nothing {}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
-struct Page {
+struct ListedJobs {
     page: Option<NonZeroUsize>,
     state: Option<JobState>,
     repository: Option<String>,
@@ -353,7 +353,7 @@ fn started(operation: &Operation) -> Result<Value, Refusal> {
 }
 
 async fn list_jobs(arguments: Value, manager: &Manager) -> Result<Value, Refusal> {
-    let Page {
+    let ListedJobs {
         page,
         state,
         repository,
