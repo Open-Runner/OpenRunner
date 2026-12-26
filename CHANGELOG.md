@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.6.0] - 2026-12-26
 
 ### Added
 - The skill that moves a repository onto OpenRunner is now a plugin for Claude Code, Codex, OpenCode, Devin CLI, GitHub Copilot CLI and Antigravity. The README has the install command and the way updates arrive for each agent. The skill moved from `skills/openrunner/` to `plugins/openrunner/skills/openrunner/`. A copy in `~/.claude/skills/` gets no updates, so delete it after you install the plugin.
