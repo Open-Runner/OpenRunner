@@ -2,7 +2,7 @@
 
 import { get, post } from "./api.js";
 import { ask } from "./ask.js";
-import { el, icon, show } from "./dom.js";
+import { el, icon, loading, nameTab, show } from "./dom.js";
 import { answerOf, giveAnswer } from "./github_app.js";
 import { jobView } from "./job.js";
 import { jobsView, statusView } from "./jobs.js";
@@ -138,6 +138,7 @@ function loginPage() {
   window.onhashchange = null;
   draw = loginPage;
   say(null);
+  nameTab(t("login.submit"));
   const user = el("input", { name: "user", autocomplete: "username", required: true });
   const password = el("input", {
     name: "password",
@@ -224,16 +225,20 @@ function route(main, links, kept) {
   unsaved = () => null;
   lasting = null;
   say(null);
-  main.replaceChildren();
   const [path, query] = location.hash.replace(/^#?\/?/, "").split("?");
   const [section, id] = path.split("/");
+  let title = t("error.not_found");
   for (const link of links) {
     if (link.getAttribute("href") === `#/${section}`) {
       link.setAttribute("aria-current", "page");
+      title = link.textContent;
     } else {
       link.removeAttribute("aria-current");
     }
   }
+  nameTab(title);
+  // The name of a job is not known yet.
+  main.replaceChildren(...(id ? [] : [el("h1", {}, title)]), loading(t("loading")));
   const own = section === unsavedSection ? kept : null;
   unsavedSection = section;
   showSection(main, section, id, query, own);
@@ -266,7 +271,8 @@ function followAddress(follow) {
 /** The menu and the view for the signed in `user`. */
 function frame(user) {
   view.abort();
-  const main = el("main", { id: "main" });
+  // It takes the focus when the reader goes to another view.
+  const main = el("main", { id: "main", tabindex: "-1" });
   const links = MENU.map(([href, key]) => el("a", { href }, t(key)));
   const side = el(
     "aside",
@@ -277,6 +283,7 @@ function frame(user) {
       "div",
       { class: "side-end" },
       preferences(),
+      el("a", { href: t("menu.docs.address"), target: "_blank", rel: "noopener" }, t("menu.docs")),
       el("p", { class: "muted" }, user),
       el("button", { type: "button", class: "button", on: { click: signOut } }, t("logout")),
     ),
@@ -300,9 +307,20 @@ function frame(user) {
   const bar = el("div", { class: "bar" }, toggle, el("span", { class: "brand" }, "OpenRunner"));
   show(app, bar, side, el("div", { class: "content" }, notice, main));
   main.addEventListener("click", () => open(false));
+  const close = (event) => {
+    if (event.key === "Escape" && side.classList.contains("open")) {
+      open(false);
+      toggle.focus();
+    }
+  };
+  [bar, side].forEach((part) => part.addEventListener("keydown", close));
   const follow = followAddress(() => {
+    const focused = main.contains(document.activeElement) && document.activeElement.id;
     route(main, links);
     window.scrollTo(0, 0);
+    // The filter of the jobs is there again after a choice in it.
+    const again = focused && document.getElementById(focused);
+    (again || main).focus({ preventScroll: true });
   });
   window.onhashchange = () => {
     open(false);

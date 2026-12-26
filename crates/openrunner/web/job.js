@@ -2,7 +2,7 @@
 
 import { get, post, repeat } from "./api.js";
 import { ask } from "./ask.js";
-import { build, el, icon, refresh, show } from "./dom.js";
+import { build, el, icon, nameTab, refresh, show } from "./dom.js";
 import { facts, stateIcon, stateOf, took } from "./jobs.js";
 import { showLog } from "./log.js";
 import { markdown } from "./markdown.js";
@@ -306,6 +306,7 @@ export function jobView(root, signal, id) {
       show(root, top, bar, list);
     }
     refresh(info, ...head(job));
+    nameTab(job.record?.name || job.id);
     cancel.update(job);
     steps.update(job);
     return job.running;

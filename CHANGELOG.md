@@ -14,8 +14,11 @@
 - The form for a new registration tells where the token comes from beside the token.
 - The **Settings** page of the web interface groups the settings by topic. The values of each registration are closed until you open them, and the closed line names the values that the registration has of its own. The button that saves stays in sight.
 - The **Settings** page of the web interface shows the switches of a registration as "On" and "Off" instead of `true` and `false`.
+- The menu of the web interface leads to the documentation, and the title of the browser tab names the page.
 
 ### Fixed
+- The web interface is easier to use with a keyboard and a screen reader: the focus goes to the new page after a choice in the menu, Escape closes the menu on a small screen, and the borders of the fields and the examples in them have enough contrast.
+- A page of the web interface shows its heading at once and not only when its data is there.
 - When the service refuses a value on the **Settings** page of the web interface, the reason now shows below that value. Earlier versions showed it at the end of the page, often out of sight. A refused value of a registration is found too.
 
 ## [1.6.0] - 2026-12-26

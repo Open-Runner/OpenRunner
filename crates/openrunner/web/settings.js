@@ -2,7 +2,7 @@
 
 import { get, put, repeat, report } from "./api.js";
 import { ask } from "./ask.js";
-import { el, show } from "./dom.js";
+import { el, loading, show } from "./dom.js";
 import { errorText, t } from "./texts.js";
 
 const WAIT = 3000;
@@ -504,7 +504,7 @@ class Form {
  * that gives what is typed and not saved, or null.
  */
 export function settingsView(root, signal, kept = null) {
-  const box = el("div", {});
+  const box = el("div", {}, loading(t("loading")));
   let form = null;
   const page = {
     signal,

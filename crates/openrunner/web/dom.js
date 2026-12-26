@@ -57,6 +57,11 @@ export function icon(name) {
   return svg;
 }
 
+/** Names the page in the title of the browser tab. */
+export function nameTab(text) {
+  document.title = `${text} - OpenRunner`;
+}
+
 /** What stands in a page until its data is there; `text` comes only after a while. */
 export function loading(text) {
   return el("p", { class: "loading muted", role: "status" }, text);
