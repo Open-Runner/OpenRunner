@@ -27,11 +27,14 @@ use std::collections::BTreeMap;
 
 const CLEANING: &str = "Cleaning up orphan processes";
 const INHERITED: &str = "id-of-the-service";
+/// The variable with the file that the keeper writes once it runs.
+const STARTED: &str = "KEEPER_STARTED";
 
 /// Keeps a process of the tests below running; it is no test of its own.
 #[test]
 #[ignore = "the jobs of the other tests start it as a process"]
 fn keeper() {
+    fs::write(std::env::var_os(STARTED).unwrap(), "").unwrap();
     std::thread::sleep(Duration::from_secs(60));
 }
 
@@ -47,12 +50,15 @@ impl Place {
         self.0.path().join(format!("{name}.pid"))
     }
 
-    /// A shell command that leaves a process running and writes its id.
+    /// A shell command that leaves a process running and writes its id. It
+    /// waits for the program, because the process has the name of the shell
+    /// until the program starts.
     fn leave(&self, name: &str) -> String {
         format!(
-            "'{}' --ignored --exact steps::tests::orphan_tests::keeper > /dev/null 2>&1 & echo $! > '{}'",
+            "{STARTED}='{started}' '{}' --ignored --exact steps::tests::orphan_tests::keeper > /dev/null 2>&1 & echo $! > '{}'; while kill -0 $! && [ ! -f '{started}' ]; do sleep 0.01; done",
             std::env::current_exe().unwrap().display(),
             self.file(name).display(),
+            started = self.0.path().join(format!("{name}.started")).display(),
         )
     }
 
