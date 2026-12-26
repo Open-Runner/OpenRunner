@@ -24,9 +24,8 @@ mod cleanup;
 #[path = "containers_services.rs"]
 mod services;
 
-pub(crate) use args::escape;
 pub use args::{
-    ActionRunArgs, action_build_arguments, action_run_arguments, create_arguments,
+    ActionRunArgs, action_build_arguments, action_run_arguments, create_arguments, escape,
     healthcheck_inspect_arguments, is_dockerfile, login_arguments, port_arguments, pull_arguments,
 };
 use args::{Ps, VersionPart};

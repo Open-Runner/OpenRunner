@@ -104,6 +104,17 @@ pub(crate) fn resolve_steps(body: &JobBody) -> (Cow<'_, JobBody>, Vec<String>) {
     (resolved, notes)
 }
 
+/// The step reference to `path` of the repository of the workflow, before it
+/// is resolved.
+pub(crate) fn unresolved(path: &str) -> StepReference {
+    StepReference::Repository {
+        name: None,
+        git_ref: None,
+        repository_type: Some(REPOSITORY_TYPE.to_owned()),
+        path: Some(path.to_owned()),
+    }
+}
+
 /// The step reference to an action of a repository.
 pub(crate) fn remote(action: ActionReference) -> StepReference {
     StepReference::Repository {

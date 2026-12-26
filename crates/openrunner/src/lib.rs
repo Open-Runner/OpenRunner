@@ -35,6 +35,7 @@ pub mod files;
 pub mod followed;
 pub mod gate;
 pub mod git_programs;
+pub mod gitea_job;
 pub mod gitea_labels;
 pub mod gitea_registration;
 pub mod gitea_serve;
