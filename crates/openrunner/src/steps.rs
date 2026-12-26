@@ -442,7 +442,10 @@ async fn finish_job_phases<S: Sender>(
     .await?;
     let prepared = container_job.prepared;
     if prepared.mode == ExecutionMode::Host || prepared.refusal.is_some() {
-        prepare::clean_temp(&container_job.prepared.workspace);
+        let cleaned = prepare::clean_temp_off_thread(&prepared.workspace).await;
+        if let Err(error) = cleaned {
+            timeline.job_debug(&format!("The workspace could not be cleaned: {error}"))?;
+        }
     }
     let job_outputs = complete_job_step(timeline, complete_id, body, settings, state).await?;
     let reached = if started {

@@ -5,6 +5,9 @@
 ### Added
 - The skill that moves a repository onto OpenRunner is now a plugin for Claude Code, Codex, OpenCode, Devin CLI, GitHub Copilot CLI and Antigravity. The README has the install command and the way updates arrive for each agent. The skill moved from `skills/openrunner/` to `plugins/openrunner/skills/openrunner/`. A copy in `~/.claude/skills/` gets no updates, so delete it after you install the plugin.
 
+### Fixed
+- The removal of the workspace and of the temp folder of a job no longer stops the rest of the service. In earlier versions, the logs of the other jobs, the web interface and `/metrics` waited while the files of a large job on the host were removed.
+
 ## [1.5.1] - 2026-12-26
 
 ### Fixed

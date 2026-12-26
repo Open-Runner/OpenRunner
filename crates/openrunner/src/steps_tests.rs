@@ -2596,3 +2596,5 @@ mod orphan_tests;
 mod resilience_tests;
 #[path = "steps_tests_self_repository.rs"]
 mod self_repository_tests;
+#[path = "steps_tests_workspace.rs"]
+mod workspace_tests;

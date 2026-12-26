@@ -6,6 +6,7 @@ use std::fs;
 use std::io;
 use std::path::{Path, PathBuf};
 
+use crate::blocking::off_thread;
 use crate::container::Directories;
 use crate::modes;
 
@@ -118,6 +119,30 @@ pub fn mount(directories: &Directories) -> Result<(), PrepareError> {
 pub fn init_temp(temp: &Path) -> Result<(), PrepareError> {
     clean_temp(temp);
     make(temp)
+}
+
+/// [`init_temp`] off the runtime thread, since a large directory takes a while.
+///
+/// # Errors
+///
+/// `temp` cannot be created after cleanup.
+pub async fn init_temp_off_thread(temp: &Path) -> io::Result<()> {
+    let temp = temp.to_path_buf();
+    off_thread(move || init_temp(&temp).map_err(io::Error::other)).await
+}
+
+/// [`clean_temp`] off the runtime thread, since a large directory takes a while.
+///
+/// # Errors
+///
+/// The cleanup did not run to its end.
+pub async fn clean_temp_off_thread(temp: &Path) -> io::Result<()> {
+    let temp = temp.to_path_buf();
+    off_thread(move || {
+        clean_temp(&temp);
+        Ok(())
+    })
+    .await
 }
 
 /// Whether `path` or an entry under it has another owner than `uid`. Symlinks

@@ -35,7 +35,7 @@ use openrunner_worker::log::LogError;
 use openrunner_worker::mask::{self, SecretMasker};
 use openrunner_worker::node::NodeLocks;
 use openrunner_worker::orphans;
-use openrunner_worker::prepare::{clean_temp, init_temp};
+use openrunner_worker::prepare::{clean_temp_off_thread, init_temp_off_thread};
 use openrunner_worker::process::Waits;
 use openrunner_worker::queue::{QueueError, Queues, Sender, TaskResult};
 use openrunner_worker::timeline::{RunnerLines, StepRun, Timeline, start_setup};
@@ -463,9 +463,7 @@ async fn send<O>(
         let errors = errors.into_iter().map(|error| (LogLevel::Error, error));
         failures.borrow_mut().extend(errors);
     }
-    if let Some(temp_dir) = &temp_dir {
-        clean_temp(temp_dir);
-    }
+    clean_used_temp(temp_dir.as_deref(), failures).await;
     let removed = remove_if_empty(&dir);
     written?;
     removed
@@ -496,7 +494,7 @@ async fn run_timeline<O, S: Sender>(
     timeline.set_debug(is_step_debug(body));
     timeline.set_live(settings.history.is_on());
     timeline.job_debug(&format!("Starting: {}", job.display_name))?;
-    prepare_temp_directory(&mut timeline, temp_dir)?;
+    prepare_temp_directory(&mut timeline, temp_dir).await?;
     let (body, notes) = self_repository::resolve_steps(body);
     let set_up = set_up(&mut timeline, ids, &runner, inputs, job, &body, &notes);
     let set_up = Box::pin(set_up).await?;
@@ -547,13 +545,23 @@ fn temp_directory(settings: &JobSettings, work_name: &str) -> Option<PathBuf> {
     )
 }
 
-fn prepare_temp_directory<S: Sender>(
+/// Empties the temp folder of a job that ended.
+async fn clean_used_temp(temp_dir: Option<&Path>, failures: &RefCell<Failures>) {
+    if let Some(temp) = temp_dir
+        && let Err(error) = clean_temp_off_thread(temp).await
+    {
+        let failure = format!("The temp folder could not be cleaned: {error}");
+        failures.borrow_mut().push((LogLevel::Error, failure));
+    }
+}
+
+async fn prepare_temp_directory<S: Sender>(
     timeline: &mut Timeline<'_, S>,
     temp_dir: Option<&Path>,
 ) -> Result<(), LogError> {
     if let Some(temp) = temp_dir {
         timeline.job_debug(&format!("Cleaning runner temp folder: {}", temp.display()))?;
-        if let Err(error) = init_temp(temp) {
+        if let Err(error) = init_temp_off_thread(temp).await {
             timeline.job_debug(&format!("Failed to initialize runner temp folder: {error}"))?;
         }
     }
