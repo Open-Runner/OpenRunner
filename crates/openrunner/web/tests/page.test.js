@@ -9,7 +9,7 @@ import { LineReader, Outline, styled } from "../log_lines.js";
 import { markdown } from "../markdown.js";
 import { latest, told } from "../operation.js";
 import { requestOf } from "../registrations.js";
-import { changeOf, risksOf, stateFor } from "../settings.js";
+import { changeOf, refusedValue, risksOf, stateFor } from "../settings.js";
 import { aboutUpdate } from "../system.js";
 import { TEXTS, clock, elapsed } from "../texts.js";
 
@@ -420,6 +420,26 @@ test("only what the reader changed goes to the server", () => {
     sent({}, JSON.parse('{"__proto__":{"cpus":"1"}}')),
     '{"revision":"r1","settings":{},"registrations":{"__proto__":{"cpus":"1"}}}',
   );
+});
+
+// The server names the setting of the environment for a value of a
+// registration, and it does not name the registration.
+test("a refused value is found where it was typed", () => {
+  const change = (settings, registrations = {}) => ({ settings, registrations });
+  const label = { setting: "label" };
+  assert.deepEqual(refusedValue("label", change({ label: "" }, { a: { cpus: "x" } })), label);
+  assert.deepEqual(
+    refusedValue("registration_limits", change({}, { a: { cpus: null, memory: "x" } })),
+    { registration: "a", field: "memory" },
+  );
+  assert.deepEqual(refusedValue("extra_env", change({}, { b: { extra_env: "x" } })), {
+    registration: "b",
+    field: "extra_env",
+  });
+  const two = change({}, { a: { cpus: "x" }, b: { cpus: "1" } });
+  assert.equal(refusedValue("registration_limits", two), null);
+  assert.equal(refusedValue("data_dir", change({ label: "a" })), null);
+  assert.equal(refusedValue("constructor", change({})), null);
 });
 
 // The server refuses a change that names the revision of an older file.

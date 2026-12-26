@@ -96,6 +96,37 @@ export function risksOf({ settings }) {
   ].filter(Boolean);
 }
 
+/** The fields of a registration behind each other name in a refusal. */
+const REFUSED = new Map([
+  ["registration_limits", ["cpus", "memory"]],
+  ["registration_execution_modes", ["execution_mode"]],
+  ["registration_cache_servers", ["cache_server"]],
+  ["registration_keep_workspaces", ["keep_workspace"]],
+  [
+    "registration_keep_workspaces_fork_pull_requests",
+    ["keep_workspace_fork_pull_requests"],
+  ],
+  ["registration_extra_env", ["extra_env"]],
+]);
+
+/**
+ * Where the value is that the server refused with the name `key`: a setting,
+ * or a field of a registration. Null when `change` has no value of that name
+ * or more than one, since the server does not tell which of them it is.
+ */
+export function refusedValue(key, { settings, registrations }) {
+  if (Object.hasOwn(settings, key)) {
+    return { setting: key };
+  }
+  const names = REFUSED.get(key) ?? [key];
+  const found = Object.entries(registrations).flatMap(([registration, values]) =>
+    names
+      .filter((field) => (values[field] ?? null) !== null)
+      .map((field) => ({ registration, field })),
+  );
+  return found.length === 1 ? found[0] : null;
+}
+
 /** A control: its element and the functions that read and write its value. */
 function control(element) {
   const write = (value) => {
@@ -206,6 +237,8 @@ class Form {
   #page;
   #settings = new Map();
   #registrations = new Map();
+  /** Takes back the mark of the value that was refused last. */
+  #unmark = () => {};
   #failure = el("p", { class: "failure", role: "alert", hidden: true });
   #done = el("p", { role: "status" });
   #again = el(
@@ -321,6 +354,7 @@ class Form {
 
   async #save(event) {
     event.preventDefault();
+    this.#unmark();
     this.#failure.hidden = true;
     this.#again.hidden = true;
     this.#done.textContent = "";
@@ -337,21 +371,51 @@ class Form {
     try {
       this.#page.show(await put("/api/settings", change)).saved();
     } catch (error) {
-      this.#fail(error);
+      this.#fail(error, change);
     }
     this.#button.disabled = false;
   }
 
-  #fail(error) {
+  #fail(error, change) {
     if (error.code === "signed_out") {
       report(error);
+      return;
+    }
+    const element = this.#refused(error.key, change);
+    if (element) {
+      this.#mark(element, errorText(error.code));
       return;
     }
     this.#failure.textContent = errorText(error.code, error.key);
     this.#failure.hidden = false;
     // What was typed stays; the state it was typed on is gone for good.
     this.#again.hidden = error.code !== "file_changed";
-    this.#settings.get(error.key)?.element.focus();
+  }
+
+  /** The control of the value that the server refused, if it is known. */
+  #refused(key, change) {
+    const place = key ? refusedValue(key, change) : null;
+    const controls = place?.setting
+      ? this.#settings
+      : this.#registrations.get(place?.registration);
+    return controls?.get(place.setting ?? place.field)?.element;
+  }
+
+  /** Shows `text` below `element` until its value changes or is saved again. */
+  #mark(element, text) {
+    const id = `${element.id}-failure`;
+    const line = el("p", { class: "field-failure", role: "alert", id }, text);
+    element.after(line);
+    element.setAttribute("aria-invalid", "true");
+    element.setAttribute("aria-describedby", id);
+    this.#unmark = () => {
+      line.remove();
+      element.removeAttribute("aria-invalid");
+      element.removeAttribute("aria-describedby");
+      this.#unmark = () => {};
+    };
+    element.addEventListener("input", () => this.#unmark(), { once: true });
+    element.focus();
   }
 }
 

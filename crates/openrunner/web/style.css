@@ -506,6 +506,18 @@ fieldset {
   justify-self: start;
 }
 
+.settings [aria-invalid="true"] {
+  border-color: var(--bad);
+}
+
+.field-failure {
+  color: var(--bad);
+}
+
+.setting > .field-failure {
+  grid-column: -2 / -1;
+}
+
 .settings :disabled {
   opacity: 0.6;
 }

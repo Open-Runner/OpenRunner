@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- When the service refuses a value on the **Settings** page of the web interface, the reason now shows below that value. Earlier versions showed it at the end of the page, often out of sight. A refused value of a registration is found too.
+
 ## [1.6.0] - 2026-12-26
 
 ### Added
