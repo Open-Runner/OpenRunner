@@ -451,3 +451,57 @@ async fn an_identity_that_a_header_cannot_carry_is_not_sent() {
     }
     assert!(tls.server().received_requests().await.unwrap().is_empty());
 }
+
+#[test]
+fn only_a_fault_that_can_pass_is_transient() {
+    let refused = |code: &str| GiteaError::Refused {
+        url: String::new(),
+        status: StatusCode::INTERNAL_SERVER_ERROR,
+        code: code.to_owned(),
+        message: String::new(),
+    };
+    let status = |status| {
+        GiteaError::from(HttpError::Status {
+            url: String::new(),
+            status,
+            body: String::new(),
+        })
+    };
+    for error in [
+        refused("unavailable"),
+        refused("internal"),
+        status(StatusCode::BAD_GATEWAY),
+        status(StatusCode::TOO_MANY_REQUESTS),
+    ] {
+        assert!(error.is_transient(), "{error}");
+    }
+    for error in [
+        refused("unauthenticated"),
+        refused("unimplemented"),
+        refused("permission_denied"),
+        refused("invalid_argument"),
+        status(StatusCode::NOT_FOUND),
+        status(StatusCode::UNAUTHORIZED),
+        GiteaError::Unregistered { url: String::new() },
+    ] {
+        assert!(!error.is_transient(), "{error}");
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_refused_certificate_does_not_pass_but_a_server_that_is_down_does() {
+    let (tls, other) = (TlsMock::start().await, TlsMock::start().await);
+    let server = Gitea::new(&tls.url("")).unwrap();
+    // This client trusts the certificate of the other server alone.
+    let error = server
+        .ping(&other.trusting_client(), "x")
+        .await
+        .unwrap_err();
+    assert!(!error.is_transient(), "{error}");
+    let free = std::net::TcpListener::bind("127.0.0.1:0").unwrap();
+    let port = free.local_addr().unwrap().port();
+    drop(free);
+    let server = Gitea::new(&format!("https://localhost:{port}")).unwrap();
+    let error = server.ping(&tls.trusting_client(), "x").await.unwrap_err();
+    assert!(error.is_transient(), "{error}");
+}

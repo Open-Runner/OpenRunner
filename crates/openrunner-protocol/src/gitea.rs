@@ -46,6 +46,14 @@ const CAPABILITIES_HEADER: &str = "x-gitea-actions-capabilities";
 /// registration. It comes with status 500 and the code `unknown`.
 const UNREGISTERED: &str = "unregistered runner";
 
+/// The codes of a refusal that the same call gets again.
+const LASTING: [&str; 4] = [
+    "unauthenticated",
+    "unimplemented",
+    "permission_denied",
+    "invalid_argument",
+];
+
 #[derive(Debug, thiserror::Error)]
 pub enum GiteaError {
     /// The address is not quoted, because it can hold a password.
@@ -78,6 +86,26 @@ pub enum GiteaError {
     Header(&'static str),
     #[error("the request to {url} cannot be written as JSON")]
     Request { url: String },
+}
+
+impl GiteaError {
+    /// Whether the same call can work later without a change here: the server
+    /// could not be reached or has a fault of its own.
+    #[must_use]
+    pub fn is_transient(&self) -> bool {
+        match self {
+            Self::Http(HttpError::Status { status, .. }) => {
+                status.is_server_error()
+                    || matches!(
+                        *status,
+                        StatusCode::REQUEST_TIMEOUT | StatusCode::TOO_MANY_REQUESTS
+                    )
+            }
+            Self::Http(error) => error.is_unreachable(),
+            Self::Refused { code, .. } => !LASTING.contains(&code.as_str()),
+            _ => false,
+        }
+    }
 }
 
 /// The identity of a registration, sent with every call but

@@ -104,6 +104,7 @@ fn a_file_without_a_needed_value_is_refused_without_quoting_the_token() {
         ("token", json!("")),
         ("token", Value::Null),
         ("labels", json!(PLANTED)),
+        ("labels", json!([format!("{PLANTED}:docker://")])),
     ] {
         let mut file = file();
         file[key] = value;

@@ -1222,7 +1222,7 @@ fn to_serve(
     Ok(jit::decode_with_store(value).map(|(registration, store)| {
         vec![Served {
             name: registration.settings.agent_name.clone(),
-            registration: Ok(registration),
+            registration: Ok(registration.into()),
             store,
         }]
     }))

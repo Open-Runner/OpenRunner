@@ -103,6 +103,41 @@ pub enum HttpError {
     TooLarge { url: String, limit: usize },
 }
 
+impl HttpError {
+    /// Whether no answer came, for a reason that can pass. A certificate that
+    /// is refused does not become good.
+    #[must_use]
+    pub fn is_unreachable(&self) -> bool {
+        matches!(self, Self::Transport { source, .. } if !is_refused_tls(source))
+    }
+}
+
+/// Whether `error` comes from the TLS settings of one of the two sides.
+fn is_refused_tls(error: &reqwest::Error) -> bool {
+    let mut next = std::error::Error::source(error);
+    while let Some(cause) = next {
+        if cause.is::<rustls::Error>() {
+            return true;
+        }
+        next = under(cause);
+    }
+    false
+}
+
+/// The error under `error`. An I/O error does not name the one that it holds
+/// as its source.
+fn under<'a>(
+    error: &'a (dyn std::error::Error + 'static),
+) -> Option<&'a (dyn std::error::Error + 'static)> {
+    let held = error
+        .downcast_ref::<std::io::Error>()
+        .and_then(std::io::Error::get_ref);
+    match held {
+        Some(held) => Some(held),
+        None => error.source(),
+    }
+}
+
 /// `error` and each error under it. reqwest's own text is only "error
 /// sending request"; the reason, such as a refused certificate or proxy, is
 /// in the errors under it.

@@ -83,6 +83,13 @@ pub fn defaults(image: &str) -> Vec<String> {
         .collect()
 }
 
+/// The names of `labels`, which were checked before.
+#[must_use]
+pub fn names(labels: &[String]) -> Vec<String> {
+    let parsed = labels.iter().filter_map(|label| parse(label).ok());
+    parsed.map(|label| label.name).collect()
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

@@ -10,6 +10,7 @@ use openrunner_protocol::github::Secret;
 use serde::{Deserialize, Serialize};
 
 use crate::files;
+use crate::gitea_labels;
 use crate::registration::{RUNNER_FILE, RegistrationError, invalid, json_error};
 
 pub const GITEA_FILE: &str = ".gitea";
@@ -163,6 +164,13 @@ fn check(file: &File) -> Result<(), &'static str> {
     }
     if file.id <= 0 {
         return Err("id is missing");
+    }
+    if file
+        .labels
+        .iter()
+        .any(|label| gitea_labels::parse(label).is_err())
+    {
+        return Err("labels holds one that cannot be used");
     }
     let texts = [
         (&file.name, "name is missing"),

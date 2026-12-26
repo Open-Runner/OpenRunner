@@ -150,7 +150,12 @@ fn a_jit_config_is_served_alone_and_the_store_is_not_read() {
     let served = to_serve(Some(&value), &store).unwrap().unwrap();
     assert_eq!(served.len(), 1);
     assert_eq!(served[0].name, "example-runner");
-    let registration = served[0].registration.as_ref().unwrap();
+    let registration = served[0]
+        .registration
+        .as_ref()
+        .unwrap()
+        .on_github()
+        .unwrap();
     assert!(registration.settings.options.ephemeral);
 }
 

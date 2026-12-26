@@ -23,6 +23,7 @@ use crate::auto_update::turned_on;
 use crate::command::Terminal;
 use crate::config::LogLevel;
 use crate::files::{self, Access, FileError};
+use crate::gitea_registration;
 use crate::github_app::AppStore;
 use crate::manage::Manager;
 use crate::operation::{OperationError, Outcome, State};
@@ -564,11 +565,16 @@ impl<W: Work> AppSync<W> {
     }
 
     fn local_of(&self, name: String) -> Local {
-        let settings = RegistrationDir::new(self.store.dir(&name)).load_settings();
-        let known = settings.ok().and_then(|settings| {
-            let id = settings.agent_id;
-            settings.github_url.map(|url| (url, id))
-        });
+        let dir = self.store.dir(&name);
+        let known = if matches!(gitea_registration::is_in(&dir), Ok(true)) {
+            // Its address is on another server, so no repository of the App
+            // has it.
+            let registration = gitea_registration::load(&dir).ok();
+            registration.map(|it| (it.url(), it.id.unsigned_abs()))
+        } else {
+            let settings = RegistrationDir::new(dir).load_settings().ok();
+            settings.and_then(|it| Some((it.github_url?, it.agent_id)))
+        };
         Local { name, known }
     }
 

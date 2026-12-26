@@ -18,8 +18,8 @@ use crate::dispatch::Dispatcher;
 use crate::job::{self, Next, Stop};
 use crate::listener::{Ended, Listener, Output};
 use crate::live::Live;
-use crate::registration::{Registration, RegistrationDir, RegistrationError};
-use crate::registrations::Registrations;
+use crate::registration::RegistrationError;
+use crate::registrations::{AnyRegistration, Registrations};
 use crate::remove::delete_local_config;
 use crate::retries::AcquireThrottle;
 use crate::service_log::{JobEvent, Source};
@@ -102,7 +102,7 @@ impl Exit {
 /// others are served.
 pub struct Served {
     pub name: String,
-    pub registration: Result<Registration, RegistrationError>,
+    pub registration: Result<AnyRegistration, RegistrationError>,
     /// Where its files live: a directory, or memory for a JIT config.
     pub store: ConfigStore,
 }
@@ -115,16 +115,15 @@ impl Served {
         let dir = store.dir(&name);
         Self {
             name,
-            registration: RegistrationDir::new(&dir).load(),
+            registration: AnyRegistration::load(&dir),
             store: ConfigStore::Dir(dir),
         }
     }
 
-    /// Its address on GitHub; none when it cannot be read or has none.
+    /// The address it belongs to; none when it cannot be read or has none.
     #[must_use]
     pub fn url(&self) -> Option<String> {
-        let settings = &self.registration.as_ref().ok()?.settings;
-        settings.github_url.clone().filter(|url| !url.is_empty())
+        self.registration.as_ref().ok()?.url()
     }
 }
 
@@ -226,7 +225,7 @@ pub(crate) fn refuse<O: Output>(output: &mut O, reason: &str) -> u8 {
 
 /// How a listening ended without a stop of the listener.
 #[derive(Debug, PartialEq, Eq)]
-enum Listened {
+pub(crate) enum Listened {
     /// `shutdown` turned true.
     Stopped,
     /// `drain` turned true and no job runs.
@@ -320,7 +319,7 @@ where
 }
 
 /// Deletes the registration files in `dir`, with a line for each file.
-fn clean_up<O: Output>(output: &mut O, dir: &Path) -> bool {
+pub(crate) fn clean_up<O: Output>(output: &mut O, dir: &Path) -> bool {
     let mut steps = Vec::new();
     let deleted = delete_local_config(dir, &mut |step| {
         steps.push(step);
@@ -560,6 +559,19 @@ async fn leaving(
         biased;
         () = turned(drain) => Listened::Drained,
         () = turned(retire) => Listened::Retired,
+    }
+}
+
+/// What `work` gives, or how `signals` ended the serving before.
+pub(crate) async fn unless_ended<T>(
+    signals: &mut Signals,
+    work: impl Future<Output = T>,
+) -> Result<T, Listened> {
+    tokio::select! {
+        biased;
+        () = turned(&mut signals.shutdown) => Err(Listened::Stopped),
+        left = leaving(&mut signals.drain, &mut signals.retire) => Err(left),
+        done = work => Ok(done),
     }
 }
 

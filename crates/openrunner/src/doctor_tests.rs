@@ -12,7 +12,10 @@ use tempfile::TempDir;
 use wiremock::ResponseTemplate;
 
 use super::*;
+use crate::gitea_registration::tests::gitea_registration;
+use crate::gitea_registration::{self, GiteaRegistration};
 use crate::listener::tests::{json_answer, mount, registration, token_answer};
+use crate::registration::RegistrationDir;
 use crate::reload::tests::answering;
 use crate::test_files::PermissionsExt;
 
@@ -444,4 +447,35 @@ async fn a_machine_without_a_registration_is_told_so() {
     let (level, text) = report.one(REGISTRATION);
     assert_eq!(level, "skipped");
     assert!(text.contains("openrunner configure"), "{text}");
+}
+
+/// Each registration on a Gitea server is asked there, and GitHub hears
+/// nothing of it.
+#[tokio::test(flavor = "current_thread")]
+async fn a_registration_on_gitea_is_checked_on_its_server() {
+    let declare = "/api/actions/runner.v1.RunnerService/Declare";
+    let unknown = json!({ "code": "unknown", "message": "rpc error: unregistered runner" });
+    for (answer, level, part) in [
+        (json_answer(200, &json!({})), "ok", "knows it"),
+        (
+            json_answer(500, &unknown),
+            "error",
+            "'openrunner remove --local --registration web' removes it here",
+        ),
+    ] {
+        let machine = Machine::new().await;
+        mount(&machine.tls, "POST", declare, answer, 100).await;
+        let dir = machine.path("data/registrations/web");
+        fs::create_dir(&dir).unwrap();
+        let registration = GiteaRegistration {
+            server_url: machine.tls.url("").trim_end_matches('/').to_owned(),
+            ..gitea_registration()
+        };
+        gitea_registration::save(&dir, &registration).unwrap();
+        let report = machine.report().await;
+        let (found, text) = report.one(REGISTRATION);
+        assert_eq!(found, level, "{text}");
+        assert!(text.contains(part) && !text.contains("GitHub"), "{text}");
+        assert!(!report.text.contains("fake-runner-token"));
+    }
 }

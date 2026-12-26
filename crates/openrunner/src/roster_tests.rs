@@ -1,9 +1,12 @@
 use std::fs;
 
 use openrunner_testkit::TlsMock;
+use serde_json::json;
 use wiremock::ResponseTemplate;
 
 use super::*;
+use crate::gitea_registration::GiteaRegistration;
+use crate::gitea_registration::tests::gitea_registration;
 use crate::job::tests::job_request;
 use crate::listener::tests::{
     RUNNER_NOT_FOUND, TEST_LIMIT, fixture_body, host, json_answer, mount, requests, session_answer,
@@ -11,7 +14,8 @@ use crate::listener::tests::{
 use crate::registration::{Registration, RegistrationDir};
 use crate::serve::tests::{
     Screen, arrivals, broker_of, fixture_body_of, held_poll, long_renew, no_wait, polls_of,
-    prefixed, run_service_with, session_of, statuses, until_polled, until_received,
+    prefixed, prefixed_registration, run_service_with, session_of, statuses, until_polled,
+    until_received,
 };
 use crate::setup::JobSettings;
 use crate::test_files::PermissionsExt;
@@ -68,7 +72,7 @@ impl Process {
     }
 
     fn add(&self, tls: &TlsMock, name: &str) {
-        self.write(name, &prefixed(tls, name).registration.unwrap());
+        self.write(name, &prefixed_registration(tls, name));
         self.changes.send(Change::Serve(name.to_owned())).unwrap();
     }
 
@@ -174,7 +178,7 @@ async fn follow_after(
 
 /// The registration `name` as the process has it at its start.
 fn started<'a>(tls: &TlsMock, name: &'a str) -> (&'a str, Registration) {
-    (name, prefixed(tls, name).registration.unwrap())
+    (name, prefixed_registration(tls, name))
 }
 
 /// A broker that gives `name` one job, which runs for a while, and then
@@ -451,7 +455,7 @@ async fn a_failed_registration_counts_until_it_is_removed() {
     let tls = TlsMock::start().await;
     for removed in [false, true] {
         broker_of(&tls, "a", held_poll()).await;
-        let mut broken = prefixed(&tls, "b").registration.unwrap();
+        let mut broken = prefixed_registration(&tls, "b");
         broken.settings.server_url_v2 = None;
         let registrations = vec![started(&tls, "a"), ("b", broken)];
         let polls = polls_of(&tls, "a").await.len();
@@ -561,7 +565,7 @@ async fn the_live_table_shows_what_each_registration_does() {
     let tls = TlsMock::start().await;
     job_for(&tls, "a").await;
     broker_of(&tls, "c", unknown()).await;
-    let mut broken = prefixed(&tls, "b").registration.unwrap();
+    let mut broken = prefixed_registration(&tls, "b");
     broken.settings.server_url_v2 = None;
     let registrations = vec![started(&tls, "a"), ("b", broken), started(&tls, "c")];
     let (exit, _) = follow(&tls, registrations, async |process| {
@@ -739,4 +743,38 @@ async fn a_registration_added_during_a_drain_is_left_to_the_new_version() {
     assert!(exit.drained);
     assert_eq!(requests(&tls, "POST", "/b/session").await.len(), 0);
     assert_eq!(requests(&tls, "POST", "/job/completejob").await.len(), 1);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_registration_on_gitea_runs_beside_the_ones_on_github() {
+    let tls = TlsMock::start().await;
+    let declare = "/api/actions/runner.v1.RunnerService/Declare";
+    mount(&tls, "POST", declare, json_answer(200, &json!({})), 1).await;
+    broker_of(&tls, "a", held_poll()).await;
+    let (exit, process) = follow(&tls, vec![started(&tls, "a")], async |process| {
+        until_polled(&tls, &["a"], 1).await;
+        let staging = process.store.prepare("g", false).unwrap();
+        let registration = GiteaRegistration {
+            server_url: tls.url("").trim_end_matches('/').to_owned(),
+            ..gitea_registration()
+        };
+        staging.commit_gitea(&registration).unwrap();
+        process.changes.send(Change::Serve("g".to_owned())).unwrap();
+        while process.shown("[g] Connected to") == 0 {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+        assert_eq!(
+            process.seen(),
+            [
+                ("a".to_owned(), Link::Connected, false),
+                ("g".to_owned(), Link::Connected, false),
+            ]
+        );
+        let seen = process.live.registrations();
+        assert_eq!(seen[1].url, Some(registration.url()));
+        process.shutdown.send_replace(true);
+    })
+    .await;
+    assert_eq!(exit, Exit::with(SUCCESS));
+    assert_eq!(process.shown("error"), 0);
 }

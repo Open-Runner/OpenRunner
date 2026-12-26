@@ -16,6 +16,7 @@ use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, ResponseTemplate, Times};
 
 use super::*;
+use crate::gitea_registration::tests::gitea_registration;
 use crate::github_app::tests::connect_example;
 use crate::password::tests::Console;
 use crate::test_files::{PermissionsExt, mode, set_mode};
@@ -544,6 +545,23 @@ async fn a_closed_registration_whose_directory_stays_is_told_and_stops_new_ones(
          cannot be read.",
     ];
     assert_eq!(machine.warnings(), lines);
+}
+
+/// A registration on a Gitea server is no repository of the App: it stops no
+/// new registration and is never closed, even with the name of one that the
+/// App opened.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_registration_on_gitea_is_left_alone() {
+    let machine = Machine::new(&[Ok(Some(vec![REPO_A]))]);
+    let name = "example-host-repo-b";
+    let staging = machine.fake.store.prepare(name, false).unwrap();
+    let dir = staging.commit_gitea(&gitea_registration()).unwrap();
+    machine.marks().write(&[mark(name, REPO_B, 7)]).unwrap();
+    machine.look().await.unwrap();
+    assert_eq!(*machine.fake.added.borrow(), ["example-host-repo-a"]);
+    assert_eq!(*machine.fake.closed.borrow(), Vec::<String>::new());
+    assert!(dir.join(".gitea").exists());
+    assert_eq!(machine.warnings(), Vec::<String>::new());
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]

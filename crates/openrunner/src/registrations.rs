@@ -27,6 +27,53 @@ const DIR_MODE: u32 = 0o700;
 const NEW_SUFFIX: &str = ".new";
 const OLD_SUFFIX: &str = ".old";
 
+/// A registration of any kind of server.
+pub enum AnyRegistration {
+    GitHub(Box<Registration>),
+    Gitea(Box<GiteaRegistration>),
+}
+
+impl From<Registration> for AnyRegistration {
+    fn from(registration: Registration) -> Self {
+        Self::GitHub(Box::new(registration))
+    }
+}
+
+impl AnyRegistration {
+    /// Reads the registration in `dir`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when it cannot be read and when `dir` holds both kinds.
+    pub fn load(dir: &Path) -> Result<Self, RegistrationError> {
+        if gitea_registration::is_in(dir)? {
+            return Ok(Self::Gitea(Box::new(gitea_registration::load(dir)?)));
+        }
+        Ok(RegistrationDir::new(dir).load()?.into())
+    }
+
+    /// The registration when it is on GitHub.
+    #[must_use]
+    pub fn on_github(&self) -> Option<&Registration> {
+        match self {
+            Self::GitHub(registration) => Some(registration),
+            Self::Gitea(_) => None,
+        }
+    }
+
+    /// The address it belongs to, if it is known.
+    #[must_use]
+    pub fn url(&self) -> Option<String> {
+        match self {
+            Self::GitHub(registration) => {
+                let url = registration.settings.github_url.clone();
+                url.filter(|url| !url.is_empty())
+            }
+            Self::Gitea(registration) => Some(registration.url()),
+        }
+    }
+}
+
 #[derive(Debug, thiserror::Error)]
 pub enum StoreError {
     #[error(

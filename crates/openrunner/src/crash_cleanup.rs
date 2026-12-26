@@ -19,7 +19,7 @@ use openrunner_worker::which;
 use crate::cache_store;
 use crate::command::Terminal;
 use crate::config::{ExecutionPolicy, KeepWorkspace, LogLevel};
-use crate::registrations;
+use crate::registrations::{self, AnyRegistration};
 use crate::serve::Served;
 use crate::setup::JobSettings;
 
@@ -256,7 +256,12 @@ fn registration_targets(
 ) -> Vec<CleanupTarget> {
     let mut targets = Vec::new();
     for entry in served {
-        let Ok(reg) = &entry.registration else {
+        let Some(reg) = entry
+            .registration
+            .as_ref()
+            .ok()
+            .and_then(AnyRegistration::on_github)
+        else {
             continue;
         };
         let Ok(runner_text) = entry.store.original_text(ConfigType::Runner) else {
@@ -390,7 +395,7 @@ mod tests {
         assert!(registration.is_ok(), "{registration:?}");
         Served {
             name: name.to_owned(),
-            registration,
+            registration: registration.map(Into::into),
             store: ConfigStore::Dir(dir),
         }
     }

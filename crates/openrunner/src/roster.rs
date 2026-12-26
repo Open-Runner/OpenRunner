@@ -20,10 +20,13 @@ use tokio::time::Instant;
 
 use crate::command::Terminal;
 use crate::config::LogLevel;
+use crate::config_store::ConfigStore;
 use crate::crash_cleanup;
-use crate::listener::{Host, Listener, Output};
+use crate::gitea_serve::GiteaRunner;
+use crate::listener::{Host, Listener, Output, SetupError};
 use crate::live::{Link, Live};
-use crate::registrations::Registrations;
+use crate::registration::Registration;
+use crate::registrations::{AnyRegistration, Registrations};
 use crate::serve::{
     Exit, Named, SUCCESS, Served, Signals, TERMINATED_ERROR, refuse, serve, turned,
 };
@@ -76,28 +79,48 @@ where
             return Exit::with(refuse(&mut output, &error.to_string()));
         }
         let dir = served.store.dir().map(Path::to_path_buf);
-        let listener = served
-            .registration
-            .map_err(|error| error.to_string())
-            .and_then(|registration| {
-                Listener::new(
+        let reason = match (served.registration, &dir) {
+            (Ok(AnyRegistration::GitHub(registration)), _) => {
+                match self.listener(&registration, served.store, output.clone()) {
+                    Ok(listener) => return Box::pin(serve(listener, signals)).await,
+                    Err(error) => error.to_string(),
+                }
+            }
+            (Ok(AnyRegistration::Gitea(registration)), Some(dir)) => {
+                let runner = GiteaRunner::new(
                     self.client.clone(),
-                    self.policy,
-                    &registration,
-                    served.store,
-                    self.host.clone(),
-                    output.clone(),
+                    *registration,
+                    (served.name, dir.clone()),
+                    Rc::clone(&self.host.jobs.get().live),
+                    output,
                     self.pause,
-                )
-                .map_err(|error| error.to_string())
-            });
-        match listener {
-            Ok(listener) => Box::pin(serve(listener, signals)).await,
-            Err(reason) => Exit {
-                removed: dir.is_some_and(|dir| matches!(dir.try_exists(), Ok(false))),
-                ..Exit::with(refuse(&mut output, &reason))
-            },
+                );
+                return Box::pin(runner.serve(signals)).await;
+            }
+            (Ok(AnyRegistration::Gitea(_)), None) => "it has no directory".to_owned(),
+            (Err(error), _) => error.to_string(),
+        };
+        Exit {
+            removed: dir.is_some_and(|dir| matches!(dir.try_exists(), Ok(false))),
+            ..Exit::with(refuse(&mut output, &reason))
         }
+    }
+
+    fn listener(
+        &self,
+        registration: &Registration,
+        store: ConfigStore,
+        output: Named<T>,
+    ) -> Result<Listener<Named<T>, P>, SetupError> {
+        Listener::new(
+            self.client.clone(),
+            self.policy,
+            registration,
+            store,
+            self.host.clone(),
+            output,
+            self.pause,
+        )
     }
 
     /// The lines of the registration `name`.

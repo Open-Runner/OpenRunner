@@ -1561,7 +1561,7 @@ async fn one_broken_registration_fails_the_process_and_the_others_run_on() {
     let served = vec![
         Served {
             name: "first".to_owned(),
-            registration: Ok(broken),
+            registration: Ok(broken.into()),
             store: no_files(),
         },
         Served {
@@ -1571,7 +1571,7 @@ async fn one_broken_registration_fails_the_process_and_the_others_run_on() {
         },
         Served {
             name: "third".to_owned(),
-            registration: Ok(registration(&tls, false)),
+            registration: Ok(registration(&tls, false).into()),
             store: no_files(),
         },
     ];
@@ -1596,15 +1596,20 @@ const NAMES: [&str; 3] = ["a", "b", "c"];
 /// The registration `name`, whose broker and token service are under
 /// `/{name}/` on `tls`.
 pub(crate) fn prefixed(tls: &TlsMock, name: &str) -> Served {
+    Served {
+        name: name.to_owned(),
+        registration: Ok(prefixed_registration(tls, name).into()),
+        store: no_files(),
+    }
+}
+
+/// The registration of [`prefixed`].
+pub(crate) fn prefixed_registration(tls: &TlsMock, name: &str) -> Registration {
     let mut registration = registration(tls, false);
     registration.settings.agent_name = name.to_owned();
     registration.settings.server_url_v2 = Some(tls.url(&format!("/{name}/")));
     registration.credentials.authorization_url = tls.url(&format!("/{name}/token"));
-    Served {
-        name: name.to_owned(),
-        registration: Ok(registration),
-        store: no_files(),
-    }
+    registration
 }
 
 /// The session id the broker of `name` hands out; `name` is one hex digit.

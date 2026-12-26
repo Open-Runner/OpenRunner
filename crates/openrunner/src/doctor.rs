@@ -1,6 +1,8 @@
 //! `openrunner doctor`: looks for what keeps this installation from running
 //! jobs. It changes nothing: it reads files, asks the running service, the
-//! docker engine and GitHub, and forgets the tokens it gets.
+//! docker engine and the servers of the registrations, and forgets the
+//! tokens it gets. A Gitea server gets the version and the labels that the
+//! service sends it too.
 
 use std::collections::BTreeSet;
 use std::fs;
@@ -9,6 +11,7 @@ use std::path::Path;
 use std::sync::Arc;
 use std::time::Duration;
 
+use openrunner_protocol::gitea::GiteaError;
 use openrunner_protocol::http::HttpError;
 use openrunner_protocol::key::RunnerKey;
 use openrunner_worker::engine::{check_version, server_line};
@@ -22,10 +25,11 @@ use tokio::time::timeout;
 use crate::app::{load_config, lookup};
 use crate::command::Terminal;
 use crate::config::{Config, ExecutionPolicy};
+use crate::gitea_serve::declare;
 use crate::list::{NONE, columns};
 use crate::listener::{CallError, SetupError, request_token};
-use crate::registration::{Registration, RegistrationDir, RegistrationError};
-use crate::registrations::{Registrations, StoreError};
+use crate::registration::{Registration, RegistrationError};
+use crate::registrations::{AnyRegistration, Registrations, StoreError};
 use crate::reload::{self, Request, RequestError};
 use crate::restart::{StartError, check_data_dir, check_start};
 
@@ -167,7 +171,7 @@ fn no_answer(asked: &str, limit: Duration) -> String {
 }
 
 /// A registration on disk by its name.
-type Loaded = (String, Result<Registration, RegistrationError>);
+type Loaded = (String, Result<AnyRegistration, RegistrationError>);
 
 pub struct Doctor<'a> {
     pub config_path: &'a Path,
@@ -321,7 +325,7 @@ impl Doctor<'_> {
         ended(CONNECTION, tasks).await
     }
 
-    /// Whether GitHub knows each of `loaded`.
+    /// Whether the server of each of `loaded` knows it.
     async fn registrations(&self, loaded: Vec<Loaded>) -> Vec<Finding> {
         if loaded.is_empty() {
             return vec![Finding::new(Level::Skipped, REGISTRATION, NONE.trim_end())];
@@ -331,11 +335,12 @@ impl Doctor<'_> {
             .map(|(name, registration)| {
                 let client = self.client.clone();
                 let limit = self.limit;
-                let late = no_answer("GitHub", limit);
                 tokio::spawn(async move {
-                    let known = timeout(limit, authenticate(&client, &name, registration));
+                    let server = server_of(&registration);
+                    let late = no_answer(&server, limit);
+                    let known = timeout(limit, check(&client, &name, registration));
                     match known.await.unwrap_or(Err(late)) {
-                        Ok(()) => Ok(format!("{name}: GitHub knows it")),
+                        Ok(()) => Ok(format!("{name}: {server} knows it")),
                         Err(reason) => Err(format!("{name}: {reason}")),
                     }
                 })
@@ -387,7 +392,7 @@ async fn service(data_dir: &Path) -> (Finding, bool) {
 
 fn load(store: &Registrations) -> Result<Vec<Loaded>, StoreError> {
     let load = |name: String| {
-        let registration = RegistrationDir::new(store.dir(&name)).load();
+        let registration = AnyRegistration::load(&store.dir(&name));
         (name, registration)
     };
     Ok(store.names()?.into_iter().map(load).collect())
@@ -407,6 +412,7 @@ fn policies(config: &Config, loaded: &[Loaded]) -> Vec<ExecutionPolicy> {
 fn brokers(loaded: &[Loaded]) -> BTreeSet<String> {
     let readable = loaded.iter().filter_map(|(_, loaded)| loaded.as_ref().ok());
     readable
+        .filter_map(AnyRegistration::on_github)
         .filter_map(|registration| registration.settings.server_url_v2.as_deref())
         .filter_map(|url| Url::parse(url).ok()?.join(BROKER_HEALTH).ok())
         .map(String::from)
@@ -448,13 +454,45 @@ async fn reach(
     Ok(url)
 }
 
+/// The server of `registration` as a finding names it.
+fn server_of(registration: &Result<AnyRegistration, RegistrationError>) -> String {
+    match registration {
+        Ok(AnyRegistration::Gitea(registration)) => registration.server_url.clone(),
+        _ => "GitHub".to_owned(),
+    }
+}
+
+/// Whether its server knows the registration `name`.
+async fn check(
+    client: &Client,
+    name: &str,
+    registration: Result<AnyRegistration, RegistrationError>,
+) -> Result<(), String> {
+    match registration.map_err(|error| error.to_string())? {
+        AnyRegistration::GitHub(registration) => authenticate(client, name, *registration).await,
+        AnyRegistration::Gitea(registration) => {
+            let asked = declare(client, &registration).await;
+            asked.map_err(|error| match error {
+                GiteaError::Unregistered { .. } => gone(&registration.server_url, name),
+                error => error.to_string(),
+            })
+        }
+    }
+}
+
+/// The server `server` no longer has the registration `name`.
+fn gone(server: &str, name: &str) -> String {
+    format!(
+        "{server} no longer has it; 'openrunner remove --local --registration {name}' removes it here"
+    )
+}
+
 /// Asks GitHub for an access token of the registration `name` and drops it.
 async fn authenticate(
     client: &Client,
     name: &str,
-    registration: Result<Registration, RegistrationError>,
+    registration: Registration,
 ) -> Result<(), String> {
-    let registration = registration.map_err(|error| error.to_string())?;
     let broker = registration.settings.server_url_v2.as_deref();
     if broker.is_none_or(str::is_empty) {
         return Err(SetupError::NoBroker.to_string());
@@ -468,9 +506,7 @@ async fn authenticate(
 /// Why GitHub gave no token for the registration `name`.
 fn refused(name: &str, error: &CallError) -> String {
     match error {
-        CallError::Token(token) if token.is_invalid_client() => format!(
-            "GitHub no longer has it; 'openrunner remove --local --registration {name}' removes it here"
-        ),
+        CallError::Token(token) if token.is_invalid_client() => gone("GitHub", name),
         CallError::Token(token) if token.is_clock_skew() => {
             format!("the clock of this machine is wrong: {token}")
         }

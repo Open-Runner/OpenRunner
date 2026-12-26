@@ -203,7 +203,7 @@ impl<T: Terminal> ConfigureGitea<T> {
             name: &new.name,
             token: &new.token,
             version: env!("CARGO_PKG_VERSION"),
-            labels: &names(&new.labels),
+            labels: &gitea_labels::names(&new.labels),
             ephemeral: self.command.ephemeral(),
         };
         Ok(site.server.register(&self.client, &new).await?)
@@ -256,14 +256,6 @@ impl<T: Terminal> ConfigureGitea<T> {
             replaced.url()
         ))
     }
-}
-
-/// The names of checked `labels`.
-fn names(labels: &[String]) -> Vec<String> {
-    let parsed = labels
-        .iter()
-        .filter_map(|label| gitea_labels::parse(label).ok());
-    parsed.map(|label| label.name).collect()
 }
 
 /// `error`, after the staging directory is removed.
