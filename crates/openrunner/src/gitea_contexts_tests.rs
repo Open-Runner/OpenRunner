@@ -425,6 +425,33 @@ fn a_job_of_a_forgejo_server_has_the_names_of_that_server() {
     assert!(!read(&of_forgejo, "toJSON(github)").contains("fake-runtime-token"));
 }
 
+/// A workflow for Forgejo finds the token of the job in its variables, unless
+/// it gives them a value of its own.
+#[test]
+fn only_the_steps_of_a_forgejo_job_get_its_token() {
+    let env_of = |body: &JobBody| {
+        let mut contexts = JobContexts::from_message(body).unwrap();
+        crate::setup::evaluate_job_env(body, &mut contexts, None).unwrap()
+    };
+    let tokens = |env: &[(String, String)]| {
+        ["FORGEJO_TOKEN", "GITHUB_TOKEN"].map(|name| {
+            let found = env.iter().find(|(key, _)| key == name);
+            found.map(|(_, value)| value.clone())
+        })
+    };
+    let given = Some("fake-GITEA_TOKEN".to_owned());
+    let plain = task("jobs: {a: {steps: []}}", json!({"event_name": "push"}));
+    let body_of = forgejo(&plain);
+    assert_eq!(tokens(&env_of(&body_of)), [given.clone(), given.clone()]);
+    // The body is not a place where the token can be read.
+    assert!(!format!("{:?}", body_of.environment_variables).contains("fake-GITEA_TOKEN"));
+    assert_eq!(tokens(&env_of(&body(&plain))), [None, None]);
+    let own = "env: {GITHUB_TOKEN: flow}\njobs: {a: {env: {FORGEJO_TOKEN: mine}, steps: []}}";
+    let own = task(own, json!({"event_name": "push"}));
+    let expected = ["mine", "flow"].map(|text| Some(text.to_owned()));
+    assert_eq!(tokens(&env_of(&forgejo(&own))), expected);
+}
+
 /// The server writes what the caller gives as the default of the input.
 #[test]
 fn a_workflow_that_a_forgejo_server_calls_has_typed_inputs() {

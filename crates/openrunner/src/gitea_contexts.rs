@@ -92,6 +92,10 @@ pub fn job_of(
     .into();
     body.variables = variables(task, server_type);
     body.endpoints = vec![connection(task, server_type, server_url)];
+    if server_type == ServerType::Forgejo {
+        // The first ones, so that the workflow can give them another value.
+        body.environment_variables.insert(0, token_variables());
+    }
     body.environment_variables
         .push(marks(&task.context, server_type));
     Ok(job)
@@ -392,6 +396,19 @@ fn connection(task: &Task, server_type: ServerType, server_url: &str) -> Endpoin
         parameters,
         data,
     }
+}
+
+/// The variables that have the token of the job. They name its place, so the
+/// token itself is not in the body a second time.
+fn token_variables() -> Token {
+    let variables = ["FORGEJO_TOKEN", "GITHUB_TOKEN"].map(|name| {
+        let place = TokenValue::Expression("github.token".to_owned());
+        (
+            Token::new(TokenValue::String(name.to_owned())),
+            Token::new(place),
+        )
+    });
+    Token::new(TokenValue::Mapping(variables.into()))
 }
 
 /// The variables by which a workflow finds out where it runs; they win over
