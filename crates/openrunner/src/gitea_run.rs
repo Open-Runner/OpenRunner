@@ -36,7 +36,7 @@ use crate::job::{
 };
 use crate::listener::Output;
 use crate::service_log::JobEvent;
-use crate::setup::{self, CACHE_MODE, Failures, JobNames, JobSettings, Ran, Reached, SetupError};
+use crate::setup::{self, CACHE_MODE, Failures, JobNames, Ran, Reached, SetupError};
 
 /// The time that the steps after a cancellation have, such as those with
 /// `always()`.
@@ -138,7 +138,7 @@ pub async fn run<O: Output>(
         &mut failures,
     ));
     let ended = ended.await;
-    failures.extend(end_cache_use(&mut inputs));
+    failures.extend(setup::cache_failures(&inputs.settings));
     let outcome = Outcome::Completed(ended.conclusion);
     guard.finish(job::metric_result(outcome));
     started?;
@@ -224,18 +224,6 @@ async fn begin_cache_use<O>(
         Err(reason) => Err(reason),
     };
     setup::use_lease(inputs, opened)
-}
-
-/// Ends the use of the local cache server with the job; returns what failed
-/// there.
-fn end_cache_use<O>(inputs: &mut JobInputs<O>) -> Failures {
-    let failures = setup::cache_failures(&inputs.settings);
-    if inputs.settings.cache_server.lease.is_some() {
-        let mut settings = JobSettings::clone(&inputs.settings);
-        settings.cache_server.lease = None;
-        inputs.settings = Rc::new(settings);
-    }
-    failures
 }
 
 /// Whether `job` runs, and how long it may take.

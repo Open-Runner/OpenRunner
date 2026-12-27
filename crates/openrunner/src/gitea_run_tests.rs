@@ -14,11 +14,10 @@ use wiremock::matchers::any;
 use wiremock::{Mock, Request, Respond, ResponseTemplate};
 
 use super::*;
-use crate::cache_server::CacheServer;
-use crate::cache_server::tests::users;
 use crate::config::ExecutionPolicy;
 use crate::history::{History, Limits};
 use crate::listener::tests::{Lines, TEST_LIMIT, bearer};
+use crate::setup::JobSettings;
 use crate::setup::tests::{entries, settings};
 use crate::test_files::{host_env, install_node};
 
@@ -490,6 +489,9 @@ async fn a_shutdown_shortens_the_time_of_a_cancelled_job() {
 #[tokio::test(flavor = "current_thread")]
 #[cfg(unix)]
 async fn a_job_uses_the_local_cache_server_until_it_ends() {
+    use crate::cache_server::CacheServer;
+    use crate::cache_server::tests::users;
+
     let run = async {
         for (is_on, is_used) in [(None, true), (Some(true), true), (Some(false), false)] {
             let mut bench = Bench::new().await;
