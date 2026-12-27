@@ -10,7 +10,7 @@ use std::time::{Duration, SystemTime};
 
 use base64::Engine as _;
 use base64::engine::general_purpose::{STANDARD as BASE64, URL_SAFE_NO_PAD as BASE64_URL};
-use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
+use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue, LOCATION};
 use reqwest::{Client, StatusCode, Url};
 use serde::de::{DeserializeOwned, Error as _};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
@@ -75,6 +75,9 @@ pub enum GiteaError {
     /// deleted there.
     #[error("{url} does not know this registration")]
     Unregistered { url: String },
+    /// A redirect is never followed, because the request carries a token.
+    #[error("{url} leads to {to}; register with the address that the server has now")]
+    Moved { url: String, to: String },
     #[error("{url} answered {status} ({code}): {message}")]
     Refused {
         url: String,
@@ -479,9 +482,25 @@ impl Gitea {
     /// Refuses an address that is not `https`, and one with a login, a query
     /// or a fragment.
     pub fn new(address: &str) -> Result<Self, GiteaError> {
+        Self::reached(address, false)
+    }
+
+    /// The same for a server that may be asked without encryption when
+    /// `allow_http` is set.
+    ///
+    /// # Errors
+    ///
+    /// Refuses what [`Gitea::new`] refuses, except such an `http` address.
+    pub fn reached(address: &str, allow_http: bool) -> Result<Self, GiteaError> {
         let mut base = Url::parse(address).map_err(|_| GiteaError::Address("it is not a URL"))?;
-        if base.scheme() != "https" {
-            return Err(GiteaError::Address("it is not an https URL"));
+        match base.scheme() {
+            "https" => {}
+            "http" if allow_http => {}
+            "http" => {
+                let reason = "it is not encrypted, which only --allow-http permits";
+                return Err(GiteaError::Address(reason));
+            }
+            _ => return Err(GiteaError::Address("it is not an https URL")),
         }
         if !base.username().is_empty() || base.password().is_some() {
             return Err(GiteaError::Address("it holds a login"));
@@ -677,6 +696,7 @@ impl Gitea {
         if status.is_success() {
             return Ok(());
         }
+        refuse_redirect(&url, status, response.headers())?;
         let body = http::body_within(response, &url, MAX_BODY_BYTES).await?;
         let body = String::from_utf8_lossy(&body).into_owned();
         Err(HttpError::Status { url, status, body }.into())
@@ -732,6 +752,7 @@ impl Gitea {
             })?;
         let status = response.status();
         let headers = response.headers().clone();
+        refuse_redirect(&url, status, &headers)?;
         let body = http::body_within(response, &url, call.limit).await?;
         if status != StatusCode::OK {
             return Err(refusal(url, status, &body));
@@ -743,6 +764,36 @@ impl Gitea {
         })?;
         Ok((answer, headers))
     }
+}
+
+/// The most characters of an address from an answer that are shown.
+const MAX_SHOWN: usize = 200;
+
+/// Fails when the answer of `url` leads to another address. The error names
+/// the address of that server without the path of the call.
+pub(crate) fn refuse_redirect(
+    url: &str,
+    status: StatusCode,
+    headers: &HeaderMap,
+) -> Result<(), GiteaError> {
+    let location = headers.get(LOCATION).filter(|_| status.is_redirection());
+    let Some(location) = location else {
+        return Ok(());
+    };
+    let to =
+        Url::parse(url).and_then(|url| url.join(&String::from_utf8_lossy(location.as_bytes())));
+    let to = to.map_or_else(|_| "an address that is no URL".to_owned(), |to| shown(&to));
+    let url = url.to_owned();
+    Err(GiteaError::Moved { url, to })
+}
+
+/// `address` as far as it names a server: a login and a query can be secret.
+fn shown(address: &Url) -> String {
+    let path = address.path();
+    let end = path.find("/api/").unwrap_or(path.len());
+    let origin = address.origin().ascii_serialization();
+    let text = format!("{origin}{}", path[..end].trim_end_matches('/'));
+    text.chars().take(MAX_SHOWN).collect()
 }
 
 fn identity_headers(identity: &Identity) -> Result<HeaderMap, GiteaError> {

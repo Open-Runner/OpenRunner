@@ -8,6 +8,7 @@ use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
+use openrunner_protocol::gitea_access::Access;
 use openrunner_testkit::TlsMock;
 use serde_json::{Value, json};
 use wiremock::matchers::{body_json, header, method, path, query_param};
@@ -123,6 +124,7 @@ fn remover(
             .trusting(openrunner_protocol::http::client_builder())
             .build()
             .unwrap(),
+        connector: Connector::default(),
         store: Registrations::new(data),
         policy: openrunner_protocol::vss::CONNECTION,
         pause: no_pause,
@@ -485,6 +487,28 @@ async fn a_registration_on_gitea_is_deleted_there_then_here() {
     assert_eq!(calls(&tls).await, [format!("DELETE {GITEA_DELETE}")]);
     assert!(!dir.exists());
     assert!(!console.output().contains("access-value"));
+}
+
+/// The client of the command reaches only encrypted servers.
+#[tokio::test(flavor = "current_thread")]
+async fn a_registration_is_deleted_on_a_server_as_it_permits() {
+    let tls = TlsMock::start().await;
+    mount(&tls, "DELETE", GITEA_DELETE, ResponseTemplate::new(204)).await;
+    let data = tempfile::tempdir().unwrap();
+    let registration = GiteaRegistration {
+        server_url: tls.server().uri(),
+        access: Access {
+            allow_http: true,
+            roots: None,
+        },
+        ..gitea_registration()
+    };
+    let staging = Registrations::new(data.path()).prepare("plain", false);
+    let dir = staging.unwrap().commit_gitea(&registration).unwrap();
+    let (remove, _) = remover(&tls, data.path(), &[("pat", "access-value")], &[], &[]);
+    run(remove).await.unwrap();
+    assert_eq!(calls(&tls).await, [format!("DELETE {GITEA_DELETE}")]);
+    assert!(!dir.exists());
 }
 
 #[tokio::test(flavor = "current_thread")]

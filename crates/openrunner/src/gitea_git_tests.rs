@@ -4,10 +4,14 @@
 use std::fs;
 use std::process::Command as Program;
 
+use openrunner_protocol::gitea_access::Access;
 use openrunner_worker::archive::extract_tar_gz;
 use tempfile::TempDir;
 
 use super::*;
+use crate::gitea_registration::GiteaRegistration;
+use crate::gitea_registration::tests::{gitea_registration, roots};
+use crate::own_server::OwnServer;
 use crate::setup::tests::with_docker;
 
 const SERVER: &str = "https://git.example.com";
@@ -133,7 +137,9 @@ fn the_token_is_in_the_environment_for_its_server_only() {
         name: "a/b",
         token,
     };
-    let old = [
+    let root = TempDir::new().unwrap();
+    let mut old = with_docker(root.path());
+    old.env = vec![
         ("KEPT".to_owned(), "x".to_owned()),
         ("GIT_CONFIG_PARAMETERS".to_owned(), "x".to_owned()),
     ];
@@ -150,4 +156,47 @@ fn the_token_is_in_the_environment_for_its_server_only() {
 
     let env = environment(&old, remote(None));
     assert!(env.iter().all(|(_, value)| !value.contains("Basic")));
+}
+
+/// Git itself tells which file it takes for an address.
+#[test]
+fn git_trusts_the_authorities_of_the_registration_for_its_server_only() {
+    let mut fixture = fixture();
+    let registration = GiteaRegistration {
+        server_url: SERVER.to_owned(),
+        access: Access {
+            allow_http: false,
+            roots: Some(roots()),
+        },
+        ..gitea_registration()
+    };
+    let externals = fixture.settings.externals.clone();
+    let own = OwnServer::new(reqwest::Client::new(), &registration, "web", &externals);
+    fixture.settings.own_server = Some(own.unwrap());
+    let server = Url::parse(SERVER).unwrap();
+    let remote = Remote {
+        server: &server,
+        name: "a/b",
+        token: None,
+    };
+    let env = environment(&fixture.settings, remote);
+    let file_for = |address: &str| {
+        let mut program = Program::new("git");
+        let arguments = ["config", "--get-urlmatch", "http.sslCAInfo", address];
+        program
+            .current_dir(fixture.root.path())
+            .env_clear()
+            .envs(env.clone());
+        let output = program.args(arguments).output().unwrap();
+        String::from_utf8(output.stdout).unwrap().trim().to_owned()
+    };
+    let file = file_for("https://git.example.com/a/b");
+    assert_eq!(fs::read_to_string(file).unwrap(), roots().to_pem());
+    for other in [
+        "https://git.example.com:8443/a/b",
+        "https://git.example.com.evil.example/a/b",
+        "https://github.com/a/b",
+    ] {
+        assert_eq!(file_for(other), "", "{other}");
+    }
 }

@@ -4,6 +4,9 @@ use std::io;
 use std::rc::Rc;
 
 use openrunner_protocol::gitea::Identity;
+use openrunner_protocol::gitea_access::Roots;
+use openrunner_protocol::http;
+use openrunner_protocol::proxy::Proxies;
 use openrunner_testkit::TlsMock;
 use serde_json::{Value, json};
 use wiremock::ResponseTemplate;
@@ -78,7 +81,33 @@ async fn configure_where(
     flags: &[&str],
     containers: bool,
 ) -> (Result<PathBuf, ConfigureGiteaError>, String) {
-    let (console, url) = (Console::default(), tls.url("/example/web"));
+    let way = Way {
+        url: tls.url("/example/web"),
+        client: tls.trusting_client(),
+        access: Access::default(),
+    };
+    configure_on(way, data, args, flags, containers).await
+}
+
+/// How a configure reaches its server.
+struct Way {
+    url: String,
+    client: Client,
+    access: Access,
+}
+
+async fn configure_on(
+    Way {
+        url,
+        client,
+        access,
+    }: Way,
+    data: &Path,
+    args: &[(&str, &str)],
+    flags: &[&str],
+    containers: bool,
+) -> (Result<PathBuf, ConfigureGiteaError>, String) {
+    let console = Console::default();
     let args = [("url", url.as_str()), ("name", "example-runner")]
         .iter()
         .chain(args)
@@ -88,7 +117,9 @@ async fn configure_where(
     let flags = flags.map(|flag| (*flag).to_owned());
     let configure = ConfigureGitea {
         command: CommandSettings::new(args, flags, Vec::new(), console.clone()),
-        client: tls.trusting_client(),
+        client,
+        connector: Connector::default(),
+        access,
         store: Registrations::new(data),
         default_name: "example-host".to_owned(),
         image: "example/job:full".to_owned(),
@@ -138,6 +169,7 @@ async fn a_configure_registers_and_keeps_what_the_server_gave() {
             },
             labels: labels.to_vec(),
             ephemeral: true,
+            access: Access::default(),
         }
     );
     let request = sent(&tls, REGISTER).await;
@@ -146,6 +178,54 @@ async fn a_configure_registers_and_keeps_what_the_server_gave() {
     assert_eq!(request["labels"], json!(["linux", "ubuntu"]));
     assert_eq!(request["ephemeral"], true);
     assert!(!output.contains(TOKEN) && !output.contains(RUNNER_TOKEN));
+}
+
+/// The common client reaches neither server here. A permission for http that
+/// the address does not need is not kept.
+#[tokio::test(flavor = "current_thread")]
+async fn a_server_is_reached_as_the_user_permits_and_that_is_kept() {
+    let (tls, data) = (gitea().await, tempfile::tempdir().unwrap());
+    let plain = format!("{}/example/web", tls.server().uri());
+    let roots = Roots::parse(tls.root_pem().as_bytes()).unwrap();
+    for (url, allow_http, roots, kept) in [
+        (plain, true, None, true),
+        (tls.url("/example/web"), true, Some(roots), false),
+    ] {
+        let is_plain = roots.is_none();
+        let way = Way {
+            url,
+            client: http::client(&Proxies::default(), &http::Settings::default()).unwrap(),
+            access: Access {
+                allow_http,
+                roots: roots.clone(),
+            },
+        };
+        let args = [("token", TOKEN)];
+        let (result, output) = configure_on(way, data.path(), &args, &["replace"], true).await;
+        let saved = gitea_registration::load(&result.unwrap()).unwrap();
+        let expected = Access {
+            allow_http: kept,
+            roots,
+        };
+        assert_eq!(saved.access, expected);
+        assert_eq!(output.contains("not encrypted"), is_plain, "{output}");
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_server_without_encryption_is_refused_with_the_option_that_permits_it() {
+    let (tls, data) = (gitea().await, tempfile::tempdir().unwrap());
+    let way = Way {
+        url: format!("{}/example/web", tls.server().uri()),
+        client: Client::new(),
+        access: Access::default(),
+    };
+    let args = [("token", TOKEN)];
+    let (result, _) = configure_on(way, data.path(), &args, &[], true).await;
+    let error = result.unwrap_err().to_string();
+    assert!(error.contains("--allow-http"), "{error}");
+    assert!(requests(&tls).await.is_empty());
+    assert_eq!(registrations(data.path()), Vec::<String>::new());
 }
 
 #[tokio::test(flavor = "current_thread")]

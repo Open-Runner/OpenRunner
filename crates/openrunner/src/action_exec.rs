@@ -22,6 +22,7 @@ use crate::contexts::{self, JobContexts};
 use crate::expression_log::ExpressionLog;
 use crate::go_action;
 use crate::job::Stop;
+use crate::own_server::trust_own_server;
 use crate::script::{
     ContainerExecSpec, FileRunner, Host as ScriptHost, Job as ScriptJob, Outcome, Ran as ScriptRan,
     Sink as ScriptSink, env_context, error, github_text, id_token, initialize_files,
@@ -638,6 +639,7 @@ async fn run_node_process(
     let (host, action_env) = (run.host, &mut *run.env);
     action_env.retain(|(k, _)| !k.eq_ignore_ascii_case("NODE_ICU_DATA"));
     apply_node_extra_lib_env(host.container, node_bin, action_env);
+    trust_own_server(host, action_env);
     let target_node = run.target(&node_bin.to_string_lossy());
     let target_script = run.target(&host_script.to_string_lossy());
     let mut arguments = format!("\"{}\"", target_script.replace('"', "\\\""));

@@ -10,6 +10,7 @@ pub mod config_refresh;
 mod der;
 pub mod feed;
 pub mod gitea;
+pub mod gitea_access;
 pub mod gitea_admin;
 pub mod gitea_archive;
 pub mod github;

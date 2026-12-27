@@ -76,7 +76,7 @@ async fn the_scope_is_what_follows_the_server_that_answers() {
         pings(&tls, directory).await;
         let base = tls.url("").trim_end_matches('/').to_owned();
         let address = format!("{base}{address}");
-        let site = find_site(&tls.trusting_client(), &address, "x")
+        let site = find_site(&tls.trusting_client(), &address, false, "x")
             .await
             .unwrap();
         assert_eq!(site.server_url, format!("{base}{directory}"), "{address}");
@@ -92,8 +92,42 @@ async fn a_server_that_is_no_gitea_is_refused() {
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "ok": true })))
         .mount(tls.server())
         .await;
-    let found = find_site(&tls.trusting_client(), &tls.url("/owner/repo"), "x").await;
+    let found = find_site(&tls.trusting_client(), &tls.url("/owner/repo"), false, "x").await;
     assert!(matches!(found, Err(GiteaError::Address(_))), "{found:?}");
+}
+
+/// The reader has to learn the new address, also when other places of the old
+/// one answer with a page.
+#[tokio::test(flavor = "current_thread")]
+async fn a_server_that_moved_is_named() {
+    let tls = TlsMock::start().await;
+    let ping = "/api/actions/ping.v1.PingService/Ping";
+    let moved = ResponseTemplate::new(301)
+        .insert_header("location", format!("https://new.example.com{ping}"));
+    Mock::given(path(ping))
+        .respond_with(moved)
+        .mount(tls.server())
+        .await;
+    let client = tls.trusting(crate::http::client_builder()).build().unwrap();
+    let error = find_site(&client, &tls.url("/owner/repo"), false, "x").await;
+    let error = error.unwrap_err().to_string();
+    assert!(error.contains("https://new.example.com;"), "{error}");
+
+    let moved = ResponseTemplate::new(302).insert_header("location", "https://new.example.com/");
+    let tls = TlsMock::start().await;
+    Mock::given(method("DELETE"))
+        .respond_with(moved)
+        .mount(tls.server())
+        .await;
+    let client = tls.trusting(crate::http::client_builder()).build().unwrap();
+    let pat = Secret::new(PAT.to_owned());
+    let deleted = site(&tls, Some("a/b"))
+        .delete_runner(&client, &pat, 7)
+        .await;
+    assert!(
+        matches!(deleted, Err(GiteaError::Moved { .. })),
+        "{deleted:?}"
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]

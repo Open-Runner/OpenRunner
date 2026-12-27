@@ -8,8 +8,10 @@
 use std::path::{Path, PathBuf};
 
 use openrunner_protocol::gitea::{GiteaError, NewRegistration, Registered};
+use openrunner_protocol::gitea_access::{Access, Connector};
 use openrunner_protocol::gitea_admin::{Site, find_site};
 use openrunner_protocol::github::Secret;
+use openrunner_protocol::http::HttpError;
 use reqwest::Client;
 
 use crate::command::{CommandSettings, PromptError, Terminal};
@@ -17,8 +19,13 @@ use crate::gitea_labels::{self, LabelError, Place};
 use crate::gitea_registration::{self, GiteaRegistration, ServerType};
 use crate::registrations::{Registrations, Staging, StoreError};
 
+/// Told for a registration that uses `http`.
+pub(crate) const UNENCRYPTED: &str = "The server is asked over http, so its tokens, the secrets of the jobs and their logs are not encrypted on the way.";
+
 #[derive(Debug, thiserror::Error)]
 pub enum ConfigureGiteaError {
+    #[error(transparent)]
+    Client(#[from] HttpError),
     #[error(transparent)]
     Prompt(#[from] PromptError),
     #[error(transparent)]
@@ -53,6 +60,9 @@ pub enum ConfigureGiteaError {
 pub struct ConfigureGitea<T> {
     pub command: CommandSettings<T>,
     pub client: Client,
+    pub connector: Connector,
+    /// What is permitted for the way to the server.
+    pub access: Access,
     pub store: Registrations,
     /// The name that is offered: the one of the machine.
     pub default_name: String,
@@ -122,9 +132,16 @@ impl<T: Terminal> ConfigureGitea<T> {
 
     /// The server that the address leads to, and a token to register there.
     async fn connect(&mut self) -> Result<(Site, Secret), ConfigureGiteaError> {
+        self.client = self.connector.client(&self.client, &self.access)?;
         self.command.write_section("Authentication")?;
         let address = self.command.get_url()?;
-        let site = find_site(&self.client, &address, &self.default_name).await?;
+        let allow_http = self.access.allow_http;
+        let site = find_site(&self.client, &address, allow_http, &self.default_name).await?;
+        // The permission holds for this address, not for a later one.
+        self.access.allow_http = site.server_url.starts_with("http:");
+        if self.access.allow_http {
+            self.command.write_error(UNENCRYPTED)?;
+        }
         let token = self.registration_token(&site).await?;
         self.command.write_success("Connected to Gitea")?;
         Ok((site, token))
@@ -224,11 +241,22 @@ impl<T: Terminal> ConfigureGitea<T> {
             identity: registered.identity,
             labels,
             ephemeral: self.command.ephemeral(),
+            access: self.access.clone(),
         }
     }
 
-    async fn delete(&self, old: &GiteaRegistration, pat: &Secret) -> Result<(), GiteaError> {
-        old.site()?.delete_runner(&self.client, pat, old.id).await
+    /// Deletes `old` on the server that this configure reached.
+    async fn delete(
+        &self,
+        site: &Site,
+        old: &GiteaRegistration,
+        pat: &Secret,
+    ) -> Result<(), GiteaError> {
+        let site = Site {
+            scope: old.scope.clone(),
+            ..site.clone()
+        };
+        site.delete_runner(&self.client, pat, old.id).await
     }
 
     /// Deletes `replaced` on its server. The new registration holds already,
@@ -244,7 +272,7 @@ impl<T: Terminal> ConfigureGitea<T> {
             Some(_) if replaced.server_url != site.server_url => {
                 "it is on another server".to_owned()
             }
-            Some(pat) => match self.delete(replaced, &Secret::new(pat)).await {
+            Some(pat) => match self.delete(site, replaced, &Secret::new(pat)).await {
                 Ok(()) => return self.command.write_success("Old runner removed"),
                 Err(error) => error.to_string(),
             },

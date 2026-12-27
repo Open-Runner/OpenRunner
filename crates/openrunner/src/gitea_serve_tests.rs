@@ -5,6 +5,9 @@ use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
 use base64::prelude::BASE64_STANDARD;
+use openrunner_protocol::gitea_access::{Access, Connector, Roots};
+use openrunner_protocol::http;
+use openrunner_protocol::proxy::Proxies;
 use openrunner_testkit::TlsMock;
 use serde_json::{Value, json};
 use tokio::sync::watch;
@@ -204,12 +207,29 @@ impl Machine {
         let registration = GiteaRegistration {
             server_url: self.tls.url("").trim_end_matches('/').to_owned(),
             ephemeral,
-            labels: vec!["ubuntu-latest:host".to_owned()],
             ..gitea_registration()
+        };
+        let clients = Clients {
+            own: self.tls.trusting_client(),
+            common: self.tls.trusting_client(),
+        };
+        self.serve_as(registration, clients, wait, work).await
+    }
+
+    async fn serve_as(
+        &self,
+        registration: GiteaRegistration,
+        clients: Clients,
+        wait: Duration,
+        work: impl AsyncFnOnce(),
+    ) -> Exit {
+        let registration = GiteaRegistration {
+            labels: vec!["ubuntu-latest:host".to_owned()],
+            ..registration
         };
         gitea_registration::save(&self.dir(), &registration).unwrap();
         let runner = GiteaRunner::new(
-            self.tls.trusting_client(),
+            clients,
             registration,
             (NAME.to_owned(), self.dir()),
             self.host.clone(),
@@ -396,6 +416,75 @@ async fn one_task_after_the_other_is_taken_and_reported() {
     });
     assert!(machine.dir().join(".gitea").exists());
     assert_eq!(machine.host.jobs.get().gate.hold(), None);
+}
+
+/// The client for every other address reaches neither server here, so each
+/// call of the job must use the one that the registration permits.
+#[tokio::test(flavor = "current_thread")]
+async fn a_job_reaches_its_server_only_with_the_client_of_the_registration() {
+    let common = http::client(&Proxies::default(), &http::Settings::default()).unwrap();
+    for allow_http in [true, false] {
+        let machine = Machine::connected(0).await;
+        machine.tasks.answer(task(4, "exit 0"));
+        let pem = (!allow_http).then(|| machine.tls.root_pem().to_owned());
+        let server_url = if allow_http {
+            machine.tls.server().uri()
+        } else {
+            machine.tls.url("").trim_end_matches('/').to_owned()
+        };
+        let access = Access {
+            allow_http,
+            roots: pem.map(|pem| Roots::parse(pem.as_bytes()).unwrap()),
+        };
+        let clients = Clients {
+            own: Connector::default().client(&common, &access).unwrap(),
+            common: common.clone(),
+        };
+        let registration = GiteaRegistration {
+            server_url,
+            access: access.clone(),
+            ..gitea_registration()
+        };
+        let work = async || {
+            machine.tasks.until(|asked| asked.results.len() == 1).await;
+            machine.shutdown.send_replace(true);
+        };
+        let ended = machine.serve_as(registration, clients, SHORT, work).await;
+        assert_eq!(ended, exit(SUCCESS, false, false));
+        let results = machine.tasks.with(|asked| asked.results.clone());
+        assert_eq!(results, ["RESULT_SUCCESS"]);
+        assert_eq!(machine.has_line("not encrypted"), allow_http);
+        let externals = machine.host.jobs.get().externals.clone();
+        let file = externals.join("authorities").join(format!("{NAME}.pem"));
+        let written = fs::read(file).ok().map(|pem| Roots::parse(&pem).unwrap());
+        assert_eq!(written, access.roots);
+    }
+}
+
+/// A task that came can no longer be given back.
+#[tokio::test(flavor = "current_thread")]
+async fn no_task_is_asked_for_when_the_file_of_the_authorities_fails() {
+    let machine = Machine::connected(0).await;
+    machine.tasks.answer(task(4, "exit 0"));
+    let externals = machine.host.jobs.get().externals.clone();
+    fs::write(&externals, "a file").unwrap();
+    let registration = GiteaRegistration {
+        server_url: machine.tls.url("").trim_end_matches('/').to_owned(),
+        access: Access {
+            allow_http: false,
+            roots: Some(Roots::parse(machine.tls.root_pem().as_bytes()).unwrap()),
+        },
+        ..gitea_registration()
+    };
+    let clients = Clients {
+        own: machine.tls.trusting_client(),
+        common: machine.tls.trusting_client(),
+    };
+    let ended = machine
+        .serve_as(registration, clients, SHORT, async || {})
+        .await;
+    assert_eq!(ended, exit(TERMINATED_ERROR, false, false));
+    assert_eq!(machine.tasks.asked(), 0);
 }
 
 /// The server gave the task away with the answer, so it must get a result.

@@ -16,6 +16,9 @@ use wiremock::{Mock, ResponseTemplate};
 
 use super::*;
 use crate::action_downloads::ArchiveAccess;
+use crate::gitea_registration::GiteaRegistration;
+use crate::gitea_registration::tests::gitea_registration;
+use crate::own_server;
 use crate::setup::JobSettings;
 use crate::setup::tests::with_docker;
 
@@ -289,4 +292,25 @@ async fn a_server_without_encryption_is_not_asked() {
     let error = fixture.resolve(Some(plain.uri()), "v1").await.unwrap_err();
     assert!(error.contains("is not an https URL"), "{error}");
     assert!(plain.received_requests().await.unwrap().is_empty());
+}
+
+/// Each client here trusts one of the servers, so a wrong one fails.
+#[tokio::test(flavor = "current_thread")]
+async fn only_the_server_of_the_job_is_asked_with_the_client_of_the_registration() {
+    let (own, other) = (TlsMock::start().await, TlsMock::start().await);
+    let trusting = |tls: &TlsMock| tls.trusting(http::client_builder()).build().unwrap();
+    let mut fixture = Fixture::new(&own, trusting(&other));
+    let externals = fixture.settings.externals.clone();
+    let registration = GiteaRegistration {
+        server_url: own.url("").trim_end_matches('/').to_owned(),
+        ..gitea_registration()
+    };
+    let server = own_server::OwnServer::new(trusting(&own), &registration, "web", &externals);
+    fixture.settings.own_server = Some(server.unwrap());
+    serve(&own, "v1", action(Some(ONE), "mine"), "\"e\"").await;
+    serve(&other, "v1", action(Some(TWO), "other"), "\"e\"").await;
+    let mine = fixture.resolve(None, "v1").await.unwrap();
+    assert_eq!(mine.resolved_sha, ONE);
+    let theirs = fixture.resolve(Some(other.url("")), "v1").await.unwrap();
+    assert_eq!(theirs.resolved_sha, TWO);
 }

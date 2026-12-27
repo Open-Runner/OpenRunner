@@ -1523,6 +1523,7 @@ async fn serve_many_hosting(
     let (start_drain, drain) = watch::channel(false);
     let service = Service {
         client: tls.trusting_client(),
+        connector: openrunner_protocol::gitea_access::Connector::default(),
         policy: vss::CONNECTION,
         host,
         terminal,

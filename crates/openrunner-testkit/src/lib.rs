@@ -41,20 +41,27 @@ pub struct TlsMock {
     server: MockServer,
     port: u16,
     root: reqwest::Certificate,
+    pem: String,
 }
 
 impl TlsMock {
     /// Starts wiremock and the TLS endpoint in front of it.
     pub async fn start() -> Self {
         let server = MockServer::start().await;
-        let (cert, key, root) = certified();
+        let (cert, key, pem) = certified();
+        let root = trusted(&pem);
         let acceptor = acceptor(cert, key, Vec::new());
         let listener = TcpListener::bind((HOST, 0))
             .await
             .expect("bind the TLS endpoint");
         let port = listener.local_addr().expect("TLS endpoint address").port();
         tokio::spawn(forward(listener, acceptor, *server.address()));
-        Self { server, port, root }
+        Self {
+            server,
+            port,
+            root,
+            pem,
+        }
     }
 
     /// The wiremock server, to mount mocks and read received requests.
@@ -93,6 +100,12 @@ impl TlsMock {
     #[must_use]
     pub fn root(&self) -> reqwest::Certificate {
         self.root.clone()
+    }
+
+    /// [`TlsMock::root`] as a PEM file.
+    #[must_use]
+    pub fn root_pem(&self) -> &str {
+        &self.pem
     }
 
     /// `builder` changed to trust only this endpoint's certificate.
@@ -144,19 +157,21 @@ pub fn tls_server(alpn: Vec<Vec<u8>>) -> (Arc<rustls::ServerConfig>, Certificate
     (Arc::new(config), cert)
 }
 
-/// A certificate for [`HOST`] and [`PROXIED_HOST`], with the root a client
-/// must trust for it.
-fn certified() -> (CertificateDer<'static>, Vec<u8>, reqwest::Certificate) {
+/// A certificate for [`HOST`] and [`PROXIED_HOST`] with its key, and the PEM
+/// file that a client must trust for it.
+fn certified() -> (CertificateDer<'static>, Vec<u8>, String) {
     let names = vec![HOST.to_owned(), PROXIED_HOST.to_owned()];
     let certified =
         rcgen::generate_simple_self_signed(names).expect("generate the test certificate");
-    let root = reqwest::Certificate::from_pem(certified.cert.pem().as_bytes())
-        .expect("read the test certificate");
     (
         certified.cert.der().clone(),
         certified.signing_key.serialize_der(),
-        root,
+        certified.cert.pem(),
     )
+}
+
+fn trusted(pem: &str) -> reqwest::Certificate {
+    reqwest::Certificate::from_pem(pem.as_bytes()).expect("read the test certificate")
 }
 
 async fn forward(listener: TcpListener, acceptor: TlsAcceptor, upstream: SocketAddr) {

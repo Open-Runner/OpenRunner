@@ -34,13 +34,16 @@ async fn ask(tls: &TlsMock, at: &Url, etag: Option<&str>) -> (Result<Archive, La
     let root = TempDir::new().unwrap();
     let dest = root.path().join("archive");
     let token = Secret::new("t0k".to_owned());
+    let client = tls.trusting(crate::http::client_builder()).build().unwrap();
     let request = ArchiveRequest {
         url: at,
         token: Some(&token),
         etag,
-        plain: at,
+        own: OwnServer {
+            url: at,
+            client: &client,
+        },
     };
-    let client = tls.trusting(crate::http::client_builder()).build().unwrap();
     let result = download(&client, request, &dest, MAX, no_pause).await;
     (
         result,
@@ -119,9 +122,9 @@ async fn the_token_goes_to_its_own_server_only() {
     answer(&own, "/far", to(other.url("/archive"))).await;
     answer(&own, "/archive", found()).await;
     answer(&other, "/archive", found()).await;
-    // One client that trusts both servers.
-    let builder = own.trusting(crate::http::client_builder());
-    let client = other.trusting(builder).build().unwrap();
+    // Each client trusts one of the servers, so a wrong one fails.
+    let trusting = |tls: &TlsMock| tls.trusting(crate::http::client_builder()).build().unwrap();
+    let (client, own_client) = (trusting(&other), trusting(&own));
     let token = Secret::new("t0k".to_owned());
     let root = TempDir::new().unwrap();
     for at in ["/near", "/far"] {
@@ -130,7 +133,10 @@ async fn the_token_goes_to_its_own_server_only() {
             url: &at,
             token: Some(&token),
             etag: None,
-            plain: &at,
+            own: OwnServer {
+                url: &at,
+                client: &own_client,
+            },
         };
         let dest = root.path().join("archive");
         let result = download(&client, request, &dest, MAX, no_pause).await;

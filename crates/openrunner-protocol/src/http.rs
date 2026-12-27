@@ -8,6 +8,7 @@ use reqwest::{Client, ClientBuilder, Response, StatusCode, redirect};
 use rustls::client::Resumption;
 use rustls::client::danger::ServerCertVerifier;
 use rustls::crypto::CryptoProvider;
+use rustls::pki_types::CertificateDer;
 
 use crate::proxy::Proxies;
 
@@ -208,6 +209,17 @@ fn system_tls(alpn: &[&[u8]]) -> Result<rustls::ClientConfig, HttpError> {
     let verifier =
         rustls_platform_verifier::Verifier::new(Arc::clone(&provider)).map_err(HttpError::Tls)?;
     tls_config(provider, Arc::new(verifier), alpn)
+}
+
+/// [`system_tls`] that also trusts the authorities `roots`.
+pub(crate) fn trusting_tls(
+    roots: impl IntoIterator<Item = CertificateDer<'static>>,
+) -> Result<rustls::ClientConfig, HttpError> {
+    let provider = Arc::new(rustls::crypto::aws_lc_rs::default_provider());
+    let verifier =
+        rustls_platform_verifier::Verifier::new_with_extra_roots(roots, Arc::clone(&provider))
+            .map_err(HttpError::Tls)?;
+    tls_config(provider, Arc::new(verifier), ALPN)
 }
 
 /// The client for production use: the policy with the timeout of

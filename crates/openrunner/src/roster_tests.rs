@@ -146,6 +146,7 @@ async fn follow_after(
     }
     let service = Service {
         client: tls.trusting_client(),
+        connector: openrunner_protocol::gitea_access::Connector::default(),
         policy: vss::CONNECTION,
         host,
         terminal: Rc::new(RefCell::new(process.screen.clone())),
@@ -270,6 +271,7 @@ async fn an_error_of_the_clean_up_is_written_and_ends_the_process() {
     let (_drain, drained) = watch::channel(false);
     let service = Service {
         client: tls.trusting_client(),
+        connector: openrunner_protocol::gitea_access::Connector::default(),
         policy: vss::CONNECTION,
         host: host(),
         terminal: Rc::new(RefCell::new(screen.clone())),

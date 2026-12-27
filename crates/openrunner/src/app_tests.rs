@@ -351,6 +351,39 @@ fn the_server_type_leads_to_the_configure_of_its_kind() {
 }
 
 #[test]
+fn a_permission_that_cannot_be_used_stops_the_configure_before_any_prompt() {
+    let dir = tempfile::tempdir().unwrap();
+    let place = |name: &str, text: &str| {
+        let path = dir.path().join(name);
+        fs::write(&path, text).unwrap();
+        path.display().to_string()
+    };
+    let missing = dir.path().join("missing").display().to_string();
+    let (empty, text) = (place("empty", ""), place("text", "planted-secret-value"));
+    // A file that is cut would lose authorities without a word.
+    let certificate = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
+    let notes = "# a note between two authorities\n".repeat(40_000);
+    let large = place("large", &format!("{certificate}{notes}{certificate}"));
+    let gitea = ["configure", "--server-type", "gitea"];
+    for (server, more) in [
+        (&gitea[..1], &["--allow-http"][..]),
+        (&gitea[..1], &["--ca-file", &text]),
+        (&gitea[..], &["--ca-file"]),
+        (&gitea[..], &["--ca-file", "--unattended"]),
+        (&gitea[..], &["--ca-file", &missing]),
+        (&gitea[..], &["--ca-file", &empty]),
+        (&gitea[..], &["--ca-file", &text]),
+        (&gitea[..], &["--ca-file", &large]),
+    ] {
+        let (result, terminal) = run_with(&[server, more].concat(), Vec::new());
+        let error = result.unwrap_err();
+        assert!(matches!(error, AppError::Access(_)), "{more:?}: {error}");
+        assert!(!error.to_string().contains("planted-secret-value"));
+        assert_eq!(terminal.output(), "");
+    }
+}
+
+#[test]
 fn the_registration_argument_names_the_directory() {
     let (dir, path) = config();
     fs::create_dir_all(dir.path().join("data/registrations/repo-a")).unwrap();

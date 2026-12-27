@@ -159,6 +159,58 @@ fn an_address_that_is_not_a_plain_https_url_is_refused_without_quoting_it() {
     }
 }
 
+#[test]
+fn an_address_without_encryption_needs_a_permission() {
+    let http = "http://gitea.example.com";
+    let error = Gitea::new(http).unwrap_err().to_string();
+    assert!(error.contains("--allow-http"), "{error}");
+    let ping = Call::new(PING, "Ping");
+    let url = Gitea::reached(http, true).unwrap().url(&ping);
+    assert_eq!(
+        url,
+        "http://gitea.example.com/api/actions/ping.v1.PingService/Ping"
+    );
+    for address in ["ftp://gitea.example.com", "http://name@gitea.example.com"] {
+        assert!(Gitea::reached(address, true).is_err(), "{address}");
+    }
+}
+
+/// The token of the request must not reach the other address, and what the
+/// error shows of it comes from outside.
+#[tokio::test(flavor = "current_thread")]
+async fn a_redirect_is_refused_with_the_address_of_the_other_server() {
+    let long = format!("https://b.example.com/{}", "x".repeat(1000));
+    for (location, expected) in [
+        (
+            "https://b.example.com/git/api/actions/ping.v1.PingService/Ping",
+            "https://b.example.com/git",
+        ),
+        (
+            "https://name:planted-secret-value@b.example.com:8443/?t=planted-secret-value#x",
+            "https://b.example.com:8443",
+        ),
+        (long.as_str(), &long[..200]),
+        ("https://[", "an address that is no URL"),
+    ] {
+        let tls = TlsMock::start().await;
+        let answer = ResponseTemplate::new(308).insert_header("location", location);
+        Mock::given(wiremock::matchers::any())
+            .respond_with(answer)
+            .mount(tls.server())
+            .await;
+        let error = service(&tls)
+            .ping(&tls.trusting(http::client_builder()).build().unwrap(), "x")
+            .await
+            .unwrap_err();
+        let GiteaError::Moved { to, .. } = &error else {
+            panic!("{error:?}");
+        };
+        assert_eq!(to, expected);
+        assert!(!error.is_transient());
+        assert_eq!(tls.server().received_requests().await.unwrap().len(), 1);
+    }
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn a_ping_is_answered() {
     let tls = recorded(PING_200).await;

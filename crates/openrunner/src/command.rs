@@ -4,9 +4,11 @@
 //! step fails and asks again, the user is prompted.
 
 use std::collections::{HashMap, HashSet};
-use std::io;
+use std::fs::File;
+use std::io::{self, Read as _};
 
 use openrunner_expr::ordinal_upper;
+use openrunner_protocol::gitea_access::{Access, Roots, RootsError};
 
 use crate::config::LogLevel;
 use crate::service_log::Source;
@@ -124,6 +126,36 @@ pub enum ServerKind {
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 #[error("--server-type is {0:?}, but it must be github or gitea")]
 pub struct UnknownServer(pub String);
+
+/// Why what `--allow-http` and `--ca-file` ask for is refused.
+#[derive(Debug, thiserror::Error)]
+pub enum AccessError {
+    #[error("--allow-http and --ca-file need --server-type gitea")]
+    NotGitea,
+    #[error("--ca-file needs the path of a PEM file")]
+    NoPath,
+    #[error("cannot read the file of --ca-file {path}: {source}")]
+    Read { path: String, source: io::Error },
+    #[error("the file of --ca-file {0} is larger than {MAX_ROOTS_BYTES} bytes")]
+    TooLarge(String),
+    #[error("the file of --ca-file {path} cannot be used: {source}")]
+    Roots { path: String, source: RootsError },
+}
+
+/// The most bytes that are read from the file of `--ca-file`.
+const MAX_ROOTS_BYTES: u64 = 1024 * 1024;
+
+fn read_roots(path: String) -> Result<Roots, AccessError> {
+    let mut pem = Vec::new();
+    let limit = MAX_ROOTS_BYTES + 1;
+    let read = File::open(&path).and_then(|file| file.take(limit).read_to_end(&mut pem));
+    match read {
+        Err(source) => return Err(AccessError::Read { path, source }),
+        Ok(length) if length as u64 == limit => return Err(AccessError::TooLarge(path)),
+        Ok(_) => {}
+    }
+    Roots::parse(&pem).map_err(|source| AccessError::Roots { path, source })
+}
 
 /// One argument that may be asked for.
 struct Prompt<'a> {
@@ -383,6 +415,29 @@ impl<T: Terminal> CommandSettings<T> {
             "gitea" => Ok(ServerKind::Gitea),
             _ => Err(UnknownServer(value)),
         }
+    }
+
+    /// `--allow-http` and `--ca-file`: what is permitted for the way to a
+    /// Gitea server; never asked. The file is read here and not later.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the file is not given, cannot be read or holds no
+    /// certificate, and for a server of another `kind`, which takes neither.
+    pub fn access(&self, kind: ServerKind) -> Result<Access, AccessError> {
+        const FILE: &str = "ca-file";
+        let allow_http = self.flag("allow-http");
+        let path = self.arg(FILE);
+        let is_asked = allow_http || path.is_some() || self.flag(FILE);
+        if is_asked && kind != ServerKind::Gitea {
+            return Err(AccessError::NotGitea);
+        }
+        let roots = match path {
+            None if self.flag(FILE) => return Err(AccessError::NoPath),
+            None => None,
+            Some(path) => Some(read_roots(path)?),
+        };
+        Ok(Access { allow_http, roots })
     }
 
     /// The work folder.

@@ -59,6 +59,7 @@ use crate::job_images::JobImages;
 use crate::listener::Output;
 use crate::live::Live;
 use crate::metrics::Metrics;
+use crate::own_server::OwnServer;
 use crate::registrations;
 use crate::self_repository;
 use crate::set_up::{
@@ -178,9 +179,18 @@ pub struct JobSettings {
     pub cache_server: CacheServing,
     /// The images that the jobs pulled, for the removal of old versions.
     pub images: JobImages,
+    /// The Gitea server that sent the job; none for a job of GitHub.
+    pub own_server: Option<OwnServer>,
 }
 
 impl JobSettings {
+    /// The client for the server that sent the job; `common` is the one for
+    /// every other address.
+    pub(crate) fn own_client<'a>(&'a self, common: &'a Client) -> &'a Client {
+        let own = self.own_server.as_ref();
+        own.map_or(common, |own| &own.client)
+    }
+
     /// Effective execution policy for registration `work_name`.
     #[must_use]
     pub fn execution_policy(&self, work_name: &str) -> ExecutionPolicy {

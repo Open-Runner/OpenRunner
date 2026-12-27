@@ -10,6 +10,7 @@ use std::path::{Path, PathBuf};
 use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
+use openrunner_protocol::gitea_access::Connector;
 use openrunner_protocol::github::Api;
 use openrunner_protocol::http::{self, HttpError};
 use openrunner_protocol::proxy::Proxies;
@@ -31,7 +32,7 @@ use crate::app_sync::{AppSync, Live, Marks, Pace, Source};
 use crate::auto_update::AutoUpdate;
 use crate::cache_server::{CacheServer, CacheServing};
 use crate::cli::{self, CommandLine, NotText};
-use crate::command::{CommandSettings, ServerKind, Terminal, UnknownServer};
+use crate::command::{AccessError, CommandSettings, ServerKind, Terminal, UnknownServer};
 use crate::config::{Config, ConfigError, LogFormat, LogLevel};
 use crate::configure::{Configure, ConfigureError};
 use crate::configure_gitea::{ConfigureGitea, ConfigureGiteaError};
@@ -130,6 +131,8 @@ pub enum AppError {
     ConfigureGitea(#[from] ConfigureGiteaError),
     #[error(transparent)]
     ServerType(#[from] UnknownServer),
+    #[error(transparent)]
+    Access(#[from] AccessError),
     #[error(transparent)]
     Remove(#[from] RemoveError),
     #[error(transparent)]
@@ -285,11 +288,12 @@ fn diagnose<T: Terminal>(
     config_path: &Path,
     mut terminal: T,
 ) -> Result<u8, AppError> {
-    let (_, client, _) = client(env, &mut terminal)?;
+    let (proxies, client, _) = client(env, &mut terminal)?;
     let doctor = Doctor {
         config_path,
         env,
         client,
+        connector: connector(env, proxies),
         addresses: &doctor::ADDRESSES,
         containers: cfg!(target_os = "linux"),
         selinux_enforce: Path::new(SELINUX_ENFORCE),
@@ -405,6 +409,13 @@ fn client<T: Terminal>(
     Ok((proxies, client, policy))
 }
 
+/// Makes the clients of the servers that have one of their own, as the
+/// common one is made.
+fn connector(env: &[(String, String)], proxies: Proxies) -> Connector {
+    let settings = http::Settings::from_env(&|name| lookup(env, name));
+    Connector { proxies, settings }
+}
+
 /// The proxies of the environment; each variable that cannot be used is
 /// written by name.
 fn proxies<T: Terminal>(env: &[(String, String)], terminal: &mut T) -> io::Result<Proxies> {
@@ -428,8 +439,9 @@ fn remove<T: Terminal>(
     mut terminal: T,
 ) -> Result<u8, AppError> {
     let config = load_config(config_path, &env)?;
-    let (_, client, policy) = client(&env, &mut terminal)?;
+    let (proxies, client, policy) = client(&env, &mut terminal)?;
     let remove = Remove {
+        connector: connector(&env, proxies),
         command: CommandSettings::new(line.args, line.flags, env, terminal),
         api: Api::github(),
         client,
@@ -449,19 +461,23 @@ fn configure<T: Terminal>(
 ) -> Result<u8, AppError> {
     let config = load_config(config_path, &env)?;
     let host = host::detect(&config)?;
-    let (_, client, policy) = client(&env, &mut terminal)?;
+    let (proxies, client, policy) = client(&env, &mut terminal)?;
+    let connector = connector(&env, proxies);
     let command = CommandSettings::new(line.args, line.flags, env, terminal);
-    if command.server_type()? == ServerKind::Gitea {
+    let kind = command.server_type()?;
+    let access = command.access(kind)?;
+    if kind == ServerKind::Gitea {
         let configure = ConfigureGitea {
             command,
             client,
+            connector,
+            access,
             store: Registrations::new(&config.data_dir),
             default_name: host.default_name,
             image: config.default_image,
             containers: cfg!(target_os = "linux"),
         };
-        runtime()?.block_on(configure.run())?;
-        return Ok(0);
+        return ended(configure.run());
     }
     let configure = Configure {
         registration: command.get_registration(),
@@ -474,7 +490,15 @@ fn configure<T: Terminal>(
         policy,
         pause: |wait| wait,
     };
-    runtime()?.block_on(configure.run())?;
+    ended(configure.run())
+}
+
+/// Runs the work of a command to its end.
+fn ended<T, E>(work: impl Future<Output = Result<T, E>>) -> Result<u8, AppError>
+where
+    AppError: From<E>,
+{
+    runtime()?.block_on(work)?;
     Ok(0)
 }
 
@@ -604,9 +628,11 @@ fn start_serving<T: Terminal + 'static>(
         check.clone(),
         reload,
     ));
+    let connector = connector(env, proxies.clone());
     let github = GitHub {
         api: Api::github(),
         client: client.clone(),
+        connector: connector.clone(),
         policy,
         pause: |wait| wait,
     };
@@ -646,7 +672,8 @@ fn start_serving<T: Terminal + 'static>(
         }),
         changes,
     };
-    let exit = serve_until_stopped(served, &client, policy, &host, listen, watched, terminal)?;
+    let clients = (&client, connector);
+    let exit = serve_until_stopped(served, clients, policy, &host, listen, watched, terminal)?;
     after_serving(installed.as_ref(), exit, terminal)
 }
 
@@ -965,6 +992,7 @@ fn runner_host(
         ),
         cache_server: cache_serving(config, listen.owns_data),
         images: JobImages::new(config.data_dir.join(job_images::FILE)),
+        own_server: None,
     };
     Ok(Host {
         identity,
@@ -992,7 +1020,7 @@ fn current_dir() -> io::Result<String> {
 /// registration waits for.
 fn serve_until_stopped<T: Terminal + 'static>(
     served: Vec<Served>,
-    client: &reqwest::Client,
+    (client, connector): (&reqwest::Client, Connector),
     policy: vss::Policy,
     host: &Host,
     listen: Listen,
@@ -1034,6 +1062,7 @@ fn serve_until_stopped<T: Terminal + 'static>(
         servers.announce(terminal)?;
         let service = Service {
             client: client.clone(),
+            connector,
             policy,
             host: host.clone(),
             terminal: Rc::clone(terminal),

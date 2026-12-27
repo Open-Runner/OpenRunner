@@ -303,7 +303,7 @@ async fn report<O: Output>(
     let ended = Rc::new(Cell::new(TaskResult::Unspecified));
     let steps = ready.as_ref().map_or(&[][..], |ready| &ready.body.steps);
     let sender = GiteaSender::new(GiteaTask {
-        client: inputs.client.clone(),
+        client: settings.own_client(&inputs.client).clone(),
         gitea: given.gitea.clone(),
         identity: given.identity.clone(),
         id: given.task.id,

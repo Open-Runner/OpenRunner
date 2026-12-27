@@ -12,6 +12,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use openrunner_protocol::gitea::GiteaError;
+use openrunner_protocol::gitea_access::Connector;
 use openrunner_protocol::http::HttpError;
 use openrunner_protocol::key::RunnerKey;
 use openrunner_worker::engine::{check_version, server_line};
@@ -182,6 +183,8 @@ pub struct Doctor<'a> {
     pub config_path: &'a Path,
     pub env: &'a [(String, String)],
     pub client: Client,
+    /// Makes the client for a server that has one of its own.
+    pub connector: Connector,
     /// The addresses to reach, each with the header its answer must have.
     pub addresses: &'a [(&'a str, &'a str)],
     /// Whether this system can run jobs in containers.
@@ -231,7 +234,7 @@ impl Doctor<'_> {
         let policies = policies(&config, &loaded);
         let (docker, connections, registrations) = tokio::join!(
             self.docker(&policies),
-            self.connections(brokers(&loaded)),
+            self.connections(brokers(&loaded), without_github(&loaded)),
             self.registrations(loaded),
         );
         findings.push(docker);
@@ -314,8 +317,9 @@ impl Doctor<'_> {
         Finding::new(level, SELINUX, text)
     }
 
-    /// Whether GitHub answers at each address and at each of `brokers`.
-    async fn connections(&self, brokers: BTreeSet<String>) -> Vec<Finding> {
+    /// Whether GitHub answers at each address and at each of `brokers`; a
+    /// failure is a finding of the level `failed`.
+    async fn connections(&self, brokers: BTreeSet<String>, failed: Level) -> Vec<Finding> {
         let brokers = brokers.iter().map(|url| (url.as_str(), REQUEST_ID));
         let tasks = self
             .addresses
@@ -327,7 +331,7 @@ impl Doctor<'_> {
                 tokio::spawn(reach(request, url.to_owned(), header.to_owned()))
             })
             .collect();
-        ended(CONNECTION, tasks).await
+        ended(CONNECTION, failed, tasks).await
     }
 
     /// Whether the server of each of `loaded` knows it.
@@ -338,12 +342,12 @@ impl Doctor<'_> {
         let tasks = loaded
             .into_iter()
             .map(|(name, registration)| {
-                let client = self.client.clone();
+                let (client, connector) = (self.client.clone(), self.connector.clone());
                 let limit = self.limit;
                 tokio::spawn(async move {
                     let server = server_of(&registration);
                     let late = no_answer(&server, limit);
-                    let known = timeout(limit, check(&client, &name, registration));
+                    let known = timeout(limit, check((&client, &connector), &name, registration));
                     match known.await.unwrap_or(Err(late)) {
                         Ok(()) => Ok(format!("{name}: {server} knows it")),
                         Err(reason) => Err(format!("{name}: {reason}")),
@@ -351,19 +355,20 @@ impl Doctor<'_> {
                 })
             })
             .collect();
-        ended(REGISTRATION, tasks).await
+        ended(REGISTRATION, Level::Error, tasks).await
     }
 }
 
-/// The findings of `tasks` in their order.
+/// The findings of `tasks` in their order; a failure has the level `failed`.
 async fn ended(
     check: &'static str,
+    failed: Level,
     tasks: Vec<JoinHandle<Result<String, String>>>,
 ) -> Vec<Finding> {
     let mut findings = Vec::with_capacity(tasks.len());
     for task in tasks {
         let outcome = task.await.unwrap_or_else(|error| Err(error.to_string()));
-        findings.push(Finding::of(check, Level::Error, outcome));
+        findings.push(Finding::of(check, failed, outcome));
     }
     findings
 }
@@ -410,6 +415,17 @@ fn policies(config: &Config, loaded: &[Loaded]) -> Vec<ExecutionPolicy> {
     }
     let policy = |(name, _): &Loaded| config.execution_policy(name);
     loaded.iter().map(policy).collect()
+}
+
+/// How bad it is that GitHub is not reached. A machine whose registrations
+/// are all on other servers needs it only for actions and new versions.
+fn without_github(loaded: &[Loaded]) -> Level {
+    let is_elsewhere = |(_, loaded): &Loaded| matches!(loaded, Ok(AnyRegistration::Gitea(_)));
+    if !loaded.is_empty() && loaded.iter().all(is_elsewhere) {
+        Level::Warning
+    } else {
+        Level::Error
+    }
 }
 
 /// The addresses at which the servers that send the jobs tell that they are
@@ -469,14 +485,16 @@ fn server_of(registration: &Result<AnyRegistration, RegistrationError>) -> Strin
 
 /// Whether its server knows the registration `name`.
 async fn check(
-    client: &Client,
+    (client, connector): (&Client, &Connector),
     name: &str,
     registration: Result<AnyRegistration, RegistrationError>,
 ) -> Result<(), String> {
     match registration.map_err(|error| error.to_string())? {
         AnyRegistration::GitHub(registration) => authenticate(client, name, *registration).await,
         AnyRegistration::Gitea(registration) => {
-            let asked = declare(client, &registration).await;
+            let own = connector.client(client, &registration.access);
+            let own = own.map_err(|error| error.to_string())?;
+            let asked = declare(&own, &registration).await;
             asked.map(|_| ()).map_err(|error| match error {
                 GiteaError::Unregistered { .. } => gone(&registration.server_url, name),
                 error => error.to_string(),

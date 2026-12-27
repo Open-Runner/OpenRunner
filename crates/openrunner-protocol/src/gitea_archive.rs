@@ -31,8 +31,16 @@ pub struct ArchiveRequest<'a> {
     pub token: Option<&'a Secret>,
     /// The `ETag` of the archive that is already there.
     pub etag: Option<&'a str>,
+    pub own: OwnServer<'a>,
+}
+
+/// The server that sent the job.
+#[derive(Clone, Copy)]
+pub struct OwnServer<'a> {
     /// The one origin that may be asked without encryption.
-    pub plain: &'a Url,
+    pub url: &'a Url,
+    /// The client for that origin and no other.
+    pub client: &'a Client,
 }
 
 /// The answer to an [`ArchiveRequest`].
@@ -128,7 +136,7 @@ async fn download_once(
 ) -> Result<Archive, StepFailure> {
     let mut url = request.url.clone();
     for _hop in 0..=MAX_REDIRECTS {
-        if !may_ask(&url, request.plain) {
+        if !may_ask(&url, request.own.url) {
             let refused = LaunchError::DownloadNotHttps(url.to_string());
             return Err(StepFailure::Fatal(refused));
         }
@@ -148,6 +156,8 @@ async fn ask(
     request: ArchiveRequest<'_>,
     url: &Url,
 ) -> Result<Response, StepFailure> {
+    let is_own = is_same_origin(url, request.own.url);
+    let client = if is_own { request.own.client } else { client };
     let mut get = client.get(url.clone()).timeout(TIMEOUT);
     let token = request.token.filter(|token| !token.expose().is_empty());
     if let Some(token) = token.filter(|_| is_same_origin(url, request.url)) {

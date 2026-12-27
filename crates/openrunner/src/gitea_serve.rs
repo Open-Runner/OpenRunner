@@ -20,6 +20,7 @@ use reqwest::Client;
 use tokio::sync::watch;
 
 use crate::config::LogLevel;
+use crate::configure_gitea::UNENCRYPTED;
 use crate::files::{FileId, file_id};
 use crate::gate::{Reservation, Slot};
 use crate::gitea_labels;
@@ -28,6 +29,7 @@ use crate::gitea_run::{self, GivenTask, SHUTDOWN_LIMIT};
 use crate::job::{Canceller, JobInputs, Stop};
 use crate::listener::{Host, Output};
 use crate::live::Link;
+use crate::own_server::OwnServer;
 use crate::serve::{
     Exit, Listened, SUCCESS, Signals, TERMINATED_ERROR, clean_up, refuse, turned, unless_ended,
 };
@@ -55,7 +57,7 @@ pub async fn declare(
     client: &Client,
     registration: &GiteaRegistration,
 ) -> Result<Option<String>, GiteaError> {
-    let server = Gitea::new(&registration.server_url)?;
+    let server = registration.server()?;
     let labels = gitea_labels::names(&registration.labels);
     let identity = &registration.identity;
     server.declare(client, identity, VERSION, &labels).await
@@ -109,9 +111,17 @@ impl Questions {
     }
 }
 
+/// The clients of a registration.
+pub struct Clients {
+    /// For the server of the registration and no other address.
+    pub own: Client,
+    /// For every other address.
+    pub common: Client,
+}
+
 /// A registration on a Gitea server that is served.
 pub struct GiteaRunner<O, P> {
-    client: Client,
+    clients: Clients,
     registration: GiteaRegistration,
     dir: PathBuf,
     /// The directory at the start. Another one at the same path belongs to a
@@ -135,7 +145,7 @@ where
 {
     /// The registration `name`, which was read from `dir`.
     pub fn new(
-        client: Client,
+        clients: Clients,
         registration: GiteaRegistration,
         (name, dir): (String, PathBuf),
         host: Host,
@@ -145,7 +155,7 @@ where
         let busy = watch::Sender::new(false);
         host.jobs.get().live.follow(&name, busy.subscribe());
         Self {
-            client,
+            clients,
             registration,
             directory: file_id(&dir).ok(),
             dir,
@@ -190,18 +200,18 @@ where
             return Ok(Served::Told(ended));
         }
         self.set_link(Link::Connected);
-        self.output
-            .line(&format!("Current runner version: '{VERSION}'"))?;
-        let url = self.registration.url();
-        self.output.line(&format!("Connected to {url}"))?;
-        let gitea = Gitea::new(&self.registration.server_url)?;
+        self.tell_connected()?;
+        let gitea = self.registration.server()?;
+        // A job can no longer be refused when the file of the authorities
+        // fails, so it is written before the first question.
+        let own = self.own_server()?;
         loop {
             let (task, slot) = match self.next_task(&gitea, signals).await? {
                 ControlFlow::Continue(given) => given,
                 ControlFlow::Break(ended) => return Ok(Served::Told(ended)),
             };
             self.busy.send_replace(true);
-            let ran = Box::pin(self.run(&gitea, task, signals)).await;
+            let ran = Box::pin(self.run((&gitea, &own), task, signals)).await;
             self.busy.send_replace(false);
             drop(slot);
             ran?;
@@ -211,12 +221,23 @@ where
         }
     }
 
+    fn tell_connected(&mut self) -> io::Result<()> {
+        self.output
+            .line(&format!("Current runner version: '{VERSION}'"))?;
+        let url = self.registration.url();
+        self.output.line(&format!("Connected to {url}"))?;
+        if self.registration.access.allow_http {
+            self.output.log(LogLevel::Warn, UNENCRYPTED)?;
+        }
+        Ok(())
+    }
+
     /// Declares the registration, again and again while the server cannot be
     /// reached; `Some` when `signals` end it first.
     async fn connect(&mut self, signals: &mut Signals) -> Result<Option<Listened>, Failure> {
         loop {
-            let error = match unless_ended(signals, declare(&self.client, &self.registration)).await
-            {
+            let declared = declare(&self.clients.own, &self.registration);
+            let error = match unless_ended(signals, declared).await {
                 Err(ended) => return Ok(Some(ended)),
                 Ok(Ok(capabilities)) => {
                     self.capabilities = capabilities;
@@ -272,7 +293,7 @@ where
         place: Reservation,
     ) -> Result<Option<(Task, Slot)>, Failure> {
         let identity = &self.registration.identity;
-        let asked = gitea.fetch_task(&self.client, identity, questions.version);
+        let asked = gitea.fetch_task(&self.clients.own, identity, questions.version);
         match asked.await {
             Ok(fetched) => {
                 questions.answered(fetched.tasks_version);
@@ -302,13 +323,20 @@ where
 
     /// Runs `task` to its end. A drain and a retirement wait for it, and a
     /// shutdown stops it.
-    async fn run(&mut self, gitea: &Gitea, task: Task, signals: &mut Signals) -> io::Result<()> {
+    async fn run(
+        &mut self,
+        (gitea, own): (&Gitea, &OwnServer),
+        task: Task,
+        signals: &mut Signals,
+    ) -> io::Result<()> {
         let settings = JobSettings::for_registration(self.host.jobs.get(), &self.name);
+        let mut settings = JobSettings::clone(&settings);
+        settings.own_server = Some(own.clone());
         let canceller = Canceller::new(settings.cancel_timeout);
         let inputs = JobInputs {
             output: self.output.clone(),
-            client: self.client.clone(),
-            settings,
+            client: self.clients.common.clone(),
+            settings: Rc::new(settings),
             version: VERSION.to_owned(),
             agent_name: self.registration.name.clone(),
             os: self.host.identity.os.clone(),
@@ -337,6 +365,12 @@ where
             never = stopping => match never {},
             ended = job => ended,
         }
+    }
+
+    fn own_server(&self) -> io::Result<OwnServer> {
+        let externals = &self.host.jobs.get().externals;
+        let client = self.clients.own.clone();
+        OwnServer::new(client, &self.registration, &self.name, externals)
     }
 
     fn set_link(&mut self, link: Link) {

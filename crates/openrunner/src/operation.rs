@@ -10,6 +10,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use openrunner_protocol::gitea::GiteaError;
+use openrunner_protocol::gitea_access::Connector;
 use openrunner_protocol::github::{Api, RequestError, Secret};
 use openrunner_protocol::http::HttpError;
 use openrunner_protocol::pipelines::AgentError;
@@ -242,6 +243,8 @@ impl Task {
 pub struct GitHub {
     pub api: Api,
     pub client: Client,
+    /// Makes the client for another server that has one of its own.
+    pub connector: Connector,
     pub policy: vss::Policy,
     /// Turns each retry wait into the time slept.
     pub pause: fn(Duration) -> Duration,
@@ -669,6 +672,7 @@ impl Worker {
             command: task.command(),
             api: self.github.api.clone(),
             client: self.github.client.clone(),
+            connector: self.github.connector.clone(),
             store: self.store.clone(),
             policy: self.github.policy,
             pause: self.github.pause,
@@ -786,7 +790,9 @@ fn addition_code(error: &ConfigureError) -> &'static str {
 fn removal_code(error: &RemoveError) -> &'static str {
     match error {
         RemoveError::Request(error) => request_code(error),
-        RemoveError::Gitea(GiteaError::Http(error)) => http_code(error),
+        RemoveError::Gitea(GiteaError::Http(error)) | RemoveError::Client(error) => {
+            http_code(error)
+        }
         RemoveError::Gitea(_) => "github_failed",
         RemoveError::NoAccessToken(_) => "token_refused",
         RemoveError::Url(_) | RemoveError::NoGitHubUrl(_) | RemoveError::Registration(_) => {

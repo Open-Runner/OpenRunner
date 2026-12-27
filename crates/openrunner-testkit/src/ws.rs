@@ -77,7 +77,8 @@ impl WsServer {
     /// [`WsServer::start`], and each connection writes the raw bytes
     /// `first` right after the answer.
     pub async fn start_sending(answer: WsAnswer, close_after: Option<usize>, first: &[u8]) -> Self {
-        let (cert, key, root) = certified();
+        let (cert, key, pem) = certified();
+        let root = crate::trusted(&pem);
         let alpn = vec![b"h2".to_vec(), b"http/1.1".to_vec()];
         let acceptor = acceptor(cert, key, alpn);
         let listener = TcpListener::bind((HOST, 0))

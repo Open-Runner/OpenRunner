@@ -6,7 +6,7 @@ use reqwest::header::{AUTHORIZATION, HeaderValue};
 use reqwest::{Client, Method, StatusCode, Url};
 use serde::Deserialize;
 
-use crate::gitea::{CALL_TIMEOUT, Gitea, GiteaError};
+use crate::gitea::{CALL_TIMEOUT, Gitea, GiteaError, refuse_redirect};
 use crate::github::Secret;
 use crate::http::{self, HttpError, MAX_BODY_BYTES};
 
@@ -44,9 +44,9 @@ pub fn is_scope(text: &str) -> bool {
 
 /// The places that `address` can mean, the longest scope first: the server
 /// itself can be in a directory, so the path alone does not tell.
-fn places(address: &str) -> Result<Vec<Site>, GiteaError> {
-    // Refuses an address that is no plain https URL.
-    Gitea::new(address)?;
+fn places(address: &str, allow_http: bool) -> Result<Vec<Site>, GiteaError> {
+    // Refuses an address that is not permitted.
+    Gitea::reached(address, allow_http)?;
     let url = Url::parse(address).map_err(|_| GiteaError::Address("it is not a URL"))?;
     let path = url.path().trim_matches('/').to_owned();
     let parts: Vec<&str> = path.split('/').filter(|part| !part.is_empty()).collect();
@@ -61,7 +61,7 @@ fn places(address: &str) -> Result<Vec<Site>, GiteaError> {
         root.set_path(&directory.join("/"));
         let server_url = root.as_str().trim_end_matches('/').to_owned();
         places.push(Site {
-            server: Gitea::new(&server_url)?,
+            server: Gitea::reached(&server_url, allow_http)?,
             server_url,
             scope: (length > 0).then_some(scope),
         });
@@ -70,21 +70,28 @@ fn places(address: &str) -> Result<Vec<Site>, GiteaError> {
 }
 
 /// Finds the server that `address` leads to, by asking each place that it
-/// can mean for its runner service.
+/// can mean for its runner service. An `http` address needs `allow_http`.
 ///
 /// # Errors
 ///
 /// Fails when the address is refused, the server cannot be reached, or no
 /// place answers.
-pub async fn find_site(client: &Client, address: &str, name: &str) -> Result<Site, GiteaError> {
-    for site in places(address)? {
+pub async fn find_site(
+    client: &Client,
+    address: &str,
+    allow_http: bool,
+    name: &str,
+) -> Result<Site, GiteaError> {
+    let mut moved = None;
+    for site in places(address, allow_http)? {
         match site.server.ping(client, name).await {
             Ok(()) => return Ok(site),
             Err(error @ GiteaError::Http(HttpError::Transport { .. })) => return Err(error),
+            Err(error @ GiteaError::Moved { .. }) => moved = Some(error),
             Err(_) => {}
         }
     }
-    Err(GiteaError::Address("no Gitea server answers there"))
+    Err(moved.unwrap_or(GiteaError::Address("no Gitea server answers there")))
 }
 
 impl Site {
@@ -184,6 +191,7 @@ async fn send(
             source,
         })?;
     let status = response.status();
+    refuse_redirect(url, status, response.headers())?;
     let body = http::body_within(response, url, MAX_BODY_BYTES).await?;
     if !status.is_success() {
         return Err(HttpError::Status {

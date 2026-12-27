@@ -5,6 +5,7 @@
 use std::path::Path;
 
 use openrunner_protocol::gitea::{Gitea, GiteaError, Identity};
+use openrunner_protocol::gitea_access::{Access, Roots, RootsError};
 use openrunner_protocol::gitea_admin::{Site, is_scope};
 use openrunner_protocol::github::Secret;
 use openrunner_worker::container::instance_label;
@@ -41,9 +42,20 @@ pub struct GiteaRegistration {
     pub labels: Vec<String>,
     /// The registration takes one job and is then removed.
     pub ephemeral: bool,
+    /// What was permitted for the way to the server.
+    pub access: Access,
 }
 
 impl GiteaRegistration {
+    /// The service of the server.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the address of the server is refused.
+    pub fn server(&self) -> Result<Gitea, GiteaError> {
+        Gitea::reached(&self.server_url, self.access.allow_http)
+    }
+
     /// The address that the registration belongs to.
     #[must_use]
     pub fn url(&self) -> String {
@@ -67,7 +79,7 @@ impl GiteaRegistration {
     /// Fails when the address of the server is refused.
     pub fn site(&self) -> Result<Site, GiteaError> {
         Ok(Site {
-            server: Gitea::new(&self.server_url)?,
+            server: self.server()?,
             server_url: self.server_url.clone(),
             scope: self.scope.clone(),
         })
@@ -89,6 +101,22 @@ struct File {
     labels: Vec<String>,
     #[serde(default)]
     ephemeral: bool,
+    #[serde(default)]
+    allow_http: bool,
+    /// The authorities as the text of a PEM file.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    ca_certificates: Option<String>,
+}
+
+impl File {
+    fn access(&self) -> Result<Access, RootsError> {
+        let roots = self.ca_certificates.as_ref();
+        let roots = roots.map(|pem| Roots::parse(pem.as_bytes())).transpose()?;
+        Ok(Access {
+            allow_http: self.allow_http,
+            roots,
+        })
+    }
 }
 
 /// Whether `dir` holds a registration on a Gitea server.
@@ -124,7 +152,11 @@ pub fn load(dir: &Path) -> Result<GiteaRegistration, RegistrationError> {
         )
     })?;
     check(&file).map_err(|reason| invalid(&path, reason))?;
+    let access = file
+        .access()
+        .map_err(|error| invalid(&path, format!("caCertificates cannot be used: {error}")))?;
     Ok(GiteaRegistration {
+        access,
         server_type: file.server_type,
         server_url: file.server_url,
         scope: file.scope,
@@ -158,13 +190,16 @@ pub fn save(dir: &Path, registration: &GiteaRegistration) -> Result<(), Registra
         token: registration.identity.token.expose().to_owned(),
         labels: registration.labels,
         ephemeral: registration.ephemeral,
+        allow_http: registration.access.allow_http,
+        ca_certificates: registration.access.roots.map(|roots| roots.to_pem()),
     };
     let bytes = serde_json::to_vec_pretty(&file).map_err(|source| json_error(&path, source))?;
     Ok(files::write_sealed(&path, &bytes)?)
 }
 
 fn check(file: &File) -> Result<(), &'static str> {
-    if Gitea::new(&file.server_url).is_err() || file.server_url.ends_with('/') {
+    let is_permitted = Gitea::reached(&file.server_url, file.allow_http).is_ok();
+    if !is_permitted || file.server_url.ends_with('/') {
         return Err("serverUrl is not the https URL of a server");
     }
     if file.scope.as_deref().is_some_and(|scope| !is_scope(scope)) {

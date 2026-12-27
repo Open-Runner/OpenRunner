@@ -6,6 +6,7 @@ use std::net::TcpListener;
 use std::path::PathBuf;
 use std::time::SystemTime;
 
+use openrunner_protocol::gitea_access::Access;
 use openrunner_testkit::TlsMock;
 use serde_json::json;
 use tempfile::TempDir;
@@ -145,6 +146,7 @@ impl Machine {
             config_path: &self.path("config.toml"),
             env: &env,
             client: self.tls.trusting_client(),
+            connector: Connector::default(),
             addresses: &addresses,
             containers: self.containers,
             selinux_enforce: &self.path("enforce"),
@@ -478,4 +480,54 @@ async fn a_registration_on_gitea_is_checked_on_its_server() {
         assert!(text.contains(part) && !text.contains("GitHub"), "{text}");
         assert!(!report.text.contains("fake-runner-token"));
     }
+}
+
+impl Machine {
+    /// Saves a registration on the server of this machine, asked over http.
+    fn on_gitea(&self, name: &str) {
+        let registration = GiteaRegistration {
+            server_url: self.tls.server().uri(),
+            access: Access {
+                allow_http: true,
+                roots: None,
+            },
+            ..gitea_registration()
+        };
+        let dir = self.path("data/registrations").join(name);
+        fs::create_dir(&dir).unwrap();
+        gitea_registration::save(&dir, &registration).unwrap();
+    }
+}
+
+/// A closed network reaches its own server and not GitHub. The jobs of a
+/// registration on GitHub need GitHub.
+#[tokio::test(flavor = "current_thread")]
+async fn github_is_needed_only_by_a_registration_on_it() {
+    let declare = "/api/actions/runner.v1.RunnerService/Declare";
+    let machine = Machine::new().await;
+    mount(
+        &machine.tls,
+        "POST",
+        declare,
+        json_answer(200, &json!({})),
+        100,
+    )
+    .await;
+    let closed = machine.tls.url("/closed");
+    let level = |report: &Report| report.one(CONNECTION).0.to_owned();
+
+    let report = machine.report_of(&[&closed]).await;
+    assert_eq!((level(&report).as_str(), report.well), ("error", false));
+
+    machine.on_gitea("web");
+    let report = machine.report_of(&[&closed]).await;
+    assert_eq!((level(&report).as_str(), report.well), ("warning", true));
+    let (found, text) = report.one(REGISTRATION);
+    assert_eq!(found, "ok", "{text}");
+
+    machine.registration("api", |_| {});
+    let report = machine.report_of(&[&closed]).await;
+    let levels: Vec<_> = report.of(CONNECTION).iter().map(|line| line.0).collect();
+    assert!(levels.contains(&"error"), "{}", report.text);
+    assert!(!report.well);
 }

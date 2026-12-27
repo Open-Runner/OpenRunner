@@ -4,7 +4,7 @@
 use std::path::Path;
 
 use openrunner_protocol::gitea_archive::{
-    self, Archive, ArchiveRequest, archive_url, is_same_origin, may_ask,
+    self, Archive, ArchiveRequest, OwnServer, archive_url, is_same_origin, may_ask,
 };
 use openrunner_protocol::github::Secret;
 use openrunner_protocol::job_message::JobBody;
@@ -214,7 +214,10 @@ impl GiteaActions {
             url: &url,
             token: self.token_for(server),
             etag: known.map(|known| known.etag.as_str()),
-            plain: &self.own,
+            own: OwnServer {
+                url: &self.own,
+                client: source.settings.own_client(source.client),
+            },
         };
         let (client, pause) = (source.client, source.settings.pause);
         let max = MAX_ACTION_ARCHIVE_BYTES;

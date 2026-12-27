@@ -43,6 +43,7 @@ pub(crate) fn offline(
     let github = GitHub {
         api: Api::with_base(NOWHERE.to_owned(), adding::no_wait),
         client: Client::new(),
+        connector: Connector::default(),
         policy: vss::CONNECTION,
         pause: adding::no_pause,
     };
@@ -91,6 +92,7 @@ impl Machine {
                 .trusting(openrunner_protocol::http::client_builder())
                 .build()
                 .unwrap(),
+            connector: Connector::default(),
             policy: vss::CONNECTION,
             pause: adding::no_pause,
         };

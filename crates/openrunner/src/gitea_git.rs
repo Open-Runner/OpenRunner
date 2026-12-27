@@ -125,7 +125,7 @@ impl<'a> Git<'a> {
         Ok(Self {
             program,
             directory,
-            env: environment(&settings.env, remote),
+            env: environment(settings, remote),
             settings,
         })
     }
@@ -185,11 +185,12 @@ impl<'a> Git<'a> {
     }
 }
 
-/// The environment of git: `env` with the settings of this run. The token is
-/// in it and not in the arguments, which every user of the machine can read.
-fn environment(env: &[(String, String)], remote: Remote<'_>) -> Vec<(String, String)> {
+/// The environment of git: the one of `settings` with the settings of this
+/// run. The token is in it and not in the arguments, which every user of the
+/// machine can read.
+fn environment(settings: &JobSettings, remote: Remote<'_>) -> Vec<(String, String)> {
     let is_local = |name: &str| LOCAL.iter().any(|local| EnvNames::HOST.same(local, name));
-    let kept = env.iter().filter(|(name, _)| !is_local(name));
+    let kept = settings.env.iter().filter(|(name, _)| !is_local(name));
     let mut env: Vec<_> = kept.cloned().collect();
     // The files keep the line ends that they have in the repository.
     let mut config = vec![
@@ -200,6 +201,9 @@ fn environment(env: &[(String, String)], remote: Remote<'_>) -> Vec<(String, Str
         let origin = remote.server.origin().ascii_serialization();
         let header = format!("Authorization: Basic {}", credentials(token));
         config.push((format!("http.{origin}/.extraHeader"), header));
+    }
+    if let Some(own) = &settings.own_server {
+        config.extend(own.git_settings(&settings.externals));
     }
     let mut set = |name: String, value: String| EnvNames::HOST.set(&mut env, name, value);
     set("GIT_CONFIG_COUNT".to_owned(), config.len().to_string());

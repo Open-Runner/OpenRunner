@@ -20,6 +20,45 @@ pub(crate) fn gitea_registration() -> GiteaRegistration {
         },
         labels: vec!["ubuntu-latest:docker://example/job:1".to_owned()],
         ephemeral: false,
+        access: Access::default(),
+    }
+}
+
+/// Authorities for tests that connect to nothing: valid PEM without a real
+/// certificate in it.
+pub(crate) fn roots() -> Roots {
+    let pem = "-----BEGIN CERTIFICATE-----\nAAAA\n-----END CERTIFICATE-----\n";
+    Roots::parse(pem.as_bytes()).unwrap()
+}
+
+#[test]
+fn what_was_permitted_is_kept_with_the_registration() {
+    let dir = TempDir::new().unwrap();
+    let registration = GiteaRegistration {
+        server_url: "http://gitea.example.com".to_owned(),
+        access: Access {
+            allow_http: true,
+            roots: Some(roots()),
+        },
+        ..gitea_registration()
+    };
+    save(dir.path(), &registration).unwrap();
+    assert_eq!(load(dir.path()).unwrap(), registration);
+}
+
+/// The permission is the owner's to give, not the address's.
+#[test]
+fn a_file_with_an_address_or_authorities_that_are_not_permitted_is_refused() {
+    for (key, value) in [
+        ("serverUrl", json!("http://gitea.example.com")),
+        ("caCertificates", json!("")),
+        ("caCertificates", json!(PLANTED)),
+        ("allowHttp", json!("yes")),
+    ] {
+        let mut file = file();
+        file[key] = value;
+        let error = loaded(&file.to_string()).unwrap_err().to_string();
+        assert!(!error.contains(PLANTED), "{key}: {error}");
     }
 }
 

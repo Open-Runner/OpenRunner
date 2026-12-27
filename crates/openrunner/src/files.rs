@@ -362,6 +362,29 @@ pub fn write_private_for_owner(path: &Path, contents: &[u8]) -> Result<(), FileE
 }
 
 /// Writes the new file, lets `prepare` change it and puts it at `path`.
+/// Writes `contents` to `path` atomically, for every user to read.
+///
+/// # Errors
+///
+/// Fails as [`write_private`] does.
+#[cfg(unix)]
+pub(crate) fn write_public(path: &Path, contents: &[u8]) -> Result<(), FileError> {
+    write_atomic(path, contents, |file| {
+        file.set_permissions(fs::Permissions::from_mode(0o644))
+    })
+}
+
+/// Writes `contents` to `path` atomically; the directory decides who reads
+/// the file.
+///
+/// # Errors
+///
+/// Fails as [`write_private`] does.
+#[cfg(windows)]
+pub(crate) fn write_public(path: &Path, contents: &[u8]) -> Result<(), FileError> {
+    write_private(path, contents)
+}
+
 fn write_atomic(
     path: &Path,
     contents: &[u8],

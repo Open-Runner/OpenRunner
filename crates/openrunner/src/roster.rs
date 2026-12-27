@@ -12,6 +12,7 @@ use std::pin::pin;
 use std::rc::Rc;
 use std::time::Duration;
 
+use openrunner_protocol::gitea_access::Connector;
 use openrunner_protocol::vss;
 use reqwest::Client;
 use tokio::sync::{mpsc, watch};
@@ -22,7 +23,7 @@ use crate::command::Terminal;
 use crate::config::LogLevel;
 use crate::config_store::ConfigStore;
 use crate::crash_cleanup;
-use crate::gitea_serve::GiteaRunner;
+use crate::gitea_serve::{Clients, GiteaRunner};
 use crate::listener::{Host, Listener, Output, SetupError};
 use crate::live::{Link, Live};
 use crate::registration::Registration;
@@ -57,6 +58,8 @@ pub struct Changes {
 /// as `policy` says.
 pub struct Service<T, P> {
     pub client: Client,
+    /// Makes the client for a server that has one of its own.
+    pub connector: Connector,
     pub policy: vss::Policy,
     pub host: Host,
     pub terminal: Rc<RefCell<T>>,
@@ -87,15 +90,21 @@ where
                 }
             }
             (Ok(AnyRegistration::Gitea(registration)), Some(dir)) => {
-                let runner = GiteaRunner::new(
-                    self.client.clone(),
-                    *registration,
-                    (served.name, dir.clone()),
-                    self.host.clone(),
-                    output,
-                    self.pause,
-                );
-                return Box::pin(runner.serve(signals)).await;
+                match self.connector.client(&self.client, &registration.access) {
+                    Ok(own) => {
+                        let common = self.client.clone();
+                        let runner = GiteaRunner::new(
+                            Clients { own, common },
+                            *registration,
+                            (served.name, dir.clone()),
+                            self.host.clone(),
+                            output,
+                            self.pause,
+                        );
+                        return Box::pin(runner.serve(signals)).await;
+                    }
+                    Err(error) => error.to_string(),
+                }
             }
             (Ok(AnyRegistration::Gitea(_)), None) => "it has no directory".to_owned(),
             (Err(error), _) => error.to_string(),

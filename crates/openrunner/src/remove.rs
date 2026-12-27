@@ -10,9 +10,11 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use openrunner_protocol::gitea::GiteaError;
+use openrunner_protocol::gitea_access::Connector;
 use openrunner_protocol::github::{
     Api, GitHubUrl, RequestError, RunnerEvent, Secret, TokenKind, UrlError,
 };
+use openrunner_protocol::http::HttpError;
 use openrunner_protocol::pipelines::Pipelines;
 use openrunner_protocol::vss;
 use reqwest::Client;
@@ -52,6 +54,8 @@ pub enum RemoveError {
     NoGitHubUrl(PathBuf),
     #[error(transparent)]
     Gitea(#[from] GiteaError),
+    #[error(transparent)]
+    Client(#[from] HttpError),
     /// Nothing but an access token deletes a registration on a Gitea server.
     #[error(
         "the registration on {0} needs --pat with an access token to be removed from the server; or pass --local to remove only its files, and delete it in the settings of the server"
@@ -73,6 +77,8 @@ pub struct Remove<T> {
     pub command: CommandSettings<T>,
     pub api: Api,
     pub client: Client,
+    /// Makes the client for a server that has one of its own.
+    pub connector: Connector,
     pub store: Registrations,
     /// The retries of the pipelines connection.
     pub policy: vss::Policy,
@@ -145,8 +151,8 @@ impl<T: Terminal> Remove<T> {
             return Err(RemoveError::NoAccessToken(registration.url()));
         };
         let (site, pat) = (registration.site()?, Secret::new(pat));
-        site.delete_runner(&self.client, &pat, registration.id)
-            .await?;
+        let client = self.connector.client(&self.client, &registration.access)?;
+        site.delete_runner(&client, &pat, registration.id).await?;
         Ok(self.command.write_success("Runner removed successfully")?)
     }
 
