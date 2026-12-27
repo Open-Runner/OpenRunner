@@ -13,7 +13,7 @@ Select the picture to watch the film in full quality and with sound.
 - **One service for all registrations**: Add a repository, organization, or enterprise without another installation and without a restart.
 - **Host and container jobs**: Plain jobs run directly on the machine and need no Docker. Jobs with `container:`, `services:`, or Docker actions run in Docker. You can also [fix one mode](docs/execution-modes.md) for the server or for a registration.
 - **Registration through a GitHub App**: [Connect the server once](docs/github-app.md), then choose its repositories on GitHub.
-- **Gitea Actions**: [Serve the jobs of a Gitea server](docs/gitea.md) next to the ones of GitHub.
+- **Gitea and Forgejo Actions**: [Serve the jobs of a Gitea or Forgejo server](docs/gitea.md) next to the ones of GitHub.
 - **Web interface and MCP server**: [Follow jobs, read logs, and change settings](docs/web-interface.md) from a browser or an AI client. Both are off by default.
 - **Signed updates**: `openrunner update` checks the signature of each release, and running jobs end before the service restarts.
 
@@ -111,7 +111,7 @@ The 13 workflows of the test repository gave the same conclusions, outputs, mask
 | [Configuration](docs/configuration.md)                                 | `config.toml`, environment variables, limits, and proxies    |
 | [CLI Reference](docs/cli.md)                                           | All commands and options                                     |
 | [Registrations Through a GitHub App](docs/github-app.md)               | Repositories chosen on GitHub, without a token on the server |
-| [Gitea Actions](docs/gitea.md)                                         | Registrations on a Gitea server, labels, and certificates    |
+| [Gitea and Forgejo Actions](docs/gitea.md)                             | Registrations on Gitea and Forgejo, labels, and certificates |
 | [Web Interface and MCP](docs/web-interface.md)                         | Management from a browser or an AI client                    |
 | [Execution Modes](docs/execution-modes.md)                             | Where a job runs: on the machine or in Docker                |
 | [Job Images](docs/job-images.md)                                       | Ready images with build tools for container jobs             |

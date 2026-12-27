@@ -35,12 +35,13 @@ openrunner configure --unattended --url https://github.com/<org>/<repo> --token 
 | `--ephemeral`           | Flag   | Configure the runner for one job and exit/unconfigure afterward                                                                    |
 | `--registration <name>` | String | Registration directory name under `<data_dir>/registrations/` (defaults to runner name); it cannot start with `.`                  |
 
-These options are for a registration on a Gitea server. There, `--labels` replaces the default labels. See [Gitea Actions](gitea.md).
+These options are for a registration on a Gitea or Forgejo server. There, `--labels` replaces the default labels. See [Gitea and Forgejo Actions](gitea.md).
 
 | Option                 | Type   | Description                                                                                |
 |------------------------|--------|--------------------------------------------------------------------------------------------|
-| `--server-type <type>` | String | `github` (default) or `gitea`                                                              |
-| `--ca-file <path>`     | Path   | PEM file with the certificate authority of the Gitea server                                |
+| `--server-type <type>` | String | `github` (default), `gitea`, or `forgejo`                                                  |
+| `--uuid <uuid>`        | String | UUID of a runner that you created on Forgejo; `--token` is then the token of that runner   |
+| `--ca-file <path>`     | Path   | PEM file with the certificate authority of the server                                      |
 | `--allow-http`         | Flag   | Permit an address with `http`; tokens, secrets, and logs are then not encrypted on the way |
 
 ### Script Compatibility Options
@@ -72,7 +73,7 @@ openrunner remove --token <token> --registration <name>
 | `--local`               | Flag   | Remove only the local registration files without calling GitHub          |
 | `--registration <name>` | String | Registration directory name (optional when only one registration exists) |
 
-A registration on a Gitea server is removed with `--pat` or `--local`; `--token` does not work there. See [Removing and Replacing a Registration](gitea.md#removing-and-replacing-a-registration).
+A registration on a Gitea or Forgejo server is removed with `--pat` or `--local`; `--token` does not work there. See [Removing and Replacing a Registration](gitea.md#removing-and-replacing-a-registration).
 
 ## `openrunner run`
 
@@ -128,7 +129,7 @@ You need this command only when you do not want to wait: the service also finds 
 
 ## `openrunner list`
 
-Lists the registrations under `<data_dir>/registrations/`: the name, the address on GitHub or Gitea, and the execution mode (`auto`, `host`, or `container`) of each one. The command has no options, works while the service is stopped, and does not open the credential files.
+Lists the registrations under `<data_dir>/registrations/`: the name, the address on its server, and the execution mode (`auto`, `host`, or `container`) of each one. The command has no options, works while the service is stopped, and does not open the credential files.
 
 ```sh
 sudo -u openrunner openrunner list
@@ -158,15 +159,15 @@ sudo -u openrunner openrunner doctor
 
 Each check writes one line that starts with `ok`, `warning`, `error`, or `skipped` and names the reason. The exit code is `1` when at least one line is an `error`, and `0` otherwise.
 
-| Check            | What it looks at                                                                                                                                                                                                                                                               |
-|------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `config file`    | The settings are valid and a service could start with them. When they cannot be read, the other checks are skipped.                                                                                                                                                            |
-| `data directory` | The user can list and create files in `data_dir`.                                                                                                                                                                                                                              |
-| `service`        | A running service answers. A stopped service is a `warning`.                                                                                                                                                                                                                   |
-| `docker`         | The Docker engine answers and is new enough. A failure is an `error` when a registration uses the `container` mode and a `warning` in the `auto` mode. The check is skipped in the `host` mode, on macOS, and on Windows.                                                      |
-| `selinux`        | The binary behind `bin_link` has the type `bin_t`. The check is skipped where SELinux does not enforce.                                                                                                                                                                        |
-| `connection`     | GitHub answers at each address that jobs need. An answer that does not come from GitHub, for example from a proxy, is an `error`. When every registration is on Gitea, a failure is only a `warning`.                                                                          |
-| `registration`   | GitHub or the Gitea server accepts the credentials of each registration. For GitHub, the command asks for an access token, does not show it, and drops it. A registration that was deleted on its server is an `error`; the rest of an interrupted `configure` is a `warning`. |
+| Check            | What it looks at                                                                                                                                                                                                                                               |
+|------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `config file`    | The settings are valid and a service could start with them. When they cannot be read, the other checks are skipped.                                                                                                                                            |
+| `data directory` | The user can list and create files in `data_dir`.                                                                                                                                                                                                              |
+| `service`        | A running service answers. A stopped service is a `warning`.                                                                                                                                                                                                   |
+| `docker`         | The Docker engine answers and is new enough. A failure is an `error` when a registration uses the `container` mode and a `warning` in the `auto` mode. The check is skipped in the `host` mode, on macOS, and on Windows.                                      |
+| `selinux`        | The binary behind `bin_link` has the type `bin_t`. The check is skipped where SELinux does not enforce.                                                                                                                                                        |
+| `connection`     | GitHub answers at each address that jobs need. An answer that does not come from GitHub, for example from a proxy, is an `error`. When no registration is on GitHub, a failure is only a `warning`.                                                            |
+| `registration`   | The server accepts the credentials of each registration. For GitHub, the command asks for an access token, does not show it, and drops it. A registration that was deleted on its server is an `error`; the rest of an interrupted `configure` is a `warning`. |
 
 The requests use the proxy variables and the certificates of the environment in which you start the command. If only the service has a proxy, set the same variables for the command.
 

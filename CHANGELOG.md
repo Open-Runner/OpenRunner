@@ -3,12 +3,12 @@
 ## [Unreleased]
 
 ### Added
-- OpenRunner runs the jobs of a Gitea server, version 1.27.0 or later, next to the ones of GitHub in the same service. Add a registration with `openrunner configure --server-type gitea`, on the **Registrations** page of the web interface or with the MCP tool `add_registration`. The new guide "Gitea Actions" describes the labels, the certificates and what differs from GitHub.
-- `--ca-file` lets a registration on Gitea trust your own certificate authority, and `--allow-http` permits a Gitea server without `https`.
-- The history of a job keeps the address of its server, so the link of a job on Gitea leads to that server.
+- OpenRunner runs the jobs of Gitea servers, version 1.27.0 or later, and of Forgejo servers, version 15 or later, next to the ones of GitHub in the same service. Add a registration with `openrunner configure --server-type gitea` or `--server-type forgejo`, on the **Registrations** page of the web interface or with the MCP tool `add_registration`. The new guide "Gitea and Forgejo Actions" describes the labels, the certificates and what differs from GitHub.
+- `--ca-file` lets a registration on Gitea or Forgejo trust your own certificate authority, and `--allow-http` permits a server without `https`.
+- The history of a job keeps the address of its server, so the link of a job on Gitea or Forgejo leads to that server.
 
 ### Changed
-- The **Settings** page of the web interface shows `cache_server` as a list: on, off, or the default, which is on only for registrations on Gitea. While the setting is not in `config.toml`, the MCP tool `get_settings` gives `null` for it instead of `false`.
+- The **Settings** page of the web interface shows `cache_server` as a list: on, off, or the default, which is on only for registrations on Gitea and Forgejo. While the setting is not in `config.toml`, the MCP tool `get_settings` gives `null` for it instead of `false`.
 
 ## [1.6.1] - 2026-12-26
 

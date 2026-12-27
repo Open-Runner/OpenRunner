@@ -96,7 +96,7 @@ nav:
       - CLI Reference: cli.md
       - Configuration: configuration.md
       - Registrations Through a GitHub App: github-app.md
-      - Gitea Actions: gitea.md
+      - Gitea and Forgejo Actions: gitea.md
       - Web Interface and MCP: web-interface.md
       - Execution Modes: execution-modes.md
       - Job Images: job-images.md

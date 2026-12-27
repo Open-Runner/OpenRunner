@@ -8,7 +8,7 @@ OpenRunner, job'ların doğrudan host üzerinde mi yoksa Docker container'ları 
 - **`host`**: Tüm job'ları host üzerinde zorlar ve Docker kullanımını yasaklar. `container:` veya `services:` tanımlayan job'lar `Initialize containers` adımında hata verir; Docker/Dockerfile action adımları açık bir hata döndürür.
 - **`container`**: Job'ları her zaman bir Docker container içinde çalıştırır. Job `container:` tanımlamıyorsa `default_image` (varsayılan olarak `full` [job image'ı](job-images.tr.md)) başlatılır ve work, workspace, temp, actions, tool cache ve externals dizinleri container içine mount edilir.
 
-Gitea sunucusundaki kayıtlarda job'ın çalışacağı yeri label belirler, mod ise label'ları sınırlar. Ayrıntılar [Label'lar](gitea.tr.md#labellar) bölümündedir.
+Gitea veya Forgejo sunucusundaki kayıtlarda job'ın çalışacağı yeri label belirler, mod ise label'ları sınırlar. Ayrıntılar [Label'lar](gitea.tr.md#labellar) bölümündedir.
 
 ## Karar Matrisi
 

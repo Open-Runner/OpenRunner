@@ -33,7 +33,7 @@ Tek bir `openrunner` süreci birden fazla repository, organization ve enterprise
 | [CLI Referansı](cli.tr.md)                                         | Komutlar, flag'ler, uyumluluk seçenekleri ve `ACTIONS_RUNNER_INPUT_*` değişkenleri                                              |
 | [Yapılandırma](configuration.tr.md)                                | `config.toml`, `OPENRUNNER_*` environment override'ları, sınırlar, proxy ve HTTP ayarları                                       |
 | [GitHub App ile Kayıt](github-app.tr.md)                           | Sunucuyu bir kez bağlama ve repolarını GitHub'da seçme; sunucuda token yazılmaz                                                 |
-| [Gitea Actions](gitea.tr.md)                                       | Gitea sunucusundaki kayıtlar, label'lar, sertifikalar ve GitHub'dan farklar                                                     |
+| [Gitea ve Forgejo Actions](gitea.tr.md)                            | Gitea ve Forgejo kayıtları, label'lar, sertifikalar ve GitHub'dan farklar                                                       |
 | [Web Arayüzü ve MCP](web-interface.tr.md)                          | İkisini açma, SSH tüneli ve reverse proxy, sayfalar, MCP tool'ları ve yapay zekâ istemcisi bağlamadan önce bilinmesi gerekenler |
 | [Çalışma Modları](execution-modes.tr.md)                           | `auto`, `host` ve `container` modlarının host runtime ve Docker seçim kuralları                                                 |
 | [Job Image'ları](job-images.tr.md)                                 | Sık kullanılan araçları içeren image'lar, dillere özel image'lar, tag'ler ve sabit sürümler                                     |

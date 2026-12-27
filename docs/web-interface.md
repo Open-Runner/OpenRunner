@@ -113,13 +113,13 @@ web_url = "https://runner.example.com"
 
 The language follows your browser and the theme follows your system. You can change both in the menu.
 
-| Page              | What you do there                                                                                                                                                                  |
-|-------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **Status**        | See each registration with its connection to its server, the ones with a problem first, and the latest jobs                                                                        |
-| **Jobs**          | Filter the jobs by state, repository and registration; open a job to see its steps, logs and summaries, follow a running step live, or cancel the job                              |
-| **Registrations** | Add a repository, an organization, or an enterprise, or remove one, on GitHub or on a [Gitea server](gitea.md) with `https`; connect the server with a [GitHub App](github-app.md) |
-| **Settings**      | Change the settings of `config.toml`; the page names the settings that wait for a restart or for the next command, and locks the ones that an environment variable sets            |
-| **System**        | See the version and the machine, install a new version, or restart the service                                                                                                     |
+| Page              | What you do there                                                                                                                                                                             |
+|-------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Status**        | See each registration with its connection to its server, the ones with a problem first, and the latest jobs                                                                                   |
+| **Jobs**          | Filter the jobs by state, repository and registration; open a job to see its steps, logs and summaries, follow a running step live, or cancel the job                                         |
+| **Registrations** | Add a repository, an organization, or an enterprise, or remove one, on GitHub or on a [Gitea or Forgejo server](gitea.md) with `https`; connect the server with a [GitHub App](github-app.md) |
+| **Settings**      | Change the settings of `config.toml`; the page names the settings that wait for a restart or for the next command, and locks the ones that an environment variable sets                       |
+| **System**        | See the version and the machine, install a new version, or restart the service                                                                                                                |
 
 - **Sessions**: A session ends 7 days after its last use. A restart of the service also ends it.
 - **Starting**: After a start, a registration shows as starting while the service cleans up. It takes no job until then. See [Startup Crash Cleanup](observability-and-maintenance.md#startup-crash-cleanup).
