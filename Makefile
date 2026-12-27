@@ -14,7 +14,7 @@ IMAGES ?= go rust node python php java dotnet swift full
 # A published package that the job images take their unchanged layers from.
 IMAGE_PACKAGE ?=
 
-.PHONY: icu build test web-test fmt-check clippy lint complexity capture-check musl images packages check
+.PHONY: icu build test web-test fmt-check clippy lint complexity gitea-test capture-check musl images packages check
 
 # openrunner-icu links static ICU archives; the script skips a current build.
 icu:
@@ -40,10 +40,16 @@ clippy: icu
 lint: fmt-check clippy
 
 complexity:
-	lizard -C 10 -w -l rust -l python -l javascript $(LIZARD_EXCLUDE) crates plugins tools/capture tools/plugin
+	lizard -C 10 -w -l rust -l python -l javascript $(LIZARD_EXCLUDE) crates plugins tools/capture tools/gitea tools/plugin
+
+# Runs jobs of the Gitea versions in tools/gitea/SHA256SUMS; needs Linux with
+# Docker.
+gitea-test: icu
+	$(CARGO) build -p openrunner
+	python3 tools/gitea/live_test.py target/debug/openrunner
 
 capture-check:
-	cd tools/capture && uv run ruff format --check . && uv run ruff check . && uv run python -m unittest discover -s tests -t .
+	cd tools/capture && uv run ruff format --check . ../gitea && uv run ruff check . ../gitea && uv run python -m unittest discover -s tests -t .
 	pyright
 
 musl:

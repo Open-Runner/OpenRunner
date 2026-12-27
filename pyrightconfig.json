@@ -1,5 +1,5 @@
 {
-  "include": ["tools/capture"],
+  "include": ["tools/capture", "tools/gitea"],
   "extraPaths": ["tools/capture"],
   "venvPath": "tools/capture",
   "venv": ".venv"

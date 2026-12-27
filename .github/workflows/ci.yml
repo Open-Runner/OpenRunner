@@ -53,8 +53,8 @@ jobs:
             fi
           }
           # The Rust tests run the install scripts in deploy/.
-          area rust '^(\.cargo/|crates/|deploy/|tests/fixtures/|tools/icu/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|clippy\.toml$|Makefile$|\.github/workflows/ci\.yml$)'
-          area capture '^(tools/capture/|pyrightconfig\.json$|Makefile$|\.github/workflows/ci\.yml$)'
+          area rust '^(\.cargo/|crates/|deploy/|tests/fixtures/|tools/gitea/|tools/icu/|Cargo\.(toml|lock)$|rust-toolchain\.toml$|clippy\.toml$|Makefile$|\.github/workflows/ci\.yml$)'
+          area capture '^(tools/capture/|tools/gitea/|pyrightconfig\.json$|Makefile$|\.github/workflows/ci\.yml$)'
 
   rust:
     name: Rust format, lint and test
@@ -77,6 +77,9 @@ jobs:
         run: tools/icu/build.sh x86_64-unknown-linux-gnu
       - run: make lint
       - run: make test
+      - name: Run jobs of real Gitea servers
+        timeout-minutes: 15
+        run: make gitea-test
 
   rust-macos:
     name: macOS ARM64 lint, test and release build
