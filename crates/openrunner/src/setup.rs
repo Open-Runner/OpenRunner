@@ -501,7 +501,7 @@ async fn send<O>(
     let queues = Queues::new(sender);
     let names = JobNames::from(job);
     let job = (&names, body);
-    let written = run_in(inputs, job, (&queues, &dir), failures, (stop, ran)).await;
+    let written = Box::pin(run_in(inputs, job, (&queues, &dir), failures, (stop, ran))).await;
     let removed = remove_if_empty(&dir);
     written?;
     removed
