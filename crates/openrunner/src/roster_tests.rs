@@ -5,6 +5,7 @@ use serde_json::json;
 use wiremock::ResponseTemplate;
 
 use super::*;
+use crate::command::ServerKind;
 use crate::gitea_registration::GiteaRegistration;
 use crate::gitea_registration::tests::gitea_registration;
 use crate::job::tests::job_request;
@@ -633,7 +634,7 @@ async fn a_failed_registration_tells_why_until_it_is_connected_again() {
 #[test]
 fn only_a_failure_has_a_reason_and_it_is_short() {
     let live = Live::default();
-    live.enter("a", None);
+    live.enter("a", ServerKind::GitHub, None);
     live.set("a", Link::Connected);
     live.keep_error("a", "a job had an error");
     let reason = || live.registrations()[0].failure.clone();
@@ -641,7 +642,7 @@ fn only_a_failure_has_a_reason_and_it_is_short() {
     live.keep_error("a", &"\u{e9}".repeat(100_000));
     live.fail("a");
     assert_eq!(reason(), Some("\u{e9}".repeat(500)));
-    live.enter("a", None);
+    live.enter("a", ServerKind::GitHub, None);
     assert_eq!(reason(), Some("\u{e9}".repeat(500)));
     live.set("a", Link::Connected);
     assert_eq!(reason(), None);
@@ -777,6 +778,13 @@ async fn a_registration_on_gitea_runs_beside_the_ones_on_github() {
         );
         let seen = process.live.registrations();
         assert_eq!(seen[1].url, Some(registration.url()));
+        let servers = [seen[0].server, seen[1].server];
+        assert_eq!(servers, [ServerKind::GitHub, ServerKind::Gitea]);
+        // One that cannot be read is still told by its file.
+        fs::write(process.store.dir("g").join(".gitea"), "{").unwrap();
+        let broken = Served::load(&process.store, "g".to_owned());
+        assert!(broken.registration.is_err());
+        assert_eq!(broken.server(), ServerKind::Gitea);
         process.shutdown.send_replace(true);
     })
     .await;

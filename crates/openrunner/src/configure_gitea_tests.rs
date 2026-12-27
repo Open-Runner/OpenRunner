@@ -15,9 +15,9 @@ use super::*;
 use crate::configure::tests::{calls, mount, registrations, requests};
 use crate::gitea_registration::tests::gitea_registration;
 
-const PING: &str = "/api/actions/ping.v1.PingService/Ping";
-const REGISTER: &str = "/api/actions/runner.v1.RunnerService/Register";
-const RUNNERS: &str = "/api/v1/repos/example/web/actions/runners";
+pub(crate) const PING: &str = "/api/actions/ping.v1.PingService/Ping";
+pub(crate) const REGISTER: &str = "/api/actions/runner.v1.RunnerService/Register";
+pub(crate) const RUNNERS: &str = "/api/v1/repos/example/web/actions/runners";
 const TOKEN: &str = "fake-registration-token";
 const PAT: &str = "fake-access-token";
 const RUNNER_TOKEN: &str = "fake-runner-token";
@@ -45,7 +45,7 @@ impl Terminal for Console {
     }
 }
 
-async fn gitea() -> TlsMock {
+pub(crate) async fn gitea() -> TlsMock {
     let tls = TlsMock::start().await;
     let hello = json!({ "data": "Hello, x!" });
     mount(&tls, "POST", PING, answer(hello)).await;
@@ -125,7 +125,7 @@ async fn configure_on(
         image: "example/job:full".to_owned(),
         containers,
     };
-    let result = configure.run().await;
+    let result = configure.run().await.map(|configured| configured.dir);
     let output = console.0.borrow().clone();
     (result, output)
 }

@@ -14,10 +14,41 @@ const OPTIONS = ["name", "labels", "runner_group", "registration", "work"];
 
 const FLAGS = ["replace", "no_default_labels", "ephemeral", "disable_update"];
 
-/** The body of a request with one token, of the kind that `values` names. */
+/** The options that only GitHub has. */
+const GITHUB_ONLY = ["runner_group", "work", "no_default_labels", "disable_update"];
+
+/** The controls that have a value before anything is typed. */
+const CHOSEN = ["server_type", "kind"];
+
+const SERVERS = [
+  ["github", "GitHub"],
+  ["gitea", "Gitea"],
+];
+
+const EXAMPLES = {
+  github: "https://github.com/owner/repo",
+  gitea: "https://gitea.example.com/owner/repo",
+};
+
+/** Whether `server` has the option `key`. */
+function has(server, key) {
+  return server !== "gitea" || !GITHUB_ONLY.includes(key);
+}
+
+/** The text `key` for `server`, which can have one of its own. */
+function textFor(server, key) {
+  return t(`${key}.${server}`) ?? t(key);
+}
+
+/**
+ * The body of a request with one token, of the kind that `values` names, and
+ * without the options that the server does not have.
+ */
 export function requestOf(values) {
   const { kind, token, ...rest } = Object.fromEntries(values);
-  const given = Object.entries(rest).filter(([, value]) => value);
+  const given = Object.entries(rest).filter(
+    ([key, value]) => value && has(rest.server_type, key),
+  );
   return { ...Object.fromEntries(given), ...(token && { [kind]: token }) };
 }
 
@@ -36,7 +67,7 @@ function textInput(id, attributes = {}) {
 
 /**
  * The controls for the kind of the token and the token. The browser must not
- * fill in the password of this page, which would go to GitHub then.
+ * fill in the password of this page, which would go to the server then.
  */
 function tokenControls(id, own) {
   const kinds = [
@@ -90,29 +121,40 @@ class Addition {
   #controls;
   /** The id of the operation that this form started and that still runs. */
   #sent = null;
+  /** The parts of the form by the key of the value they are for. */
+  #parts = new Map();
   #failure = failureLine();
   #button = el("button", { class: "button primary" }, t("registrations.add"));
 
   /** Calls `started` with the operation that the form starts. */
   constructor(started) {
     this.#started = started;
-    const url = { type: "url", required: true, placeholder: "https://github.com/owner/repo" };
+    const servers = SERVERS.map(([value, name]) => el("option", { value }, name));
+    const change = () => this.#show();
     this.#controls = new Map([
-      ["url", textInput("add-url", url)],
+      ["server_type", control(el("select", { id: "add-server", on: { change } }, ...servers))],
+      ["url", textInput("add-url", { type: "url", required: true })],
       ...tokenControls("add", "token.registration"),
       ...OPTIONS.map((key) => [key, textInput(`add-${key}`)]),
       ...FLAGS.map((key) => [key, control(el("input", { id: `add-${key}`, type: "checkbox" }))]),
     ]);
     const made = (key) => this.#controls.get(key);
-    const rows = (keys, shape) =>
-      keys.map((key) => shape(`add.${key}`, `add.about.${key}`, made(key)));
+    const part = (key, shape) => {
+      const element = shape(`add.${key}`, `add.about.${key}`, made(key));
+      this.#parts.set(key, element);
+      return element;
+    };
+    const rows = (keys, shape) => keys.map((key) => part(key, shape));
+    const token = row("token", "add.about.token", made("token"));
+    this.#parts.set("token", token);
     this.element = el(
       "form",
       { class: "settings-form", on: { submit: (event) => this.#submit(event) } },
       el("h2", {}, t("registrations.add")),
-      row("add.url", "add.about.url", made("url")),
+      row("add.server", null, made("server_type")),
+      part("url", row),
       row("token.kind", null, made("kind")),
-      row("token", "add.about.token", made("token")),
+      token,
       el(
         "details",
         { class: "options" },
@@ -123,6 +165,17 @@ class Addition {
       this.#failure,
       el("div", { class: "settings-buttons" }, this.#button),
     );
+    this.#show();
+  }
+
+  /** Shows what the chosen server has, with its texts. */
+  #show() {
+    const server = this.#controls.get("server_type").read();
+    this.#controls.get("url").element.placeholder = EXAMPLES[server];
+    for (const [key, element] of this.#parts) {
+      element.hidden = !has(server, key);
+      element.querySelector("p").textContent = textFor(server, `add.about.${key}`);
+    }
   }
 
   /** What was typed, or null without anything. The token is apart. */
@@ -130,7 +183,7 @@ class Addition {
     const values = readAll(this.#controls);
     const secret = values.get("token");
     values.delete("token");
-    const typed = [...values].some(([key, value]) => value && key !== "kind");
+    const typed = [...values].some(([key, value]) => value && !CHOSEN.includes(key));
     return typed || secret ? { values, secret, sent: this.#sent } : null;
   }
 
@@ -140,6 +193,7 @@ class Addition {
     for (const [key, value] of [...values, ["token", secret ?? ""]]) {
       this.#controls.get(key).write(value);
     }
+    this.#show();
     const options = this.element.querySelector("details");
     options.open = [...OPTIONS, ...FLAGS].some((key) => values.get(key));
   }
@@ -153,6 +207,7 @@ class Addition {
     this.#sent = null;
     if (operation?.state === "done") {
       this.element.reset();
+      this.#show();
     }
   }
 
@@ -172,21 +227,30 @@ class Addition {
   }
 }
 
+/** The part with the token for a removal. Gitea has no token only for it. */
+function removalToken(server, controls) {
+  const [kind, token] = ["kind", "token"].map((key) => controls.get(key).element);
+  const onlyPat = server === "gitea";
+  if (onlyPat) {
+    controls.get("kind").write("pat");
+  }
+  const choice = [el("label", { for: kind.id }, t("token.kind")), kind];
+  return el(
+    "fieldset",
+    {},
+    ...(onlyPat ? [] : choice),
+    el("label", { for: token.id }, t(onlyPat ? "token.pat" : "token")),
+    token,
+    el("p", { class: "muted" }, textFor(server, "remove.about.token")),
+  );
+}
+
 /** Asks for the token and removes the registration; `signal` ends it. */
-function askToRemove({ name, busy }, signal, started) {
+function askToRemove({ name, busy, server_type: server }, signal, started) {
   const failure = failureLine();
   const local = control(el("input", { type: "checkbox", id: "remove-local" }));
   const controls = new Map(tokenControls("remove", "token.removal"));
-  const [kind, token] = ["kind", "token"].map((key) => controls.get(key).element);
-  const secret = el(
-    "fieldset",
-    {},
-    el("label", { for: kind.id }, t("token.kind")),
-    kind,
-    el("label", { for: token.id }, t("token")),
-    token,
-    el("p", { class: "muted" }, t("remove.about.token")),
-  );
+  const secret = removalToken(server, controls);
   local.element.addEventListener("change", () => {
     secret.disabled = local.read();
   });

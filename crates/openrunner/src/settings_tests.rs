@@ -269,6 +269,42 @@ async fn a_registration_can_leave_the_cache_server_and_come_back() {
     assert_eq!(file.text().matches("cache_server").count(), 1);
 }
 
+/// Without a value the cache server depends on the server of a registration,
+/// so neither true nor false would be right.
+#[tokio::test(start_paused = true)]
+async fn the_cache_server_can_have_no_value_and_get_none_again() {
+    let mut file = File::new(Some("label = \"team\"\n"), &[]);
+    let shown = file.shown("cache_server");
+    assert_eq!(
+        (shown.value, shown.kind),
+        (json!(null), Kind::OptionalSwitch)
+    );
+    for value in [true, false] {
+        file.change(json!({ "settings": { "cache_server": value } }))
+            .await
+            .unwrap();
+        assert!(file.text().contains(&format!("cache_server = {value}\n")));
+        assert_eq!(file.shown("cache_server").value, json!(value));
+        assert!(file.requests.try_recv().is_ok());
+    }
+    file.change(json!({ "settings": { "cache_server": null } }))
+        .await
+        .unwrap();
+    assert_eq!(file.text(), "label = \"team\"\n");
+    assert!(file.requests.try_recv().is_ok());
+    for (key, value) in [
+        ("cache_server", json!("")),
+        ("cache_server", json!("true")),
+        ("auto_update", json!(null)),
+    ] {
+        let error = file.refused(json!({ "settings": { key: value } })).await;
+        assert!(
+            matches!(error, SettingsError::Type(wrong) if wrong == key),
+            "{error}"
+        );
+    }
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_registration_can_keep_its_workspace_and_that_of_forks() {
     let mut file = File::new(Some(""), &[]);

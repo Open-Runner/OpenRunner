@@ -3,13 +3,14 @@
 import { t } from "./texts.js";
 
 /** What the reader is told about `operation`. */
-export function told({ kind, name, state, code, on_github: left }) {
+export function told({ kind, name, state, code, on_github: left, on_gitea: leftOnGitea }) {
   const texts = [
     t(`operation.${kind}.${state}`, { name }),
     code && t(`operation.code.${code}`),
-    // The one on GitHub may be gone, and then no token is right.
+    // The one on the server may be gone, and then no token is right.
     kind === "remove" && code === "token_refused" && t("operation.only_files"),
-    left && t("operation.on_github", left),
+    left && t("operation.on_server", { server: "GitHub", ...left }),
+    leftOnGitea && t("operation.on_server", { server: "Gitea", ...leftOnGitea }),
     // GitHub made the App before it gave the code.
     kind === "connect" && state === "failed" && t("app.left"),
   ];

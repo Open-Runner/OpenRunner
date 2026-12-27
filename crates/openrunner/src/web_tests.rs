@@ -10,6 +10,7 @@ use tokio::task::LocalSet;
 
 use super::*;
 use crate::access::tests::{PASSWORD, USER, settings};
+use crate::command::ServerKind;
 use crate::config::Config;
 use crate::github_app::tests::connect_example;
 use crate::history::tests::{empty_record, started};
@@ -839,7 +840,7 @@ async fn only_the_admin_changes_the_settings_and_never_the_login() {
     Server::run(async |server| {
         let pair = server.cookie().await;
         let file = server.root.path().join(CONFIG);
-        server.live.enter("served", None);
+        server.live.enter("served", ServerKind::GitHub, None);
         let (_, shown) = server.get(SETTINGS, &pair).await;
         assert_eq!(shown["registrations"][0]["name"], "served");
         let revision = &shown["revision"];
@@ -1146,8 +1147,10 @@ async fn the_status_names_the_registrations_and_the_job_that_runs() {
         let (_busy, runs) = watch::channel(true);
         server.live.follow("a", runs);
         server.live.set("a", Link::Connected);
-        let url = "https://github.com/octo-org/repo-b";
-        server.live.enter("b", Some(url.to_owned()));
+        let url = "https://gitea.example.com/octo-org/repo-b";
+        server
+            .live
+            .enter("b", ServerKind::Gitea, Some(url.to_owned()));
         let mut record = empty_record();
         record.registration = "a".to_owned();
         let recorder = started(&server.history, record).await;
@@ -1157,8 +1160,14 @@ async fn the_status_names_the_registrations_and_the_job_that_runs() {
         assert_eq!(
             status["registrations"],
             json!([
-                { "name": "a", "link": "connected", "busy": true, "job": job },
-                { "name": "b", "link": "disconnected", "busy": false, "job": null, "url": url },
+                {
+                    "name": "a", "link": "connected", "busy": true, "job": job,
+                    "server_type": "github",
+                },
+                {
+                    "name": "b", "link": "disconnected", "busy": false, "job": null,
+                    "server_type": "gitea", "url": url,
+                },
             ])
         );
         assert_eq!(status["version"], env!("CARGO_PKG_VERSION"));

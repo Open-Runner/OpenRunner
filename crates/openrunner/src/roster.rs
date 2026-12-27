@@ -252,7 +252,7 @@ where
             held.insert(name, added);
         };
         for one in served {
-            live.enter(&one.name, one.url());
+            live.enter(&one.name, one.server(), one.url());
             keep(&mut held, one.name.clone(), false);
         }
         let mut shutdown = self.service.signals.shutdown.clone();
@@ -374,7 +374,7 @@ where
             // The reason of an earlier one of this name is not its own.
             self.live().leave(&name);
         }
-        self.live().enter(&name, served.url());
+        self.live().enter(&name, served.server(), served.url());
         let task = self
             .tasks
             .spawn_local(async move { service.serve_one(served, signals, added).await })

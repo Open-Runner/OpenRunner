@@ -45,6 +45,7 @@ fn status(seen: &[(&str, Link, bool)]) -> Status {
         link: *link,
         busy: *busy,
         job: None,
+        server_type: ServerKind::GitHub,
         url: None,
         failure: None,
     });

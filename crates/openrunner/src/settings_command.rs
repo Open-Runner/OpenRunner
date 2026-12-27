@@ -153,6 +153,7 @@ fn when(applies: Applies) -> &'static str {
 /// `value` as `set` takes it.
 fn value_text(value: &Json) -> String {
     let text = match value {
+        Json::Null => String::new(),
         Json::String(text) => text.clone(),
         Json::Array(names) => {
             let names: Vec<_> = names.iter().filter_map(Json::as_str).collect();

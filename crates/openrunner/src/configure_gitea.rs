@@ -72,6 +72,23 @@ pub struct ConfigureGitea<T> {
     pub containers: bool,
 }
 
+/// The registration whose directory a configure replaces.
+enum Replaced {
+    None,
+    /// It cannot be read, as the text tells.
+    Unreadable(String),
+    Known(Box<GiteaRegistration>),
+}
+
+/// What a configure left.
+#[derive(Debug)]
+pub struct Configured {
+    /// The registration directory.
+    pub dir: PathBuf,
+    /// Tells of a replaced registration that stays on its server.
+    pub left: Option<String>,
+}
+
 /// What the user chose for the new registration.
 struct New {
     /// The name of the registration directory.
@@ -83,24 +100,26 @@ struct New {
 }
 
 impl<T: Terminal> ConfigureGitea<T> {
-    /// Runs the configure; returns the registration directory.
+    /// Runs the configure.
     ///
     /// # Errors
     ///
     /// Fails on any configure error. An error after the registration was
     /// added names it, and it then has to be deleted on the server.
-    pub async fn run(mut self) -> Result<PathBuf, ConfigureGiteaError> {
+    pub async fn run(mut self) -> Result<Configured, ConfigureGiteaError> {
         let directory = self.checked_directory()?;
         let (site, token) = self.connect().await?;
         let new = self.ask(directory, token)?;
         let replaced = self.replaced(&self.store.dir(&new.directory))?;
         let dir = self.add(&site, new).await?;
         self.command.write_success("Runner successfully added")?;
-        if let Some(replaced) = replaced {
-            self.delete_replaced(&site, &replaced).await?;
-        }
+        let left = match replaced {
+            Replaced::None => None,
+            Replaced::Unreadable(told) => Some(told),
+            Replaced::Known(replaced) => self.delete_replaced(&site, &replaced).await?,
+        };
         self.command.write_success("Settings Saved.")?;
-        Ok(dir)
+        Ok(Configured { dir, left })
     }
 
     /// The directory of `--registration`, checked before anything is sent.
@@ -200,17 +219,18 @@ impl<T: Terminal> ConfigureGitea<T> {
 
     /// The registration on a Gitea server that `dir` holds. One that cannot
     /// be read is told about, since it stays on its server.
-    fn replaced(&mut self, dir: &Path) -> Result<Option<GiteaRegistration>, PromptError> {
+    fn replaced(&mut self, dir: &Path) -> Result<Replaced, PromptError> {
         if !matches!(gitea_registration::is_in(dir), Ok(true)) {
-            return Ok(None);
+            return Ok(Replaced::None);
         }
         match gitea_registration::load(dir) {
-            Ok(registration) => Ok(Some(registration)),
+            Ok(registration) => Ok(Replaced::Known(Box::new(registration))),
             Err(error) => {
-                self.command.write_error(&format!(
+                let told = format!(
                     "The old registration cannot be read, so it stays on its server: {error}"
-                ))?;
-                Ok(None)
+                );
+                self.command.write_error(&told)?;
+                Ok(Replaced::Unreadable(told))
             }
         }
     }
@@ -260,12 +280,12 @@ impl<T: Terminal> ConfigureGitea<T> {
     }
 
     /// Deletes `replaced` on its server. The new registration holds already,
-    /// so a failure is only told.
+    /// so a failure is only told and returned.
     async fn delete_replaced(
         &mut self,
         site: &Site,
         replaced: &GiteaRegistration,
-    ) -> Result<(), PromptError> {
+    ) -> Result<Option<String>, PromptError> {
         let reason = match self.command.get_pat() {
             None => "--pat was not given".to_owned(),
             // The access token of one server is never sent to another one.
@@ -273,16 +293,21 @@ impl<T: Terminal> ConfigureGitea<T> {
                 "it is on another server".to_owned()
             }
             Some(pat) => match self.delete(site, replaced, &Secret::new(pat)).await {
-                Ok(()) => return self.command.write_success("Old runner removed"),
+                Ok(()) => {
+                    self.command.write_success("Old runner removed")?;
+                    return Ok(None);
+                }
                 Err(error) => error.to_string(),
             },
         };
-        self.command.write_error(&format!(
+        let told = format!(
             "The old runner {} (id {}) stays on {}: {reason}; delete it in the settings of the server",
             replaced.name,
             replaced.id,
             replaced.url()
-        ))
+        );
+        self.command.write_error(&told)?;
+        Ok(Some(told))
     }
 }
 
@@ -308,4 +333,4 @@ fn not_saved(registration: &GiteaRegistration, error: ConfigureGiteaError) -> Co
 
 #[cfg(test)]
 #[path = "configure_gitea_tests.rs"]
-mod tests;
+pub(crate) mod tests;

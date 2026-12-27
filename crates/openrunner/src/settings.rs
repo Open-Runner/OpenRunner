@@ -55,6 +55,8 @@ pub enum Kind {
     Count,
     /// On or off.
     Switch,
+    /// On, off or no value, which leaves the choice to the service.
+    OptionalSwitch,
     /// Names of registrations.
     Names,
 }
@@ -65,7 +67,7 @@ impl Kind {
         match self {
             Self::Text | Self::Choice(_) | Self::Size => value.as_str().map(Value::from),
             Self::Days | Self::Count => value.as_i64().map(Value::from),
-            Self::Switch => value.as_bool().map(Value::from),
+            Self::Switch | Self::OptionalSwitch => value.as_bool().map(Value::from),
             Self::Names => {
                 let names = value.as_array()?.iter().map(Json::as_str);
                 names.collect::<Option<Array>>().map(Value::from)
@@ -79,7 +81,8 @@ impl Kind {
         match self {
             Self::Text | Self::Choice(_) | Self::Size => Some(json!(text)),
             Self::Days | Self::Count => text.parse::<i64>().ok().map(Json::from),
-            Self::Switch => text.parse::<bool>().ok().map(Json::from),
+            Self::OptionalSwitch if text.is_empty() => Some(Json::Null),
+            Self::Switch | Self::OptionalSwitch => text.parse::<bool>().ok().map(Json::from),
             Self::Names if text.is_empty() => Some(json!([])),
             Self::Names => Some(text.split(',').collect()),
         }
@@ -180,8 +183,8 @@ pub const SETTINGS: [Setting; 28] = [
     shown(
         "cache_server",
         Applies::NewJobs,
-        Kind::Switch,
-        |config| json!(config.cache_server.unwrap_or(false)),
+        Kind::OptionalSwitch,
+        |config| json!(config.cache_server),
         |old, new| old.cache_server != new.cache_server,
     ),
     shown(
@@ -695,8 +698,12 @@ impl SettingsStore {
     fn edited(&self, text: &str, change: &SettingsChange) -> Result<String, SettingsError> {
         let mut document = document(text)?;
         for (key, value) in &change.settings {
-            let (key, value) = self.checked(key, value)?;
-            put(document.as_table_mut(), key, value);
+            match self.checked(key, value)? {
+                (key, Some(value)) => put(document.as_table_mut(), key, value),
+                (key, None) => {
+                    document.remove(key);
+                }
+            }
         }
         for (name, values) in &change.registrations {
             for (field, value) in values {
@@ -707,14 +714,21 @@ impl SettingsStore {
         Ok(document.to_string())
     }
 
-    /// The setting `key` and its new value for the file.
-    fn checked(&self, key: &str, value: &Json) -> Result<(&'static str, Value), SettingsError> {
+    /// The setting `key` and its new value for the file; none removes it.
+    fn checked(
+        &self,
+        key: &str,
+        value: &Json,
+    ) -> Result<(&'static str, Option<Value>), SettingsError> {
         let (key, _, form) = shown_setting(key)?;
         if self.is_locked(key) {
             return Err(SettingsError::Locked(key));
         }
+        if form.kind == Kind::OptionalSwitch && value.is_null() {
+            return Ok((key, None));
+        }
         let value = form.kind.written(value).ok_or(SettingsError::Type(key))?;
-        Ok((key, value))
+        Ok((key, Some(value)))
     }
 
     fn check_field(&self, field: &str) -> Result<(), SettingsError> {

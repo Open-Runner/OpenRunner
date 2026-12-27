@@ -9,6 +9,7 @@ use std::io::{self, Read as _};
 
 use openrunner_expr::ordinal_upper;
 use openrunner_protocol::gitea_access::{Access, Roots, RootsError};
+use serde::{Deserialize, Serialize};
 
 use crate::config::LogLevel;
 use crate::service_log::Source;
@@ -116,9 +117,11 @@ pub enum PromptError {
     Io(#[from] io::Error),
 }
 
-/// The kind of server that a configure registers on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+/// The kind of server that a registration is on.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
 pub enum ServerKind {
+    #[default]
     GitHub,
     Gitea,
 }

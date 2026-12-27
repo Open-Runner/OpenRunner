@@ -10,7 +10,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use openrunner_protocol::gitea::GiteaError;
-use openrunner_protocol::gitea_access::Connector;
+use openrunner_protocol::gitea_access::{Access, Connector};
 use openrunner_protocol::github::{Api, RequestError, Secret};
 use openrunner_protocol::http::HttpError;
 use openrunner_protocol::pipelines::AgentError;
@@ -20,8 +20,9 @@ use serde::{Deserialize, Serialize};
 use tokio::sync::{mpsc, oneshot};
 
 use crate::app_connect::{ExchangeError, exchange};
-use crate::command::{CommandSettings, PromptError, Silent, Terminal, are_labels};
+use crate::command::{CommandSettings, PromptError, ServerKind, Silent, Terminal, are_labels};
 use crate::configure::{Configure, ConfigureError, Host};
+use crate::configure_gitea::{ConfigureGitea, ConfigureGiteaError};
 use crate::github_app::{AppStore, AppStoreError};
 use crate::password::PasswordError;
 use crate::registrations::{Registrations, StoreError};
@@ -72,13 +73,17 @@ pub enum OperationError {
 #[serde(deny_unknown_fields)]
 #[expect(clippy::struct_excessive_bools, reason = "independent options")]
 pub struct Addition {
+    /// The kind of server of the address; GitHub without one.
+    #[serde(default)]
+    server_type: ServerKind,
     url: String,
     token: Option<String>,
     pat: Option<String>,
-    /// The name on GitHub; the name of the machine without one.
+    /// The name on the server; the name of the machine without one.
     name: Option<String>,
-    /// The name of the directory; the name on GitHub without one.
+    /// The name of the directory; the name on the server without one.
     registration: Option<String>,
+    /// Only GitHub has groups.
     runner_group: Option<String>,
     /// Labels with a comma between them.
     labels: Option<String>,
@@ -100,7 +105,7 @@ pub struct Removal {
     registration: String,
     token: Option<String>,
     pat: Option<String>,
-    /// Deletes only the files; GitHub is not asked and needs no token.
+    /// Deletes only the files; the server is not asked and needs no token.
     #[serde(default)]
     local: bool,
 }
@@ -126,9 +131,9 @@ pub enum State {
     Failed,
 }
 
-/// A registration that GitHub has and this machine does not.
+/// A registration that a server has and this machine does not.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
-pub struct OnGitHub {
+pub struct Unsaved {
     pub name: String,
     pub id: u64,
 }
@@ -144,7 +149,9 @@ pub struct Operation {
     pub state: State,
     /// Why it failed, or what a done one could not do.
     pub code: Option<&'static str>,
-    pub on_github: Option<OnGitHub>,
+    pub on_github: Option<Unsaved>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub on_gitea: Option<Unsaved>,
 }
 
 /// The state that the one who asks and the one who works share.
@@ -182,7 +189,7 @@ impl Current {
         };
         Some(format!(
             "{work} the registration {name} was given up, because the service ends: check whether \
-             GitHub lists it. A directory of it that starts with '.' and ends with '.new' must be \
+             its server lists it. A directory of it that starts with '.' and ends with '.new' must be \
              deleted before it is added again."
         ))
     }
@@ -201,6 +208,8 @@ pub struct Outcome {
 /// and flags of a command.
 struct Task {
     kind: Kind,
+    /// The server of a registration to add.
+    server: ServerKind,
     name: String,
     /// The kind of the token and the token.
     secret: Option<(&'static str, Secret)>,
@@ -351,6 +360,7 @@ impl Operations {
             ("runnergroup", given(addition.runner_group)),
             ("labels", labels),
             ("work", given(addition.work)),
+            ("registration", Some(registration.clone())),
         ];
         let flags = [
             ("unattended", true),
@@ -361,7 +371,8 @@ impl Operations {
         ];
         self.start(Task {
             kind: Kind::Add,
-            name: registration,
+            server: addition.server_type,
+            name: registration.clone(),
             secret: Some(secret),
             args: args
                 .into_iter()
@@ -391,6 +402,7 @@ impl Operations {
         };
         self.start(Task {
             kind: Kind::Remove,
+            server: ServerKind::GitHub,
             name: name.clone(),
             secret,
             args: vec![("registration", name)],
@@ -413,6 +425,7 @@ impl Operations {
         let version = self.updates.new_version();
         self.start(Task {
             kind: Kind::Update,
+            server: ServerKind::GitHub,
             name: version.ok_or(OperationError::NoNewVersion)?,
             secret: None,
             args: Vec::new(),
@@ -440,6 +453,7 @@ impl Operations {
         }
         self.start(Task {
             kind: Kind::Connect,
+            server: ServerKind::GitHub,
             name: APP.to_owned(),
             secret: Some(("code", Secret::new(code))),
             args: Vec::new(),
@@ -474,6 +488,7 @@ impl Operations {
     ) -> Result<oneshot::Receiver<Outcome>, OperationError> {
         self.start_quietly(Task {
             kind: Kind::Add,
+            server: ServerKind::GitHub,
             name: name.to_owned(),
             secret: Some(("token", token)),
             args: vec![("url", url.to_owned()), ("name", name.to_owned())],
@@ -492,6 +507,7 @@ impl Operations {
     pub fn close_quietly(&self, name: &str) -> Result<oneshot::Receiver<Outcome>, OperationError> {
         self.start_quietly(Task {
             kind: Kind::Remove,
+            server: ServerKind::GitHub,
             name: name.to_owned(),
             secret: None,
             args: vec![("registration", name.to_owned())],
@@ -532,6 +548,7 @@ impl Operations {
             state: State::Running,
             code: None,
             on_github: None,
+            on_gitea: None,
         };
         self.tasks.send(task).map_err(|_| OperationError::Ended)?;
         self.current.0.replace(Some(operation.clone()));
@@ -570,7 +587,8 @@ fn one_secret(
 struct Ended {
     state: State,
     code: Option<&'static str>,
-    on_github: Option<OnGitHub>,
+    on_github: Option<Unsaved>,
+    on_gitea: Option<Unsaved>,
     /// What failed, for the log.
     failure: Option<String>,
 }
@@ -580,6 +598,7 @@ impl Ended {
         state: State::Done,
         code: None,
         on_github: None,
+        on_gitea: None,
         failure: None,
     };
 
@@ -588,6 +607,7 @@ impl Ended {
             state: State::Failed,
             code: Some(code),
             on_github: None,
+            on_gitea: None,
             failure: Some(error.to_string()),
         }
     }
@@ -609,6 +629,9 @@ impl Worker {
     pub async fn run<T: Terminal>(mut self, terminal: &Rc<RefCell<T>>) -> io::Result<()> {
         while let Some(mut task) = self.tasks.recv().await {
             let ended = match task.kind {
+                Kind::Add if task.server == ServerKind::Gitea => {
+                    Box::pin(self.add_on_gitea(&task)).await
+                }
                 Kind::Add => Box::pin(self.add(&task)).await,
                 Kind::Remove => Box::pin(self.remove(&task)).await,
                 Kind::Update => Box::pin(self.update(&task)).await,
@@ -631,16 +654,12 @@ impl Worker {
                 operation.state = ended.state;
                 operation.code = ended.code;
                 operation.on_github = ended.on_github;
+                operation.on_gitea = ended.on_gitea;
             }
             if let Some(failure) = ended.failure {
                 let failure = one_line(&task.without_secret(&failure));
-                let name = one_line(&task.name);
-                terminal.borrow_mut().write_error(&match task.kind {
-                    Kind::Add => format!("The registration {name} was not added: {failure}"),
-                    Kind::Remove => format!("Removing the registration {name} failed: {failure}"),
-                    Kind::Update => format!("The update to version {name} failed: {failure}"),
-                    Kind::Connect => format!("The GitHub App was not connected: {failure}"),
-                })?;
+                let line = failure_line(&task, ended.state, &failure);
+                terminal.borrow_mut().write_error(&line)?;
             }
         }
         Ok(())
@@ -664,6 +683,36 @@ impl Worker {
                 Ended::DONE
             }
             Err(error) => not_added(&error),
+        }
+    }
+
+    /// Adds a registration on a Gitea server. Nothing here can permit `http`
+    /// or an authority of its own, so only a command on this machine can.
+    async fn add_on_gitea(&self, task: &Task) -> Ended {
+        let image = match self.settings.current() {
+            Ok(config) => config.default_image,
+            Err(error) => return Ended::failed("internal", &error),
+        };
+        let configure = ConfigureGitea {
+            command: task.command(),
+            client: self.github.client.clone(),
+            connector: self.github.connector.clone(),
+            access: Access::default(),
+            store: self.store.clone(),
+            default_name: self.host.borrow().default_name.clone(),
+            image,
+            containers: cfg!(target_os = "linux"),
+        };
+        match configure.run().await {
+            Ok(configured) => {
+                self.settings.reload().await;
+                Ended {
+                    code: configured.left.is_some().then_some("old_stays"),
+                    failure: configured.left,
+                    ..Ended::DONE
+                }
+            }
+            Err(error) => not_added_on_gitea(&error),
         }
     }
 
@@ -756,13 +805,72 @@ fn not_added(error: &ConfigureError) -> Ended {
               https://github.com",
         ),
         ConfigureError::NotSaved { name, agent_id, .. } => Ended {
-            on_github: Some(OnGitHub {
+            on_github: Some(Unsaved {
                 name: name.clone(),
                 id: *agent_id,
             }),
             ..Ended::failed(code, error)
         },
         _ => Ended::failed(code, error),
+    }
+}
+
+/// The line for the log about the operation of `task`, of which `failure`
+/// tells what went wrong. A done one could not do a part of its work.
+fn failure_line(task: &Task, state: State, failure: &str) -> String {
+    let name = one_line(&task.name);
+    match task.kind {
+        Kind::Add if state == State::Done => {
+            format!("The registration {name} was added: {failure}")
+        }
+        Kind::Add => format!("The registration {name} was not added: {failure}"),
+        Kind::Remove => format!("Removing the registration {name} failed: {failure}"),
+        Kind::Update => format!("The update to version {name} failed: {failure}"),
+        Kind::Connect => format!("The GitHub App was not connected: {failure}"),
+    }
+}
+
+fn not_added_on_gitea(error: &ConfigureGiteaError) -> Ended {
+    let code = gitea_addition_code(error);
+    let on_gitea = match error {
+        ConfigureGiteaError::NotSaved { name, id, .. } => Some(Unsaved {
+            name: name.clone(),
+            id: id.unsigned_abs(),
+        }),
+        _ => None,
+    };
+    Ended {
+        on_gitea,
+        ..Ended::failed(code, error)
+    }
+}
+
+fn gitea_addition_code(error: &ConfigureGiteaError) -> &'static str {
+    match error {
+        ConfigureGiteaError::Prompt(PromptError::Unattended("url")) => "wrong_gitea_url",
+        ConfigureGiteaError::Server(error) => gitea_code(error),
+        ConfigureGiteaError::Store(error) => store_code(error),
+        ConfigureGiteaError::Label { .. } | ConfigureGiteaError::NoContainers(_) => "wrong_label",
+        ConfigureGiteaError::NoLabels => "no_labels",
+        ConfigureGiteaError::Cleanup { error, .. } => gitea_addition_code(error),
+        ConfigureGiteaError::NotSaved { .. } => "not_saved",
+        ConfigureGiteaError::Client(_) | ConfigureGiteaError::Prompt(_) => "internal",
+    }
+}
+
+/// Why a call to a Gitea server failed. The server refuses a wrong
+/// registration token with a general code and names the token in the text.
+fn gitea_code(error: &GiteaError) -> &'static str {
+    match error {
+        GiteaError::Address(_) | GiteaError::Moved { .. } => "wrong_gitea_url",
+        GiteaError::Refused { message, .. } if message.contains("token") => "token_refused",
+        GiteaError::Header(_) => "token_refused",
+        GiteaError::Http(error) => match http_code(error) {
+            "github_unreachable" => "gitea_unreachable",
+            "github_failed" => "gitea_failed",
+            code => code,
+        },
+        _ => "gitea_failed",
     }
 }
 
@@ -790,19 +898,17 @@ fn addition_code(error: &ConfigureError) -> &'static str {
 fn removal_code(error: &RemoveError) -> &'static str {
     match error {
         RemoveError::Request(error) => request_code(error),
-        RemoveError::Gitea(GiteaError::Http(error)) | RemoveError::Client(error) => {
-            http_code(error)
-        }
-        RemoveError::Gitea(_) => "github_failed",
+        RemoveError::Gitea(error) => gitea_code(error),
         RemoveError::NoAccessToken(_) => "token_refused",
         RemoveError::Url(_) | RemoveError::NoGitHubUrl(_) | RemoveError::Registration(_) => {
             "broken_registration"
         }
         RemoveError::Io { .. } => "files_left",
         RemoveError::Store(error) => store_code(error),
-        RemoveError::Prompt(_) | RemoveError::NoRegistration(_) | RemoveError::Several(_) => {
-            "internal"
-        }
+        RemoveError::Client(_)
+        | RemoveError::Prompt(_)
+        | RemoveError::NoRegistration(_)
+        | RemoveError::Several(_) => "internal",
     }
 }
 

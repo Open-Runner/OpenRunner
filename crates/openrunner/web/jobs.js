@@ -109,7 +109,7 @@ export function placeOf(url) {
     return null;
   }
   const address = URL.canParse(url) ? new URL(url) : null;
-  if (address?.protocol !== "https:") {
+  if (!["https:", "http:"].includes(address?.protocol)) {
     return { text: url, href: null };
   }
   const path = address.pathname.replace(/^\/|\/$/g, "");

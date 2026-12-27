@@ -6,6 +6,8 @@ use std::collections::BTreeMap;
 use serde::Serialize;
 use tokio::sync::watch;
 
+use crate::command::ServerKind;
+
 /// The link of a registration to the server.
 #[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "lowercase")]
@@ -48,6 +50,7 @@ const MAX_FAILURE: usize = 500;
 struct Entry {
     link: Link,
     busy: Option<watch::Receiver<bool>>,
+    server: ServerKind,
     url: Option<String>,
     /// The last error line that was written.
     error: Option<String>,
@@ -62,7 +65,8 @@ pub struct Seen {
     pub link: Link,
     /// Whether a job runs.
     pub busy: bool,
-    /// Its address on GitHub, if it is known.
+    pub server: ServerKind,
+    /// Its address on the server, if it is known.
     pub url: Option<String>,
     /// Why it failed, until it is connected again.
     pub failure: Option<String>,
@@ -73,11 +77,12 @@ pub struct Seen {
 pub struct Live(RefCell<BTreeMap<String, Entry>>);
 
 impl Live {
-    /// Adds the registration `name` of the address `url`, or starts it again:
-    /// one that failed keeps the reason.
-    pub fn enter(&self, name: &str, url: Option<String>) {
+    /// Adds the registration `name` of the address `url` on `server`, or
+    /// starts it again: one that failed keeps the reason.
+    pub fn enter(&self, name: &str, server: ServerKind, url: Option<String>) {
         self.entry(name, |entry| {
             *entry = Entry {
+                server,
                 url,
                 failure: entry.failure.take(),
                 ..Entry::default()
@@ -132,6 +137,7 @@ impl Live {
                 name: name.clone(),
                 link: entry.link,
                 busy: entry.busy.as_ref().is_some_and(|busy| *busy.borrow()),
+                server: entry.server,
                 url: entry.url.clone(),
                 failure: entry.failure.clone(),
             })

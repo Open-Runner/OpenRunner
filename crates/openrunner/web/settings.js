@@ -82,6 +82,9 @@ const NUMBERS = ["days", "count"];
 
 /** What a control holds, as the server takes it. */
 function typed(kind, value) {
+  if (kind === "optional_switch") {
+    return value === "" ? null : value === "true";
+  }
   if (!NUMBERS.includes(kind)) {
     return value;
   }
@@ -229,10 +232,22 @@ function names(id, chosen, registrations, disabled) {
   return { element, read, write };
 }
 
-function settingControl(id, { kind, value, locked }, registrations) {
+/** On and off as values of a list, with their texts. */
+function onOff() {
+  return [
+    ["true", t("settings.on")],
+    ["false", t("settings.off")],
+  ];
+}
+
+function settingControl(id, { key, kind, value, locked }, registrations) {
   if (kind.choice) {
     const options = kind.choice.map((name) => [name, name]);
     return choice(id, value, options, locked);
+  }
+  if (kind === "optional_switch") {
+    const options = [["", t(`settings.unset.${key}`)], ...onOff()];
+    return choice(id, String(value ?? ""), options, locked);
   }
   if (kind === "names") {
     return names(id, value, registrations, locked);
@@ -391,13 +406,9 @@ class Form {
 
   #registration(registration, index) {
     const mode = this.#view.settings.find(({ key }) => key === "execution_mode");
-    const onOff = [
-      ["true", t("settings.on")],
-      ["false", t("settings.off")],
-    ];
     const choices = {
       execution_mode: mode.kind.choice.map((name) => [name, name]),
-      ...Object.fromEntries(SWITCHES.map((field) => [field, onOff])),
+      ...Object.fromEntries(SWITCHES.map((field) => [field, onOff()])),
     };
     const controls = new Map();
     const labels = FIELDS.map((field) => {

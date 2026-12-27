@@ -18,6 +18,8 @@ use super::*;
 use crate::config::Config;
 use crate::configure::tests as adding;
 use crate::configure::tests::{NAME, REGISTRATION_TOKEN, URL};
+use crate::configure_gitea::tests as on_gitea;
+use crate::gitea_registration::{self, GiteaRegistration};
 use crate::github_app::tests::{example_app, new_pem, registered};
 use crate::password::tests::Console;
 use crate::remove::tests as removing;
@@ -204,6 +206,7 @@ fn done(id: u64, kind: Kind, name: &str) -> Operation {
         state: State::Done,
         code: None,
         on_github: None,
+        on_gitea: None,
     }
 }
 
@@ -439,6 +442,143 @@ async fn a_failed_addition_tells_why_and_leaves_nothing() {
     ];
     for failure in failures {
         failure.check().await;
+    }
+}
+
+/// An addition to the Gitea server of `tls` with `more`.
+fn gitea_addition(tls: &TlsMock, more: &Value) -> Addition {
+    let mut body = json!({
+        "server_type": "gitea",
+        "url": tls.url("/example/web"),
+        "labels": "linux:host",
+    });
+    for (key, value) in more.as_object().unwrap() {
+        body[key] = value.clone();
+    }
+    addition(&body)
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_registration_on_gitea_is_added_and_its_token_stays_out_of_sight() {
+    let tls = on_gitea::gitea().await;
+    let machine = Machine::new(&tls, "");
+    let started = machine
+        .operations
+        .add(gitea_addition(&tls, &json!({ "registration": "g" })));
+    let ended = machine.carried_out(started).await;
+    assert_eq!(ended, done(1, Kind::Add, "g"));
+    assert_eq!(machine.registrations(), ["g"]);
+    let saved = gitea_registration::load(&machine.registration("g")).unwrap();
+    assert_eq!(saved.url(), tls.url("/example/web"));
+    assert_eq!(saved.labels, ["linux:host"]);
+    // Only a command on the machine gives these permissions.
+    assert_eq!(saved.access, Access::default());
+    assert_eq!(machine.reloads.borrow().len(), 1);
+    assert_eq!(machine.logged(), Vec::<String>::new());
+}
+
+/// Fails as `code` for an addition with `more`, which leaves nothing.
+async fn fails_on_gitea(tls: &TlsMock, code: &str, more: Value) {
+    let machine = Machine::new(tls, "");
+    let started = machine.operations.add(gitea_addition(tls, &more));
+    let ended = machine.carried_out(started).await;
+    assert_eq!((ended.state, ended.code), (State::Failed, Some(code)));
+    assert_eq!(machine.registrations(), Vec::<String>::new(), "{more}");
+    let shown = format!("{:?} {}", machine.logged(), json!(ended));
+    assert!(shown.contains("was not added"), "{shown}");
+    for secret in [REGISTRATION_TOKEN, PAT, "typed-password"] {
+        assert!(!shown.contains(secret), "{more}: {shown}");
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_failed_addition_on_gitea_tells_why_and_leaves_nothing() {
+    // The page cannot permit an address that is not encrypted.
+    let tls = on_gitea::gitea().await;
+    let plain = format!("{}/example/web", tls.server().uri());
+    let with_password = "https://admin:typed-password@gitea.example.com/a/b";
+    for (code, more) in [
+        ("wrong_gitea_url", json!({ "url": plain })),
+        ("wrong_gitea_url", json!({ "url": with_password })),
+        ("wrong_gitea_url", json!({ "url": "" })),
+        ("wrong_name", json!({ "registration": "../a" })),
+        ("gitea_unreachable", json!({ "url": NOWHERE })),
+    ] {
+        fails_on_gitea(&tls, code, more).await;
+    }
+    assert_eq!(adding::calls(&tls).await, Vec::<String>::new());
+    fails_on_gitea(&tls, "wrong_label", json!({ "labels": "a:docker://" })).await;
+    let refused = ResponseTemplate::new(401).set_body_string(format!("wrong: {PAT}"));
+    let at = format!("{}/registration-token", on_gitea::RUNNERS);
+    adding::mount(&tls, "POST", &at, refused).await;
+    let with_pat = json!({ "token": null, "pat": PAT });
+    fails_on_gitea(&tls, "token_refused", with_pat).await;
+
+    let other = TlsMock::start().await;
+    fails_on_gitea(&other, "wrong_gitea_url", json!({})).await;
+    for (code, message) in [
+        ("token_refused", "runner registration token not found"),
+        ("gitea_failed", "database is locked"),
+    ] {
+        let tls = TlsMock::start().await;
+        let hello = adding::answer(json!({ "data": "Hello, x!" }));
+        adding::mount(&tls, "POST", on_gitea::PING, hello).await;
+        let body = json!({ "code": "unknown", "message": message });
+        let refused = ResponseTemplate::new(500).set_body_json(body);
+        adding::mount(&tls, "POST", on_gitea::REGISTER, refused).await;
+        fails_on_gitea(&tls, code, json!({})).await;
+    }
+}
+
+/// Nobody reads what the command writes, so the operation tells it.
+#[tokio::test(flavor = "current_thread")]
+async fn a_replaced_registration_that_stays_on_gitea_is_told() {
+    let tls = on_gitea::gitea().await;
+    let machine = Machine::new(&tls, "");
+    let old = GiteaRegistration {
+        server_url: tls.url("").trim_end_matches('/').to_owned(),
+        ..gitea_registration::tests::gitea_registration()
+    };
+    let staging = Registrations::new(&machine.data()).prepare("g", false);
+    staging.unwrap().commit_gitea(&old).unwrap();
+    let more = json!({ "registration": "g", "replace": true });
+    let started = machine.operations.add(gitea_addition(&tls, &more));
+    let ended = machine.carried_out(started).await;
+    assert_eq!((ended.state, ended.code), (State::Done, Some("old_stays")));
+    let saved = gitea_registration::load(&machine.registration("g")).unwrap();
+    assert_eq!(saved.id, 8);
+    let log = machine.logged();
+    assert_eq!(log.len(), 1, "{log:?}");
+    assert!(log[0].contains("g was added") && log[0].contains("(id 7)"));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_removal_that_gitea_refuses_keeps_the_registration() {
+    let tls = on_gitea::gitea().await;
+    let refused = ResponseTemplate::new(401).set_body_string("wrong");
+    let at = format!("{}/7", on_gitea::RUNNERS);
+    adding::mount(&tls, "DELETE", &at, refused).await;
+    let machine = Machine::new(&tls, "");
+    let registration = GiteaRegistration {
+        server_url: tls.url("").trim_end_matches('/').to_owned(),
+        ..gitea_registration::tests::gitea_registration()
+    };
+    let staging = Registrations::new(&machine.data()).prepare("g", false);
+    staging.unwrap().commit_gitea(&registration).unwrap();
+    let body = json!({ "registration": "g", "pat": PAT });
+    let started = machine.operations.remove(removal(body));
+    let ended = machine.carried_out(started).await;
+    let expected = (State::Failed, Some("token_refused"));
+    assert_eq!((ended.state, ended.code), expected);
+    let kept = gitea_registration::load(&machine.registration("g")).unwrap();
+    assert_eq!(kept, registration);
+}
+
+#[test]
+fn an_addition_for_an_unknown_kind_of_server_is_refused() {
+    for kind in ["gitlab", "GitHub", ""] {
+        let body = json!({ "server_type": kind, "url": URL, "token": "t" });
+        assert!(serde_json::from_value::<Addition>(body).is_err(), "{kind}");
     }
 }
 

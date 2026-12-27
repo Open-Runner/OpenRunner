@@ -70,15 +70,15 @@ export const TEXTS = {
     "status.all": "All jobs",
     "status.idle": "Idle",
     "hold.jobs":
-      "No new job is taken: as many jobs run as this server may run at the same time ({limit}). The next jobs wait in the queue of GitHub.",
+      "No new job is taken: as many jobs run as this server may run at the same time ({limit}). The next jobs wait in the queue of GitHub or Gitea.",
     "hold.disk":
-      "No new job is taken: the disk of {path} has {free} free, and at least {min} is needed. The next jobs wait in the queue of GitHub.",
+      "No new job is taken: the disk of {path} has {free} free, and at least {min} is needed. The next jobs wait in the queue of GitHub or Gitea.",
     "hold.unknown_disk":
-      "No new job is taken: the free space of {path} cannot be read ({error}). The next jobs wait in the queue of GitHub.",
+      "No new job is taken: the free space of {path} cannot be read ({error}). The next jobs wait in the queue of GitHub or Gitea.",
     "status.job": "Runs a job",
     "link.starting": "Starting, the service cleans up first",
     "link.connected": "Connected",
-    "link.waiting": "Waits, no new job is taken. GitHub can show it as offline.",
+    "link.waiting": "Waits, no new job is taken. GitHub or Gitea can show it as offline.",
     "link.disconnected": "Not connected",
     "link.reconnecting": "Reconnecting",
     "link.ended": "Ended",
@@ -189,14 +189,15 @@ export const TEXTS = {
     "settings.about.cache_max_size":
       "The size limit of the cache for actions and tools. Example: 10GB.",
     "settings.about.cache_server":
-      "Keeps the caches of actions/cache, setup-node, Docker builds and similar tools on this server and not at GitHub. The first jobs after a change find no cache.",
+      "Keeps the caches of actions/cache, setup-node, Docker builds and similar tools on this server. Off: the jobs of GitHub use the caches at GitHub, and the jobs of Gitea have no cache. The first jobs after a change find no cache.",
+    "settings.unset.cache_server": "On only for Gitea (default)",
     "settings.about.cache_server_max_size":
       "The size limit of the caches on this server, for all repositories together. The caches that were not used for the longest time go first. Example: 20GB.",
     "settings.about.history_max_days": "Jobs older than this number of days leave the history.",
     "settings.about.history_max_size":
       "The size limit of the history. The oldest jobs leave it first. Example: 5GB.",
     "settings.about.max_concurrent_jobs":
-      "How many jobs may run at the same time on this server. The jobs of all registrations count together, and the others wait in the queue of GitHub. 0: no limit.",
+      "How many jobs may run at the same time on this server. The jobs of all registrations count together, and the others wait in the queue of GitHub or Gitea. 0: no limit.",
     "settings.about.min_free_disk":
       "No new job is taken while a disk has less free space than this. Running jobs go on. Example: 10GB. 0: off.",
     "settings.about.log_level":
@@ -240,14 +241,21 @@ export const TEXTS = {
     "token.registration": "Registration token",
     "token.removal": "Removal token",
     "token.pat": "Personal access token (PAT)",
-    "add.url": "Address on GitHub",
+    "add.server": "Server",
+    "add.url": "Address",
     "add.about.url": "The address of a repository, an organization or an enterprise.",
+    "add.about.url.gitea":
+      "The https address of a repository or an organization, or of the whole server.",
     "add.about.token":
       "The registration token is in the command that GitHub shows under Settings > Actions > Runners > New self-hosted runner. It is valid for 1 hour. A classic PAT needs the repo scope for a repository and admin:org for an organization. The token is used only for this step and is not saved.",
     "add.name": "Runner name",
-    "add.about.name": "The name that GitHub shows. Empty: the name of this machine.",
+    "add.about.token.gitea":
+      "Gitea shows the registration token under Settings > Actions > Runners > Create new Runner. A PAT needs the scope write:repository for a repository, write:organization for an organization and write:admin for the whole server. The token is used only for this step and is not saved.",
+    "add.about.name": "The name that the server shows. Empty: the name of this machine.",
     "add.labels": "Labels",
     "add.about.labels": "Extra labels with a comma between them. Example: gpu,large.",
+    "add.about.labels.gitea":
+      "Where the jobs of each label run, with a comma between them. Example: linux:host,ubuntu-latest:docker://node:24. Empty: the ubuntu labels of Gitea, in a container.",
     "add.runner_group": "Runner group",
     "add.about.runner_group": "Empty: the default group.",
     "add.registration": "Registration name",
@@ -258,6 +266,8 @@ export const TEXTS = {
       "The name that is saved in the registration. Empty: _work. It does not change where jobs run.",
     "add.replace": "Replace the runner of the same name",
     "add.about.replace": "GitHub may have a runner of this name already. This one takes its place.",
+    "add.about.replace.gitea":
+      "Replaces the registration of this name on this machine. Gitea removes the old runner only when you give a PAT.",
     "add.no_default_labels": "Leave out the default labels",
     "add.about.no_default_labels":
       "The runner gets only the labels that you typed, so at least one is needed.",
@@ -271,9 +281,11 @@ export const TEXTS = {
     "remove.busy": "This registration runs a job. That job goes on to its end.",
     "remove.about.token":
       "The removal token is in the command that GitHub shows under Settings > Actions > Runners > the runner > Remove. It is valid for 1 hour and is not saved.",
+    "remove.about.token.gitea":
+      "The PAT needs the scope write:repository for a repository, write:organization for an organization and write:admin for the whole server. It is not saved.",
     "remove.local": "Delete only the files on this machine",
     "remove.about.local":
-      "GitHub is not asked, so no token is needed. A runner that GitHub still has stays in its list.",
+      "The server is not asked, so no token is needed. A runner that it still has stays in its list.",
     "operation.add.running": "The registration {name} is being added…",
     "operation.add.done": "The registration {name} was added.",
     "operation.add.failed": "The registration {name} was not added.",
@@ -286,18 +298,28 @@ export const TEXTS = {
     "operation.update.failed":
       "Version {name} was not installed. The service goes on with the version it has.",
     "operation.only_files":
-      "If GitHub does not have this registration any more, choose to delete only the files.",
-    "operation.on_github":
-      "GitHub has the runner {name} (id {id}) now. Remove it there before you try again.",
+      "If the server does not have this registration any more, choose to delete only the files.",
+    "operation.on_server":
+      "{server} has the runner {name} (id {id}) now. Remove it there before you try again.",
     "operation.code.wrong_url":
       "The address is not that of a repository, an organization or an enterprise on https://github.com.",
+    "operation.code.wrong_gitea_url":
+      "There is no Gitea server at this address, or the address is not its final one. It must begin with https:// and hold no password.",
+    "operation.code.gitea_unreachable":
+      "The Gitea server could not be reached. A server without https or with a certificate of its own can be added only on this machine, with openrunner configure.",
+    "operation.code.gitea_failed":
+      "Gitea answered with an error. The log of the service has the details.",
+    "operation.code.wrong_label":
+      "A label cannot be used. Write name:host for jobs on this machine, or name:docker://image for jobs in a container. Only a Linux machine runs jobs in a container.",
+    "operation.code.old_stays":
+      "The old runner is still in the list of Gitea. Delete it there. The log of the service has the details.",
     "operation.code.token_refused":
-      "GitHub did not accept the token. It may be wrong, expired or for another address, or the address does not exist.",
+      "The server did not accept the token. It may be wrong, expired or for another address, or the address does not exist.",
     "operation.code.github_unreachable": "GitHub could not be reached.",
     "operation.code.github_failed":
       "GitHub answered with an error. The log of the service has the details.",
     "operation.code.no_group": "GitHub has no runner group of this name for this address.",
-    "operation.code.no_labels": "Without the default labels, at least one label is needed.",
+    "operation.code.no_labels": "At least one label is needed.",
     "operation.code.wrong_name":
       "The registration name can have only letters, digits, '-', '_' and '.', with no '.' at the start.",
     "operation.code.name_taken":
@@ -308,7 +330,7 @@ export const TEXTS = {
       "GitHub has a runner of this name already. Type another runner name or choose to replace it.",
     "operation.code.not_saved": "It could not be saved on this machine.",
     "operation.code.broken_registration":
-      "Its files cannot be used to ask GitHub. Choose to delete only the files.",
+      "Its files cannot be used to ask the server. Choose to delete only the files.",
     "operation.code.files_left":
       "Not all of its files could be deleted. The log of the service has the details.",
     "operation.code.settings_kept":
@@ -408,15 +430,15 @@ export const TEXTS = {
     "status.all": "Bütün işler",
     "status.idle": "Boşta",
     "hold.jobs":
-      "Yeni iş alınmıyor. Bu sunucuda aynı anda en çok {limit} iş çalışabilir ve bu sınır dolu. Sonraki işler GitHub kuyruğunda bekler.",
+      "Yeni iş alınmıyor. Bu sunucuda aynı anda en çok {limit} iş çalışabilir ve bu sınır dolu. Sonraki işler GitHub veya Gitea kuyruğunda bekler.",
     "hold.disk":
-      "Yeni iş alınmıyor. {path} dizininin diskinde {free} boş alan var, en az {min} gerekiyor. Sonraki işler GitHub kuyruğunda bekler.",
+      "Yeni iş alınmıyor. {path} dizininin diskinde {free} boş alan var, en az {min} gerekiyor. Sonraki işler GitHub veya Gitea kuyruğunda bekler.",
     "hold.unknown_disk":
-      "Yeni iş alınmıyor. {path} dizininin diskindeki boş alan okunamadı ({error}). Sonraki işler GitHub kuyruğunda bekler.",
+      "Yeni iş alınmıyor. {path} dizininin diskindeki boş alan okunamadı ({error}). Sonraki işler GitHub veya Gitea kuyruğunda bekler.",
     "status.job": "İş çalıştırıyor",
     "link.starting": "Başlıyor, servis önce temizlik yapıyor",
     "link.connected": "Bağlı",
-    "link.waiting": "Bekliyor, yeni iş alınmıyor. GitHub'da Offline görünebilir.",
+    "link.waiting": "Bekliyor, yeni iş alınmıyor. GitHub'da veya Gitea'da Offline görünebilir.",
     "link.disconnected": "Bağlı değil",
     "link.reconnecting": "Yeniden bağlanıyor",
     "link.ended": "Sona erdi",
@@ -529,14 +551,15 @@ export const TEXTS = {
     "settings.about.cache_max_size":
       "Action ve tool cache'inin boyut sınırı. Örnek: 10GB.",
     "settings.about.cache_server":
-      "actions/cache, setup-node, Docker build ve benzeri araçların cache'leri GitHub yerine bu sunucuda saklanır. Ayar değişince ilk işler cache bulamaz.",
+      "actions/cache, setup-node, Docker build ve benzeri araçların cache'leri bu sunucuda saklanır. Kapalıyken GitHub işleri GitHub'daki cache'i kullanır, Gitea işlerinin cache'i olmaz. Ayar değişince ilk işler cache bulamaz.",
+    "settings.unset.cache_server": "Yalnızca Gitea'da açık (varsayılan)",
     "settings.about.cache_server_max_size":
       "Bu sunucudaki cache'lerin, bütün repository'ler için toplam boyut sınırı. Önce en uzun süredir kullanılmayan cache'ler silinir. Örnek: 20GB.",
     "settings.about.history_max_days": "Bu gün sayısından eski işler geçmişten silinir.",
     "settings.about.history_max_size":
       "İş geçmişinin boyut sınırı. Önce en eski işler silinir. Örnek: 5GB.",
     "settings.about.max_concurrent_jobs":
-      "Bu sunucuda aynı anda en fazla kaç işin çalışacağı. Bütün kayıtların işleri birlikte sayılır, diğer işler GitHub'da sırada bekler. 0: sınır yok.",
+      "Bu sunucuda aynı anda en fazla kaç işin çalışacağı. Bütün kayıtların işleri birlikte sayılır, diğer işler GitHub'da veya Gitea'da sırada bekler. 0: sınır yok.",
     "settings.about.min_free_disk":
       "Bir diskteki boş alan bu değerin altına inince yeni iş alınmaz. Çalışan işler devam eder. Örnek: 10GB. 0: kapalı.",
     "settings.about.log_level":
@@ -580,14 +603,21 @@ export const TEXTS = {
     "token.registration": "Registration token",
     "token.removal": "Removal token",
     "token.pat": "Personal access token (PAT)",
-    "add.url": "GitHub adresi",
+    "add.server": "Sunucu",
+    "add.url": "Adres",
     "add.about.url": "Repository, organization veya enterprise adresi.",
+    "add.about.url.gitea":
+      "Repository'nin, organization'ın veya bütün sunucunun https adresi.",
     "add.about.token":
       "Registration token, GitHub'da Settings > Actions > Runners > New self-hosted runner sayfasındaki komutta yazar ve 1 saat geçerlidir. Classic PAT için repository'de repo, organization'da admin:org yetkisi gerekir. Token yalnızca bu işlemde kullanılır ve kaydedilmez.",
     "add.name": "Runner adı",
-    "add.about.name": "GitHub'da görünen ad. Boşsa bu makinenin adı kullanılır.",
+    "add.about.token.gitea":
+      "Registration token, Gitea'da Settings > Actions > Runners > Create new Runner altında yazar. PAT için repository'de write:repository, organization'da write:organization, bütün sunucuda write:admin yetkisi gerekir. Token yalnızca bu işlemde kullanılır ve kaydedilmez.",
+    "add.about.name": "Sunucuda görünen ad. Boşsa bu makinenin adı kullanılır.",
     "add.labels": "Label'lar",
     "add.about.labels": "Eklenecek label'lar. Aralarına virgül koyun. Örnek: gpu,large.",
+    "add.about.labels.gitea":
+      "Her label'ın işlerinin çalıştığı yer. Aralarına virgül koyun. Örnek: linux:host,ubuntu-latest:docker://node:24. Boşsa Gitea'nın ubuntu label'ları container içinde kullanılır.",
     "add.runner_group": "Runner group",
     "add.about.runner_group": "Boşsa varsayılan grup kullanılır.",
     "add.registration": "Kayıt adı",
@@ -598,6 +628,8 @@ export const TEXTS = {
       "Kayda yazılan dizin adı. Boşsa _work kullanılır. İşlerin çalıştığı dizin değişmez.",
     "add.replace": "Aynı adlı runner'ın yerine geç",
     "add.about.replace": "GitHub'da bu adda bir runner varsa yeni kayıt onun yerini alır.",
+    "add.about.replace.gitea":
+      "Bu makinede bu adda bir kayıt varsa yeni kayıt onun yerini alır. Eski runner'ın Gitea'dan da silinmesi için PAT gerekir.",
     "add.no_default_labels": "Varsayılan label'lar eklenmesin",
     "add.about.no_default_labels":
       "Runner yalnızca yazdığınız label'ları alır. Bu yüzden en az bir label yazmanız gerekir.",
@@ -611,9 +643,11 @@ export const TEXTS = {
     "remove.busy": "Bu kayıt şu anda bir iş çalıştırıyor. Bu iş sonuna kadar çalışır.",
     "remove.about.token":
       "Removal token, GitHub'da Settings > Actions > Runners > runner'ın adı > Remove sayfasındaki komutta yazar. 1 saat geçerlidir ve kaydedilmez.",
+    "remove.about.token.gitea":
+      "PAT için repository'de write:repository, organization'da write:organization, bütün sunucuda write:admin yetkisi gerekir. PAT kaydedilmez.",
     "remove.local": "Yalnızca bu makinedeki dosyaları sil",
     "remove.about.local":
-      "GitHub'a istek gönderilmez, bu yüzden token gerekmez. Runner GitHub'da duruyorsa listede kalır.",
+      "Sunucuya istek gönderilmez, bu yüzden token gerekmez. Runner sunucuda duruyorsa listede kalır.",
     "operation.add.running": "{name} kaydı ekleniyor…",
     "operation.add.done": "{name} kaydı eklendi.",
     "operation.add.failed": "{name} kaydı eklenemedi.",
@@ -625,19 +659,29 @@ export const TEXTS = {
       "{name} sürümü yüklendi. Çalışan iş kalmayınca servis bu sürümle yeniden başlatılacak.",
     "operation.update.failed": "{name} sürümü yüklenemedi. Servis şu anki sürümüyle çalışmayı sürdürüyor.",
     "operation.only_files":
-      "Bu kayıt GitHub'da artık yoksa yalnızca bu makinedeki dosyaları silmeyi seçin.",
-    "operation.on_github":
-      "GitHub'da {name} adlı runner (id {id}) oluştu. Yeniden denemeden önce onu GitHub'dan silin.",
+      "Bu kayıt sunucuda artık yoksa yalnızca bu makinedeki dosyaları silmeyi seçin.",
+    "operation.on_server":
+      "{server} üzerinde {name} adlı runner (id {id}) oluştu. Yeniden denemeden önce onu oradan silin.",
     "operation.code.wrong_url":
       "Adres, https://github.com üzerindeki bir repository, organization veya enterprise adresi değil.",
+    "operation.code.wrong_gitea_url":
+      "Bu adreste bir Gitea sunucusu yok veya sunucu başka bir adrese yönlendiriyor. Adres https:// ile başlamalı ve parola içermemeli.",
+    "operation.code.gitea_unreachable":
+      "Gitea sunucusuna ulaşılamadı. https kullanmayan veya kendi sertifikasını kullanan bir sunucu yalnızca bu makinede openrunner configure komutuyla eklenebilir.",
+    "operation.code.gitea_failed":
+      "Gitea hata cevabı verdi. Ayrıntılar servisin log'unda yazar.",
+    "operation.code.wrong_label":
+      "Bir label kullanılamıyor. Bu makinede çalışacak işler için ad:host, container içinde çalışacak işler için ad:docker://image yazın. Container yalnızca Linux makinede kullanılabilir.",
+    "operation.code.old_stays":
+      "Eski runner Gitea listesinde kaldı. Onu Gitea'dan silin. Ayrıntılar servisin log'unda yazar.",
     "operation.code.token_refused":
-      "GitHub token'ı kabul etmedi. Token yanlış, süresi dolmuş veya başka bir adrese ait olabilir. Adres de yanlış olabilir.",
+      "Sunucu token'ı kabul etmedi. Token yanlış, süresi dolmuş veya başka bir adrese ait olabilir. Adres de yanlış olabilir.",
     "operation.code.github_unreachable": "GitHub'a ulaşılamadı.",
     "operation.code.github_failed":
       "GitHub hata cevabı verdi. Ayrıntılar servisin log'unda yazar.",
     "operation.code.no_group": "GitHub'da bu adres için bu adda bir runner group yok.",
     "operation.code.no_labels":
-      "Varsayılan label'lar eklenmeyecekse en az bir label yazmanız gerekir.",
+      "En az bir label yazmanız gerekir.",
     "operation.code.wrong_name":
       "Kayıt adında yalnızca harf (a-z), rakam, '-', '_' ve '.' kullanılabilir. Ad '.' ile başlayamaz.",
     "operation.code.name_taken": "Bu makinede bu adda bir kayıt var. Başka bir kayıt adı yazın.",
@@ -647,7 +691,7 @@ export const TEXTS = {
       "GitHub'da bu adda bir runner var. Başka bir runner adı yazın veya onun yerine geçmeyi seçin.",
     "operation.code.not_saved": "Kayıt bu makineye kaydedilemedi.",
     "operation.code.broken_registration":
-      "Kaydın dosyaları GitHub'a istek göndermek için kullanılamıyor. Yalnızca bu makinedeki dosyaları silmeyi seçin.",
+      "Kaydın dosyaları sunucuya istek göndermek için kullanılamıyor. Yalnızca bu makinedeki dosyaları silmeyi seçin.",
     "operation.code.files_left":
       "Kaydın bütün dosyaları silinemedi. Ayrıntılar servisin log'unda yazar.",
     "operation.code.settings_kept":

@@ -11,10 +11,11 @@ use std::time::Duration;
 use openrunner_protocol::broker::Message;
 use tokio::sync::watch;
 
-use crate::command::Terminal;
+use crate::command::{ServerKind, Terminal};
 use crate::config::LogLevel;
 use crate::config_store::ConfigStore;
 use crate::dispatch::Dispatcher;
+use crate::gitea_registration;
 use crate::job::{self, Next, Stop};
 use crate::listener::{Ended, Listener, Output};
 use crate::live::Live;
@@ -124,6 +125,23 @@ impl Served {
     #[must_use]
     pub fn url(&self) -> Option<String> {
         self.registration.as_ref().ok()?.url()
+    }
+
+    /// The kind of server it is on. One that cannot be read is told by its
+    /// files.
+    #[must_use]
+    pub fn server(&self) -> ServerKind {
+        let is_on_gitea = if let Ok(registration) = &self.registration {
+            registration.on_github().is_none()
+        } else {
+            let dir = self.store.dir();
+            dir.is_some_and(|dir| matches!(gitea_registration::is_in(dir), Ok(true)))
+        };
+        if is_on_gitea {
+            ServerKind::Gitea
+        } else {
+            ServerKind::GitHub
+        }
     }
 }
 

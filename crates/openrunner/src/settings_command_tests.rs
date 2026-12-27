@@ -266,6 +266,7 @@ fn settings_shows_what_holds_and_no_secret() {
         "log_level warn set by OPENRUNNER_LOG_LEVEL"
     );
     assert_eq!(row(&shown, "web_listen"), "web_listen - after a restart");
+    assert_eq!(row(&shown, "cache_server  "), "cache_server - for new jobs");
     assert!(!shown.contains("hash"), "{shown}");
 }
 

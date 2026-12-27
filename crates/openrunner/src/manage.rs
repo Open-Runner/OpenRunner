@@ -11,6 +11,7 @@ use tokio::sync::oneshot;
 
 use crate::app_connect::{Created, Form, Pending};
 use crate::app_sync::{LastRead, Seen as AppRead};
+use crate::command::ServerKind;
 use crate::gate::{Gate, Hold};
 use crate::github_app::ConnectedApp;
 use crate::history::History;
@@ -34,7 +35,9 @@ pub struct RegistrationStatus {
     pub busy: bool,
     /// The running job in the history.
     pub job: Option<String>,
-    /// Its address on GitHub; a registration made for one job has none.
+    /// The kind of server it is on.
+    pub server_type: ServerKind,
+    /// Its address on that server; a registration made for one job has none.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub url: Option<String>,
     /// The error line of its failure, until it is connected again. The server
@@ -440,6 +443,7 @@ impl Manager {
                 link: link_of(&seen),
                 name: seen.name,
                 busy: seen.busy,
+                server_type: seen.server,
                 url: seen.url,
                 failure: seen.failure,
             })

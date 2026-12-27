@@ -311,6 +311,7 @@ const VIEW = {
     { key: "fork_pull_requests_disabled", kind: "names", value: ["b", "a"], locked: false },
     { key: "log_level", kind: { choice: ["info", "debug"] }, value: "info", locked: true },
     { key: "auto_update", kind: "switch", value: false, locked: false },
+    { key: "cache_server", kind: "optional_switch", value: null, locked: false },
   ],
   registrations: [
     {
@@ -350,6 +351,7 @@ function held(settings = {}, registrations = {}) {
         fork_pull_requests_disabled: ["a", "b"],
         log_level: "info",
         auto_update: false,
+        cache_server: "",
         ...settings,
       }),
     ),
@@ -393,6 +395,16 @@ test("only what the reader changed goes to the server", () => {
     sent({ auto_update: true }),
     '{"revision":"r1","settings":{"auto_update":true},"registrations":{}}',
   );
+  assert.equal(
+    sent({ cache_server: "false" }),
+    '{"revision":"r1","settings":{"cache_server":false},"registrations":{}}',
+  );
+  const cacheOn = VIEW.settings.map((one) =>
+    one.key === "cache_server" ? { ...one, value: true } : one,
+  );
+  assert.deepEqual(changeOf({ ...VIEW, settings: cacheOn }, held()).settings, {
+    cache_server: null,
+  });
   assert.equal(
     sent({ history_max_days: "", log_level: "debug" }),
     '{"revision":"r1","settings":{"history_max_days":null},"registrations":{}}',
@@ -510,6 +522,8 @@ test("a registration leads to its address on GitHub and nowhere else", () => {
     href: "https://github.com/octo-org/",
   });
   assert.equal(placeOf("https://octo.ghe.com/team/repo").text, "octo.ghe.com/team/repo");
+  const plain = "http://gitea.example.com:3000/team/repo";
+  assert.deepEqual(placeOf(plain), { text: "gitea.example.com:3000/team/repo", href: plain });
   assert.equal(placeOf(undefined), null);
   assert.equal(placeOf(""), null);
   for (const hostile of ["javascript:alert(1)", "data:text/html,x", "//evil.example", "x"]) {
@@ -598,6 +612,30 @@ test("a new registration is sent with one token and without what is empty", () =
   assert.deepEqual(requestOf(new Map()), {});
 });
 
+// What was typed for GitHub before the server was chosen is not shown then.
+test("a registration on Gitea is sent without what only GitHub has", () => {
+  const values = new Map([
+    ["url", "https://gitea.example.com/a/b"],
+    ["kind", "pat"],
+    ["token", "t"],
+    ["labels", "linux:host"],
+    ["runner_group", "team"],
+    ["work", "w"],
+    ["no_default_labels", true],
+    ["disable_update", true],
+    ["replace", true],
+  ]);
+  const sent = (server) => requestOf(new Map([["server_type", server], ...values]));
+  assert.deepEqual(sent("gitea"), {
+    server_type: "gitea",
+    url: "https://gitea.example.com/a/b",
+    labels: "linux:host",
+    replace: true,
+    pat: "t",
+  });
+  assert.equal(sent("github").runner_group, "team");
+});
+
 // A job of github.com has no address of a server in its record. Everything
 // in the record can come from a job, so only the address of a page is a link.
 test("a job leads to its run on the server that gave it", () => {
@@ -632,6 +670,8 @@ test("the reader is told how each operation goes and why it failed", () => {
     "broken_registration",
     "code_refused",
     "files_left",
+    "gitea_failed",
+    "gitea_unreachable",
     "github_failed",
     "github_unreachable",
     "internal",
@@ -642,10 +682,13 @@ test("the reader is told how each operation goes and why it failed", () => {
     "not_installed",
     "not_saved",
     "not_trusted",
+    "old_stays",
     "release_unreachable",
     "settings_kept",
     "taken_on_github",
     "token_refused",
+    "wrong_gitea_url",
+    "wrong_label",
     "wrong_name",
     "wrong_url",
   ]) {
@@ -676,7 +719,9 @@ test("the reader is told what only they can do", () => {
   }
   assert.ok(!toldInEnglish({ kind: "add" }).includes(TEXTS.en["app.left"]));
   const left = toldInEnglish({ code: "not_saved", on_github: { name: "runner-1", id: 36 } });
-  assert.match(left, /runner-1.*36/);
+  assert.match(left, /GitHub.*runner-1.*36/);
+  const onGitea = toldInEnglish({ code: "not_saved", on_gitea: { name: "runner-1", id: 8 } });
+  assert.match(onGitea, /Gitea.*runner-1.*8/);
   const refused = (kind) => toldInEnglish({ kind, code: "token_refused" });
   assert.ok(refused("remove").endsWith(TEXTS.en["operation.only_files"]));
   assert.ok(!refused("add").includes(TEXTS.en["operation.only_files"]));
