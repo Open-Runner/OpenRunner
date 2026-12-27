@@ -6,12 +6,14 @@
 - OpenRunner runs the jobs of Gitea servers, version 1.27.0 or later, and of Forgejo servers, version 15 or later, next to the ones of GitHub in the same service. Add a registration with `openrunner configure --server-type gitea` or `--server-type forgejo`, on the **Registrations** page of the web interface or with the MCP tool `add_registration`. The new guide "Gitea and Forgejo Actions" describes the labels, the certificates and what differs from GitHub.
 - `--ca-file` lets a registration on Gitea or Forgejo trust your own certificate authority, and `--allow-http` permits a server without `https`.
 - The history of a job keeps the address of its server, so the link of a job on Gitea or Forgejo leads to that server.
+- The skill of the plugin also moves the jobs of a repository on a Gitea or Forgejo server. It can now measure a Mac and the computer it runs on, it changes the settings with `openrunner set`, and it checks that a server is connected with its GitHub App before it relies on the App.
 
 ### Changed
 - The **Settings** page of the web interface shows `cache_server` as a list: on, off, or the default, which is on only for registrations on Gitea and Forgejo. While the setting is not in `config.toml`, the MCP tool `get_settings` gives `null` for it instead of `false`.
 
 ### Fixed
 - A canceled job and a stop of the service no longer wait until the download of Node.js ends. Only the first JavaScript action on a machine downloads it, and on a slow connection the job went on for minutes after the cancel. The time limit of the step now ends the download too.
+- The skill of the plugin no longer shows the hash of the web password and of the MCP token when it reads the settings of a server.
 
 ## [1.6.1] - 2026-12-26
 

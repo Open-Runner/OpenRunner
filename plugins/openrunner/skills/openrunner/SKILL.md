@@ -2,16 +2,13 @@
 name: openrunner
 description: >
   Moves the GitHub Actions jobs of the current repository onto a self-hosted
-  OpenRunner runner (github.com/Open-Runner/OpenRunner). It scans every
-  workflow and the test code, reads which runners the repository has on GitHub,
-  measures the runner server over SSH when the user gives a connection, tells the
-  user what breaks in container mode and in host mode before the user picks one,
-  then changes the workflow files for that mode and, with the user's approval,
-  registers the repository, sets the execution mode, adds parallel registrations
-  and applies the change to the running service. On a server that is connected
-  with its GitHub App, the user chooses the repository on GitHub and no command
-  runs on the server. Without SSH it lists the server commands in the report. Use it whenever the user calls
-  the openrunner skill, mentions OpenRunner, wants CI on their own or a self-hosted
+  OpenRunner runner (github.com/Open-Runner/OpenRunner), also for a repository
+  on a Gitea or Forgejo server. It scans the workflows and the test code, finds
+  the runners of the repository, measures the runner server when the user gives
+  a connection, tells what breaks in container mode and in host mode, then
+  changes the workflows and, with approval, registers the repository on the
+  server and proves the move with a real run. Use it whenever the user calls the
+  openrunner skill, mentions OpenRunner, wants CI on their own or a self-hosted
   runner, says GitHub Actions minutes, billing or a spending limit block the
   builds ("dakika bitti", "faturalama engeli", "kendi runner'ımda çalışsın",
   "self-hosted runner'a geçir"), or asks how many OpenRunner jobs run at once.
@@ -20,7 +17,7 @@ description: >
 license: MIT
 metadata:
   author: KilimcininKorOglu
-  version: "1.3.0"
+  version: "1.4.0"
   category: devops
 argument-hint: ""
 ---
@@ -29,17 +26,19 @@ argument-hint: ""
 
 OpenRunner implements the GitHub Actions self-hosted runner protocol in Rust. One `openrunner run` process serves many registrations. A job runs either directly on the server ("host") or in a Docker container ("container"). This skill moves one repository onto it, from the first scan to a verified run.
 
-Two reference files hold the details:
+Three reference files hold the details:
 
 - `references/facts.md`: every OpenRunner behavior this skill relies on, each with its source. Read it before Step 3. Tell the user no OpenRunner behavior that is not in that file and that you did not measure in this run, because the user acts on what the report says.
-- `references/server.md`: the exact SSH commands for the inventory, the probes, the idle check, the config edit, the registration, and the reload, update or restart that applies them. Read it before Step 3.
+- `references/server.md`: the exact commands for the inventory, the probes, the idle check, the config edit, the registration, and the reload, update or restart that applies them. Read it before Step 3.
+- `references/gitea.md`: what is different for a repository on a Gitea or Forgejo server, step by step. Read it in Step 1 for such a repository, and never for one on GitHub.
 
 ## Ground rules
 
 - Write to the user in the user's language. The skill text is English; the report is not.
 - AskUserQuestion and Read are the names of tools in Claude Code. In another agent, use its own tool for the same purpose. Without a tool for questions, write the question with its options as your message, end the turn and wait for the answer.
 - Reading the server needs no approval. Every server change (config edit, new registration, update, restart) needs the user's approval in this run, asked with AskUserQuestion that lists each change. The user wants to see what changes on a shared machine before it changes.
-- Never print a registration token, `.credentials` or `.credentials_rsaparams`. The token travels on stdin only (`references/server.md`, section 6).
+- Never print a registration token, an access token, `.gitea`, `.credentials` or `.credentials_rsaparams`, and never ask the user to write a token into the conversation. The token travels on stdin only (`references/server.md`, section 6). Print `config.toml` only through the inventory command, because the file can hold password hashes (facts 37).
+- When this session has the MCP tools of that OpenRunner server, `get_status` and `get_settings` can take the place of the inventory, and `change_settings` the place of the config edit, after the same approval. Do not give a token to `add_registration` (facts 39).
 - From version 1.1.0 on, a new registration or a config edit needs no restart (facts 2). Never ask for one there, except for a key that facts 2 names.
 - A restart stops every running job of every repository on that server. When one is needed, restart only after the idle check of `references/server.md`, section 4 passes.
 - Label every number in the report as measured or documented. A value you could not measure is "not measured", with the reason.
@@ -55,7 +54,7 @@ find .github/workflows -maxdepth 1 -type f \( -name '*.yml' -o -name '*.yaml' \)
 find .github/actions -name 'action.y*ml' 2>/dev/null
 ```
 
-Stop and tell the user when there is no GitHub remote or no workflow file. This skill does not cover repositories on a Gitea or Forgejo server: OpenRunner can serve them in a version later than 1.6.1, so name the guide https://openrunner.keremgok.tr/gitea/ to the user of such a repository. Record the visibility: a public repository needs fork pull request protection (facts 12).
+The remote decides the way. For `github.com`, go on here. For another host, read `references/gitea.md` now and follow it beside this file; the guide for the user is https://openrunner.keremgok.tr/gitea/. When the repository has remotes on both, ask the user which one runs the jobs. GitHub Enterprise Server and GitLab are not supported. Stop and tell the user when there is no remote or no workflow file. Record the visibility: a public repository needs fork pull request protection (facts 12).
 
 ## Step 2: Scan the project
 
@@ -74,7 +73,7 @@ rg -n --hidden 'actions/cache|actions/setup-|\bcache:|type=gha|sccache|rust-cach
 rg -n --hidden '(main|pre|post|image):\s*.?\.\./' .github
 ```
 
-For each `uses:` of a remote action, check whether it is a Docker action: `docker://` in the reference, or `runs.using: docker` in its `action.yml` (`gh api "repos/OWNER/ACTION/contents/action.yml?ref=REF" --jq .content | base64 -d`; keep the quotes, because zsh reads an unquoted `?` as a glob and stops). Docker actions need Docker on the runner. For an action in a subdirectory (`OWNER/ACTION/SUBDIR@REF`), read `SUBDIR/action.yml`. In every `action.yml` you read, look for a `main`, `pre`, `post` or `image` path that starts with `../`, and in a composite action for a step that uses `actions/cache/save` or `actions/cache/restore`: a server of version 1.2.1 or older fails such a step (facts 29).
+For each `uses:` of a remote action, check whether it is a Docker action: `docker://` in the reference, or `runs.using: docker` in its `action.yml` (`gh api "repos/OWNER/ACTION/contents/action.yml?ref=REF" --jq .content | base64 -d`; keep the quotes, because zsh reads an unquoted `?` as a glob and stops). Docker actions need Docker on the runner. For an action in a subdirectory (`OWNER/ACTION/SUBDIR@REF`), read `SUBDIR/action.yml`. An action of a private repository needs a server of version 1.2.1 or later (facts 38). Note each `action.yml` with `using: node12`, `node16` or `node20`, because a server of version 1.2.1 or later runs it on Node.js 24 (facts 16). In every `action.yml` you read, look for a `main`, `pre`, `post` or `image` path that starts with `../`, and in a composite action for a step that uses `actions/cache/save` or `actions/cache/restore`: a server of version 1.2.1 or older fails such a step (facts 29).
 
 Scan the test code for tests that depend on the user ID, because a container job usually runs as root and root ignores file permissions (facts 20, 22):
 
@@ -112,20 +111,22 @@ Do not look for the server yourself. A host alias in `~/.ssh/config` says nothin
 gh api repos/OWNER/REPO/actions/runners --jq '.runners[] | {name, status, busy, labels: [.labels[].name]}'
 ```
 
-- **The repository has a runner** with the label of the server (default `openrunner`): the move needs no new registration. Record its name and status.
-- **The repository has no such runner**: one must be added in Step 6. Tell the user the two ways (facts 33): on a server with version 1.5.0 or later that is connected with its GitHub App, the user chooses the repository for that App on GitHub and the server adds the registration itself; on every version, a registration is added on the server with a token.
+- **The repository has a runner** with the label of the server (default `openrunner`): the move needs no new registration. Record its name and status. An `offline` runner takes no job: find the reason in the inventory (`status`, `doctor`) before you change the workflow.
+- **The repository has no such runner**: one must be added in Step 6. Tell the user the two ways (facts 33): on a server with version 1.5.0 or later that is connected with its GitHub App, the user chooses the repository for that App on GitHub and the server adds the registration itself; on every version, a registration is added on the server with a token. An App that the user installed on GitHub for all repositories is not enough: the server itself must be connected with it. The inventory shows whether it is. When the user says that the App is active for all repositories and the runner is missing, this is the first thing to check.
 
-Then ask the user with AskUserQuestion whether you may measure the server over SSH. The options are "No SSH" and "Over SSH", and for the second one the user types the host name. Do not offer names from `~/.ssh/config`. The measurement makes the report exact (mode, image, missing commands), and the move works without it.
+The list has only the runners of the repository. For a repository of an organization, a runner of the organization can take the jobs too. Read it with `gh api orgs/ORG/actions/runners` and the same `--jq`; it needs the scope `admin:org`, so on a 403 ask the user what the page **Settings > Actions > Runners** of the repository lists.
 
-With a host name:
+Then ask the user with AskUserQuestion whether you may measure the server over SSH. The options are "No SSH", "Over SSH" and "It runs on this computer", and for the second one the user types the host name. For the third one, use section 8 of `references/server.md`. Do not offer names from `~/.ssh/config`. The measurement makes the report exact (mode, image, missing commands), and the move works without it.
 
-1. Run the connection test (`references/server.md`, section 1). If it fails, show the error line and continue on the no-SSH path.
+With a host name or on this computer:
+
+1. Over SSH, run the connection test (`references/server.md`, section 1). If it fails, show the error line and continue on the no-SSH path.
 2. Run the read-only inventory (section 2).
 3. Probe every command from the Step 2 table in the job image and, as the service user, on the host (section 3).
 
 Stop when OpenRunner is not installed on the server, and point the user to the Quick Start (https://openrunner.keremgok.tr/getting-started/). Installing OpenRunner is not part of this skill.
 
-Without SSH: use the documented defaults from `references/facts.md` (`auto` mode, the default image of facts 14 and 30, label `openrunner`) and mark every server value "not measured".
+Without a measurement: use the documented defaults from `references/facts.md` (`auto` mode, the default image of facts 14 and 30, label `openrunner`) and mark every server value "not measured".
 
 Work out the effective mode that this repository's registrations would get today: the `[registrations.<name>]` value, else the unit's `OPENRUNNER_EXECUTION_MODE`, else the global `execution_mode`, else `auto` (facts 8, 14).
 
@@ -136,14 +137,14 @@ Show the report before any question, so the user sees the problems before choosi
 1. **Jobs**: how many jobs can move, and which cannot (Windows jobs unless a Windows server with version 1.5.0 or later has the repository, facts 6; macOS jobs unless the server is Apple Silicon), with the reason.
 2. **Container mode**: the commands missing from the image and the install steps they need; workspace bind mounts that break (facts 19); tests that skip or fail as root (facts 22); the Docker socket in every job (facts 18); root-owned files in shared directories (facts 21).
 3. **Host mode**: every `sudo` and package install that fails (facts 23); every `container:`, `services:` and Docker action, because each of them fails (facts 14); the commands missing on the host; the host OS and its package manager; state that stays on the server between jobs, and the full checkout in each job of a large repository, which `keep_workspace` avoids (facts 34); programs that a step leaves in the background (facts 25); root-owned shared directories that a host job cannot write (facts 21).
-4. **Server**: the effective mode today and the config change each choice needs; for a public repository, the fork protection entry (facts 12). When the effective mode is `auto` and the server will not change (no SSH, or the user declines), container mode is still possible from the project side: a job with a `container:` key runs in Docker under `auto` and `container`, and fails under `host` (facts 14).
-5. **Dependency caches**: compare the server version with facts 28 and 29. On version 1.2.1 or older, name every job that fails because of `actions/cache/save`, `actions/cache/restore` or another action path that starts with `../`; such a job moves only after the server runs a newer version, or when the workflow can use `actions/cache` instead. On version 1.3.0 or older, do the same for each job with `actions/setup-dotnet` (facts 32); there the job image `dotnet` can replace the action. Say where the caches stay: at GitHub by default, or on the server when `cache_server` is on. On a newer version with the setting off, name the setting and that it holds for every registration of the server; change it only when the user asks for it. When the version is not measured, say that both points depend on it.
-6. **Parallel jobs**: the widest stage, and that one registration runs one job at a time (facts 1).
+4. **Server**: the effective mode today and the config change each choice needs; for a public repository, the fork protection entry (facts 12); a value of `max_concurrent_jobs` or `min_free_disk` that can hold jobs back (facts 1); an environment variable that the workflow expects from the machine, which `extra_env` can give to the host jobs of one registration (facts 11). When the version is old, name what a newer one changes for this repository and offer `openrunner update`, which stops no job (facts 3). When the effective mode is `auto` and the server will not change (no SSH, or the user declines), container mode is still possible from the project side: a job with a `container:` key runs in Docker under `auto` and `container`, and fails under `host` (facts 14).
+5. **Dependency caches**: compare the server version with facts 28 and 29. On version 1.2.1 or older, name every job that fails because of `actions/cache/save`, `actions/cache/restore` or another action path that starts with `../`; such a job moves only after the server runs a newer version, or when the workflow can use `actions/cache` instead. On version 1.3.0 or older, do the same for each job with `actions/setup-dotnet` (facts 32); there the job image `dotnet` can replace the action. Say where the caches stay: at GitHub by default, or on the server when `cache_server` is on. On a newer version with the setting off, name the setting and that it holds for every registration of the server; change it only when the user asks for it. When the version is not measured, say that these points depend on it.
+6. **Parallel jobs**: the widest stage, and that one registration runs one job at a time (facts 1). A lower `max_concurrent_jobs` of the server wins over the number of registrations.
 
 Then ask with AskUserQuestion, one decision per question:
 
 - **Mode.** Recommend container unless the report found a container blocker that the project cannot fix: a container job leaves nothing on the server, keeps `sudo` and package installs working, and runs `container:` and `services:` jobs. Recommend host when only host mode runs every job. Name in each option the problems that choice brings.
-- **Parallel registrations.** Recommend `N = min(widest stage, CPU count / 2, available memory in GiB / 2)`, rounded down, at least 1. In container mode also propose `cpus = CPU count / N` and `memory = 80 % of total memory / N` per registration, so parallel jobs cannot starve each other. Say these are starting values.
+- **Parallel registrations.** Recommend `N = min(widest stage, CPU count / 2, available memory in GiB / 2)`, rounded down, at least 1, and at most `max_concurrent_jobs` when that is set. Without a measurement, recommend 1 and say why. In container mode also propose `cpus = CPU count / N` and `memory = 80 % of total memory / N` per registration, so parallel jobs cannot starve each other. Say these are starting values.
 - **Jobs that cannot move**, only when there are some: keep them on GitHub-hosted runners (they still use GitHub minutes) or leave them out of this change.
 
 ## Step 5: Change the project
@@ -178,23 +179,23 @@ Then:
 
 With SSH, ask once with AskUserQuestion and list every change: the config lines (with the backup file name), each new registration name, the fork protection entry, and how the change is applied: a reload, or for a version before 1.1.0 the update or the restart with its idle condition. After the approval, follow `references/server.md` in this order:
 
-1. Back up and edit `config.toml` (section 5). Skip it when nothing in the file needs to change.
-2. Register each new registration (section 6).
-3. Apply the change as section 7 says for the version of the server. From 1.1.0 on this is `openrunner reload`, without a restart and without an idle check (facts 2).
+1. Back up `config.toml` and change the global values, for a public repository also `fork_pull_requests_disabled` (section 5). Skip it when nothing in the file needs to change.
+2. Register each new registration (section 6), then set its own values (section 5).
+3. Apply the change as section 7 says for the version of the server. From 1.3.0 on `openrunner set` has already applied it, and from 1.1.0 on `openrunner reload` does; both without a restart and without an idle check (facts 2).
 4. Verify: `active`, a "Listening for Jobs" line for each new registration (after an update or a restart, for each registration of the server), and every registration of this repository `online` on GitHub. On failure, restore the backup as section 7 shows and report.
 
-Without SSH, put the same commands into the report as a numbered list, with `OWNER/REPO`, the registration names and the config lines filled in. The registration command keeps the `gh api ... | ssh ...` form so the token never appears on a screen.
+Without SSH, put the same commands into the report as a numbered list, with `OWNER/REPO`, the registration names and the config lines filled in. The registration command keeps the `gh api ... | ssh ...` form so the token never appears on a screen. Name `openrunner doctor` as the last command: it tells the user what is wrong when the runner does not come online.
 
-Through the GitHub App of the server (version 1.5.0 or later, facts 33), no command runs on the server:
+Through the GitHub App of the server (version 1.5.0 or later, facts 33), no command runs on the server. Use this way only when the inventory or the user (from `openrunner status` or the **Registrations** page) confirms that the server is connected:
 
-1. Give the user the address `https://github.com/settings/installations` and ask them to open **Configure** next to the App of the server (its name starts with `openrunner-`) and to add this repository to the chosen repositories. With "All repositories" there is nothing to do.
+1. Give the user the address `https://github.com/settings/installations` and ask them to open **Configure** next to the App of the server (its name starts with `openrunner-`) and to add this repository to the chosen repositories. With "All repositories" there is nothing to do. The App is private to the account that connected the server, so a repository of another account or of an organization that does not own the App needs a token.
 2. Wait for the runner with a bounded loop of at most 7 minutes, because the server reads the choice every 5 minutes: repeat the `gh api repos/OWNER/REPO/actions/runners` call of Step 3 every 20 seconds until a runner with the label of the server is `online`. When none appears, say so and name what to check on the server: `openrunner status` shows the App and its last read, and the service log names the reason.
 3. The server adds one registration for the repository, with the name `<server>-<repository>`. More registrations for parallel jobs, the values of a `[registrations.<name>]` section and, for a public repository, the entry in `fork_pull_requests_disabled` (facts 12) are still changes on the server: make them over SSH with the approval above, or put them into the report as commands (`openrunner set`, or the Settings page of the web interface).
 
 ## Step 7: Verify with a real run
 
 1. Push the commit, or start a `workflow_dispatch` workflow with `gh workflow run`. When a workflow runs only on `release`, say it was not run; do not create a release only to test.
-2. Watch the run. Print each job's conclusion as it lands. On the first job that is neither `success` nor `skipped`, print its name and the full output of `gh run view RUN --log-failed`, and stop to report. Do not cut the log with `tail`, because the cause is often above the last lines. Use a bounded background loop, not a bare `gh run watch`.
+2. Watch the run. Print each job's conclusion as it lands. On the first job that is neither `success` nor `skipped`, print its name and the full output of `gh run view RUN --log-failed`, and stop to report. A job that stays `queued` has no runner that takes it: compare its `runs-on` with the labels of the runner list, and look at the limits of facts 1. Do not cut the log with `tail`, because the cause is often above the last lines. Use a bounded background loop, not a bare `gh run watch`.
 3. Prove the mode from the step list of one moved job (facts 15): `gh run view RUN --json jobs --jq '.jobs[] | select(.name == "JOB") | .steps[].name'`. Name the job, because the first job of the run can be one that stayed on a GitHub-hosted runner. "Initialize containers" present means container mode; absent means host mode.
 4. With more than one registration, check that jobs ran at the same time: compare the `startedAt` and `completedAt` values of the matrix jobs (`gh run view RUN --json jobs --jq '.jobs[] | {name, startedAt, completedAt}'`).
 
@@ -203,7 +204,7 @@ Through the GitHub App of the server (version 1.5.0 or later, facts 33), no comm
 In this order:
 
 1. What changed in the project: files and commit.
-2. What changed on the server: backup file, config lines, registration names, and how the change was applied (reload, update or restart, with the time). Or, without SSH, the command list.
+2. What changed on the server: backup file, config lines, registration names, and how the change was applied (`openrunner set`, reload, update or restart, with the time). Or, without SSH, the command list.
 3. Verification: the run URL, each job's conclusion, the mode proven from the step list, and whether jobs ran in parallel.
 4. What was not verified and why (for example a release-only workflow).
 5. What remains: jobs still on GitHub-hosted runners, tests that skip as root, the decisions the user still has to make.

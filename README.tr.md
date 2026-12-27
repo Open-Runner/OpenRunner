@@ -80,7 +80,7 @@ jobs:
 
 ## Kodlama Agent'ları için Plugin
 
-Plugin, bir repository'nin GitHub Actions job'larını OpenRunner sunucunuza taşıyan bir skill ekler. Plugin'i kurun, repository'yi agent'ınızda açın ve job'ları OpenRunner'a taşımasını isteyin.
+Plugin, GitHub, Gitea veya Forgejo'daki bir repository'nin Actions job'larını OpenRunner sunucunuza taşıyan bir skill ekler. Plugin'i kurun, repository'yi agent'ınızda açın ve job'ları OpenRunner'a taşımasını isteyin.
 
 | Agent              | Kurulum                                                                                                          | Güncelleme                                                                               |
 |--------------------|------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------|

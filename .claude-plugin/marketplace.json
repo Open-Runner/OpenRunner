@@ -9,7 +9,7 @@
     {
       "name": "openrunner",
       "source": "./plugins/openrunner",
-      "description": "Moves the GitHub Actions jobs of a repository onto a self-hosted OpenRunner server"
+      "description": "Moves the Actions jobs of a repository on GitHub, Gitea or Forgejo onto a self-hosted OpenRunner server"
     }
   ]
 }

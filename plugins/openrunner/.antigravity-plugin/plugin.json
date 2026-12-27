@@ -2,7 +2,7 @@
   "$schema": "https://antigravity.google/schemas/v1/plugin.json",
   "name": "openrunner",
   "displayName": "OpenRunner",
-  "description": "Moves the GitHub Actions jobs of a repository onto a self-hosted OpenRunner server",
+  "description": "Moves the Actions jobs of a repository on GitHub, Gitea or Forgejo onto a self-hosted OpenRunner server",
   "author": {
     "name": "KilimcininKorOglu",
     "url": "https://github.com/KilimcininKorOglu"

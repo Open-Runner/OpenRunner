@@ -80,7 +80,7 @@ jobs:
 
 ## Plugin for Coding Agents
 
-The plugin adds a skill that moves the GitHub Actions jobs of a repository onto your OpenRunner server. Install it, open the repository in your agent, and ask the agent to move its jobs to OpenRunner.
+The plugin adds a skill that moves the Actions jobs of a repository on GitHub, Gitea or Forgejo onto your OpenRunner server. Install it, open the repository in your agent, and ask the agent to move its jobs to OpenRunner.
 
 | Agent              | Install                                                                                                      | Updates                                                                                 |
 |--------------------|--------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------|
