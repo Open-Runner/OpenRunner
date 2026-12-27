@@ -390,6 +390,12 @@ impl JobContexts {
         lookup(&self.values, name)
     }
 
+    /// The kind of the server that sent the job as a task.
+    #[must_use]
+    pub fn server(&self) -> Option<ServerType> {
+        self.server
+    }
+
     /// Whether step debug output (`runner.debug == "1"`) is enabled.
     #[must_use]
     pub fn step_debug(&self) -> bool {

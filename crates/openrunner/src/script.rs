@@ -15,6 +15,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use openrunner_expr::ordinal_upper;
+use openrunner_protocol::gitea::ServerType;
 use openrunner_protocol::guid::new_guid;
 use openrunner_protocol::job_message::{ContextData, Endpoint, JobBody, Step};
 use openrunner_protocol::run_service::{AnnotationLevel, Telemetry};
@@ -671,16 +672,17 @@ impl Run<'_, '_, '_, '_> {
             .defaults
             .and_then(|defaults| input(defaults, "shell"));
         let option = given.or(defaults).filter(|shell| !shell.is_empty());
+        let is_strict = self.job.body.server == Some(ServerType::Forgejo);
         let Some(id) = self.host.id else {
-            return host_shell(self.host, &self.job.prepend_path, option);
+            return host_shell(self.host, &self.job.prepend_path, option, is_strict);
         };
-        match option {
-            Some(option) => Ok(Shell::from_option(option)),
-            None => Ok(Shell::default_with(
-                text::DEFAULT_COMMAND,
-                &self.default_shell(id).await?,
-            )),
+        if let Some(option) = option {
+            return Ok(Shell::from_option(option));
         }
+        let program = self.default_shell(id).await?;
+        let has_bash = program != text::DEFAULT_COMMAND;
+        let command = text::bash_command(is_strict && has_bash);
+        Ok(Shell::default_with(command, &program))
     }
 
     /// The program of the default shell of the job container `id`, looked up
@@ -789,8 +791,14 @@ pub(crate) struct ContainerExecSpec<'a> {
 /// The shell of a step that runs on the machine itself: the shell option
 /// `option`, or the default shell. Its program is looked up in the added
 /// directories `added` and then in the search path of `host`; the
-/// environment of the step does not count.
-fn host_shell(host: &Host<'_>, added: &[String], option: Option<&str>) -> Result<Shell, Outcome> {
+/// environment of the step does not count. With `is_strict` a `bash` as the
+/// default shell also ends the step when a part of a pipe fails.
+fn host_shell(
+    host: &Host<'_>,
+    added: &[String],
+    option: Option<&str>,
+    is_strict: bool,
+) -> Result<Shell, Outcome> {
     let existing = lookup_env(host.env, EnvNames::HOST.path());
     let path = prepended(added, existing.as_deref()).or(existing);
     let find = |command: &str| {
@@ -801,6 +809,9 @@ fn host_shell(host: &Host<'_>, added: &[String], option: Option<&str>) -> Result
     let Some(option) = option else {
         let [(first, preferred), (second, fallback)] = text::HOST_DEFAULTS;
         return match find(preferred) {
+            Ok(program) if preferred == "bash" => {
+                Ok(Shell::default_with(text::bash_command(is_strict), &program))
+            }
             Ok(program) => Ok(Shell::default_with(first, &program)),
             Err(_) => Ok(Shell::default_with(second, &find(fallback)?)),
         };

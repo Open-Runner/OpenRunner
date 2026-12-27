@@ -7,6 +7,8 @@ use std::path::{Path, PathBuf};
 use std::pin::pin;
 use std::time::{Duration, Instant};
 
+#[cfg(unix)]
+use openrunner_protocol::gitea::ServerType;
 use openrunner_protocol::job_message::{self, ContextData, JobBody};
 use openrunner_protocol::proxy::Proxies;
 use openrunner_worker::container::{Directories, JobContainer, Names, Spec};
@@ -66,7 +68,7 @@ fn the_case_of_a_variable_does_not_count_when_a_program_is_looked_up() {
         env: &env,
         waits: WAITS,
     };
-    let shell = host_shell(&host, &[], Some("tool {0}")).unwrap();
+    let shell = host_shell(&host, &[], Some("tool {0}"), false).unwrap();
     assert_eq!(Path::new(&shell.program), tool);
 }
 
@@ -87,13 +89,13 @@ fn the_default_shell_is_pwsh_and_powershell_without_it() {
         env: &env,
         waits: WAITS,
     };
-    let missing = host_shell(&host, &[], None).unwrap_err();
+    let missing = host_shell(&host, &[], None, true).unwrap_err();
     let message = "powershell: command not found".to_owned();
     assert_eq!(missing, Outcome::Error(message));
     for command in ["powershell", "pwsh"] {
         let program = dir.path().join(format!("{command}.exe"));
         fs::write(&program, "").unwrap();
-        let shell = host_shell(&host, &[], None).unwrap();
+        let shell = host_shell(&host, &[], None, true).unwrap();
         assert_eq!(shell.command, command);
         assert!(
             shell
@@ -881,6 +883,29 @@ async fn the_default_shell_is_looked_up_once_per_job_and_is_sh_without_bash() {
     assert_eq!(fixture.argv(2)[fixture.argv(2).len() - 3], "sh");
     assert_eq!(fixture.argv(3)[fixture.argv(3).len() - 3], "sh");
     assert_eq!(job.default_shell.as_deref(), Some("sh"));
+}
+
+/// The default shell of a job that a Forgejo server sent.
+#[tokio::test]
+#[cfg(unix)]
+async fn the_default_shell_of_a_forgejo_job_is_strict_when_there_is_a_bash() {
+    for (found, code, expected) in [
+        (
+            "/usr/bin/bash",
+            0,
+            "shell: /usr/bin/bash --noprofile --norc -e -o pipefail {0}",
+        ),
+        ("", 1, "shell: sh -e {0}"),
+    ] {
+        let fixture = fixture();
+        fixture.answer("lookup", found, code);
+        let mut body = with_inputs(&[("script", "true")]);
+        body.server = Some(ServerType::Forgejo);
+        let mut contexts = fixture.contexts(&body);
+        let (_, lines) = run_once(&fixture, &mut job(&body), &mut contexts).await;
+        let shell = lines.iter().find(|line| line.starts_with("shell: "));
+        assert_eq!(shell.map(String::as_str), Some(expected));
+    }
 }
 
 #[tokio::test]

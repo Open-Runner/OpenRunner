@@ -124,6 +124,7 @@ struct Bench {
     lines: Lines,
     settings: JobSettings,
     label: &'static str,
+    server_type: ServerType,
     canceller: Canceller,
 }
 
@@ -145,6 +146,7 @@ impl Bench {
             canceller: Canceller::new(settings.cancel_timeout),
             settings,
             label: "ubuntu:host",
+            server_type: ServerType::Gitea,
         }
     }
 
@@ -171,7 +173,7 @@ impl Bench {
         let address = self.tls.url("").trim_end_matches('/').to_owned();
         let given = GivenTask {
             gitea: Gitea::new(&address).unwrap(),
-            server_type: ServerType::Gitea,
+            server_type: self.server_type,
             server_url: address,
             identity: Identity {
                 uuid: "uuid".to_owned(),
@@ -259,6 +261,27 @@ steps:
     assert_eq!(bench.lines.count("error: "), 0);
     let ends = bench.lines.results("build");
     assert_eq!(ends, [None, Some("Succeeded".to_owned())]);
+}
+
+/// A Forgejo server shows a step that may fail as failed, and its shell sees a
+/// failure at the start of a pipe.
+#[tokio::test(flavor = "current_thread")]
+#[cfg(unix)]
+async fn a_forgejo_server_hears_the_failure_of_a_step_that_may_fail() {
+    let of_pipe = "steps:\n  - continue-on-error: true\n    run: false | true\n  - run: echo after";
+    let refused = "steps:\n  - continue-on-error: true\n    run: exit 3\n  - run: echo after";
+    for (server_type, pipe, exit) in [
+        (ServerType::Gitea, "SUCCESS", "SUCCESS"),
+        (ServerType::Forgejo, "FAILURE", "FAILURE"),
+    ] {
+        for (lines, first) in [(of_pipe, pipe), (refused, exit)] {
+            let mut bench = Bench::new().await;
+            bench.server_type = server_type;
+            bench.run(lines).await;
+            bench.assert_ended("SUCCESS", &[first, "SUCCESS"]);
+            assert!(bench.server.has("after"), "{server_type}");
+        }
+    }
 }
 
 /// The server decides what `continue-on-error` of a job means for the run.

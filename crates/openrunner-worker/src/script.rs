@@ -31,6 +31,14 @@ const EXTENSIONS: [(&str, &str); 6] = [
 /// The command of the default shell in a job container.
 pub const DEFAULT_COMMAND: &str = "sh";
 
+/// The command of the default shell when there is a `bash`: with
+/// `is_strict` its known arguments also end the step when a part of a pipe
+/// fails.
+#[must_use]
+pub fn bash_command(is_strict: bool) -> &'static str {
+    if is_strict { "bash" } else { DEFAULT_COMMAND }
+}
+
 /// The default shells of a step that runs on the machine itself, the first
 /// one that is found counts: the command and the program to look for.
 pub const HOST_DEFAULTS: [(&str, &str); 2] = if cfg!(windows) {

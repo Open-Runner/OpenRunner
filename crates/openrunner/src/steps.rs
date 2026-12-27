@@ -10,7 +10,7 @@ use std::pin::pin;
 use std::time::{Duration, SystemTime};
 
 use openrunner_expr::JobStatus;
-use openrunner_protocol::gitea::{MAX_OUTPUT_BYTES, MAX_OUTPUT_NAME_BYTES};
+use openrunner_protocol::gitea::{MAX_OUTPUT_BYTES, MAX_OUTPUT_NAME_BYTES, ServerType};
 use openrunner_protocol::job_message::{
     ContextData, JobBody, Step, StepReference, Token, TokenValue,
 };
@@ -1838,7 +1838,13 @@ fn finish_step<S: Sender>(
     job_result: &mut Option<TaskResult>,
     set_step_context: bool,
 ) -> Result<(), LogError> {
-    timeline.complete(record, conclusion)?;
+    let shown = match contexts.server() {
+        // This server shows a step that failed as failed, also when the job
+        // goes on.
+        Some(ServerType::Forgejo) => outcome,
+        _ => conclusion,
+    };
+    timeline.complete(record, shown)?;
     if set_step_context {
         let context_name = step.context_name.as_deref().unwrap_or_default();
         contexts.set_step_result(
