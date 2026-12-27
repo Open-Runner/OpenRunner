@@ -353,17 +353,21 @@ impl Operations {
             return Err(OperationError::Label);
         }
         let name = given(addition.name);
-        let registration = given(addition.registration)
-            .or_else(|| name.clone())
-            .unwrap_or_else(|| self.default_name.clone());
+        let uuid = given(addition.uuid);
+        let registration = given(addition.registration).or_else(|| match uuid {
+            // The server tells the name of the runner that it has.
+            Some(_) => None,
+            None => Some(name.clone().unwrap_or_else(|| self.default_name.clone())),
+        });
+        let shown = registration.clone().or_else(|| uuid.clone());
         let args = [
             ("url", given(Some(addition.url))),
-            ("uuid", given(addition.uuid)),
+            ("uuid", uuid),
             ("name", name),
             ("runnergroup", given(addition.runner_group)),
             ("labels", labels),
             ("work", given(addition.work)),
-            ("registration", Some(registration.clone())),
+            ("registration", registration),
         ];
         let flags = [
             ("unattended", true),
@@ -375,7 +379,7 @@ impl Operations {
         self.start(Task {
             kind: Kind::Add,
             server: addition.server_type,
-            name: registration.clone(),
+            name: shown.unwrap_or_default(),
             secret: Some(secret),
             args: args
                 .into_iter()
@@ -589,6 +593,8 @@ fn one_secret(
 /// How an operation ended.
 struct Ended {
     state: State,
+    /// The name of the registration when only the server knew it.
+    name: Option<String>,
     code: Option<&'static str>,
     on_github: Option<Unsaved>,
     on_gitea: Option<Unsaved>,
@@ -599,6 +605,7 @@ struct Ended {
 impl Ended {
     const DONE: Self = Self {
         state: State::Done,
+        name: None,
         code: None,
         on_github: None,
         on_gitea: None,
@@ -608,6 +615,7 @@ impl Ended {
     fn failed(code: &'static str, error: &impl Display) -> Self {
         Self {
             state: State::Failed,
+            name: None,
             code: Some(code),
             on_github: None,
             on_gitea: None,
@@ -640,6 +648,9 @@ impl Worker {
                 Kind::Update => Box::pin(self.update(&task)).await,
                 Kind::Connect => Box::pin(self.connect(&task)).await,
             };
+            if let Some(name) = ended.name {
+                task.name = name;
+            }
             if let Some(reply) = task.reply.take() {
                 self.quiet.set(false);
                 let failure = ended.failure.as_deref();
@@ -654,6 +665,7 @@ impl Worker {
                 continue;
             }
             if let Some(operation) = self.current.0.borrow_mut().as_mut() {
+                operation.name.clone_from(&task.name);
                 operation.state = ended.state;
                 operation.code = ended.code;
                 operation.on_github = ended.on_github;
@@ -711,7 +723,9 @@ impl Worker {
         match configure.run().await {
             Ok(configured) => {
                 self.settings.reload().await;
+                let directory = configured.dir.file_name();
                 Ended {
+                    name: directory.map(|name| name.to_string_lossy().into_owned()),
                     code: configured.left.is_some().then_some("old_stays"),
                     failure: configured.left,
                     ..Ended::DONE

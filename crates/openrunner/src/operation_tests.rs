@@ -545,6 +545,33 @@ async fn a_runner_that_was_made_on_forgejo_is_added() {
     assert_eq!(saved.access, Access::default());
 }
 
+/// The runner has its name on the server already, so the registration takes
+/// it. Until the server tells the name, only the UUID says which one it is.
+#[tokio::test(flavor = "current_thread")]
+async fn a_runner_that_was_made_on_forgejo_gives_its_name() {
+    let tls = on_gitea::forgejo().await;
+    on_gitea::declares(&tls).await;
+    let machine = Machine::new(&tls, "");
+    let kind = json!({ "server_type": "forgejo", "name": null, "uuid": "example-uuid" });
+    let started = machine.operations.add(gitea_addition(&tls, &kind));
+    assert_eq!(started.as_ref().unwrap().name, "example-uuid");
+    let ended = machine.carried_out(started).await;
+    assert_eq!(ended, done(1, Kind::Add, "made-there"));
+    assert_eq!(machine.registrations(), ["made-there"]);
+}
+
+/// The name of the server becomes a directory, so it must not lead out of
+/// the registrations.
+#[tokio::test(flavor = "current_thread")]
+async fn a_name_from_forgejo_that_is_a_path_is_refused() {
+    let tls = on_gitea::forgejo().await;
+    let runner = json!({ "id": "8", "uuid": "example-uuid", "name": "../outside" });
+    let told = ResponseTemplate::new(200).set_body_json(json!({ "runner": runner }));
+    adding::mount(&tls, "POST", on_gitea::DECLARE, told).await;
+    let kind = json!({ "server_type": "forgejo", "name": null, "uuid": "example-uuid" });
+    fails_on_gitea(&tls, "wrong_name", kind).await;
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn a_failed_addition_on_forgejo_tells_why_and_leaves_nothing() {
     let tls = on_gitea::forgejo().await;
