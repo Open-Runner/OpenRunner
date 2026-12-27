@@ -26,6 +26,10 @@ const MAX_APK_MEMBER_BYTES: u64 = 4 * 1024 * 1024;
 const MARKER: &str = ".completed";
 /// Where the import library is in a runtime.
 const IMPORT_LIB: &str = "bin/node.lib";
+/// How the name of the loader of glibc starts on every architecture.
+const GLIBC_LOADER: &str = "ld-linux-";
+/// The program that tells which libc a system uses.
+const SYSTEM_SHELL: &str = "/bin/sh";
 
 /// Supported CPU architectures for downloaded Node.js runtimes.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
@@ -625,7 +629,16 @@ pub fn parse_libc_probe_output(lines: &[String]) -> ContainerLibc {
     }
 }
 
-/// Probes whether `container_id` uses musl (`/lib/ld-musl-*.so.1`) or glibc.
+/// The shell script that prints the libc of a system with the loaders in
+/// `lib_dir` and the shell `shell`, by the same signs as on this machine.
+/// Without `grep`, the loader of musl decides alone.
+pub(crate) fn libc_probe(lib_dir: &str, shell: &str) -> String {
+    format!(
+        "for f in {lib_dir}/ld-musl-*.so.1; do [ -e $f ] && ! grep -q {GLIBC_LOADER} {shell} 2>/dev/null && echo musl && exit 0; done; echo glibc"
+    )
+}
+
+/// Probes whether the system in `container_id` uses musl or glibc.
 pub async fn detect_container_libc(
     docker_path: &str,
     container_id: &str,
@@ -633,9 +646,8 @@ pub async fn detect_container_libc(
     waits: Waits,
     cancel: Option<&mut Cancel<'_>>,
 ) -> ContainerLibc {
-    let arguments = format!(
-        "exec {container_id} sh -c \"for f in /lib/ld-musl-*.so.1; do [ -e \\\"$f\\\" ] && echo musl && exit 0; done; echo glibc\""
-    );
+    let probe = libc_probe("/lib", SYSTEM_SHELL);
+    let arguments = format!("exec {container_id} sh -c \"{probe}\"");
     let mut lines = Vec::new();
     let ended = process::run(
         &Command {
@@ -663,21 +675,36 @@ pub async fn detect_container_libc(
 /// Windows.
 #[must_use]
 pub fn host_libc() -> Option<ContainerLibc> {
-    cfg!(target_os = "linux").then(|| detect_host_libc_in(Path::new("/lib")))
+    cfg!(target_os = "linux")
+        .then(|| detect_host_libc_in(Path::new("/lib"), Path::new(SYSTEM_SHELL)))
 }
 
-pub(crate) fn detect_host_libc_in(lib_dir: &Path) -> ContainerLibc {
+/// The libc of a system with the loaders in `lib_dir` and the shell `shell`.
+pub(crate) fn detect_host_libc_in(lib_dir: &Path, shell: &Path) -> ContainerLibc {
+    if has_musl_loader(lib_dir) && !uses_glibc(shell) {
+        ContainerLibc::Musl
+    } else {
+        ContainerLibc::Glibc
+    }
+}
+
+fn has_musl_loader(lib_dir: &Path) -> bool {
     let Ok(entries) = fs::read_dir(lib_dir) else {
-        return ContainerLibc::Glibc;
+        return false;
     };
-    for entry in entries.flatten() {
+    entries.flatten().any(|entry| {
         let name = entry.file_name();
         let text = name.to_string_lossy();
-        if text.starts_with("ld-musl-") && text.ends_with(".so.1") {
-            return ContainerLibc::Musl;
-        }
-    }
-    ContainerLibc::Glibc
+        text.starts_with("ld-musl-") && text.ends_with(".so.1")
+    })
+}
+
+/// Whether the program `shell` names the loader of glibc. A program names the
+/// loader that starts it, and a system can have the loader of the other libc
+/// too: a package brings it.
+fn uses_glibc(shell: &Path) -> bool {
+    let name = GLIBC_LOADER.as_bytes();
+    fs::read(shell).is_ok_and(|program| program.windows(name.len()).any(|part| part == name))
 }
 
 #[cfg(test)]

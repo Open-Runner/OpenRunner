@@ -92,7 +92,7 @@ OpenRunner downloads and verifies pinned Node.js runtimes automatically into `<d
 | Apple Silicon macOS host                | `node24_darwin`       | macOS `darwin-arm64` official build                                           |
 | Windows host                            | `node24`              | Windows `x64` / `arm64` official build                                        |
 
-OpenRunner looks for `/lib/ld-musl-*.so.1` on the host or inside the running container to tell `musl` from `glibc`, verifies SHA-256 checksums of the downloaded archives, and caches them under `<data_dir>/externals/<dir_name>`.
+OpenRunner tells `musl` from `glibc` on the host or inside the running container by two signs: a `musl` system has `/lib/ld-musl-*.so.1`, and its `/bin/sh` does not use `glibc`. An Ubuntu with the package `musl` or `musl-tools` is therefore a `glibc` system. OpenRunner verifies SHA-256 checksums of the downloaded archives, and caches them under `<data_dir>/externals/<dir_name>`.
 
 Every JavaScript action runs on Node.js 24. An action whose `action.yml` names `node12`, `node16`, or `node20` runs on Node.js 24 too, and no variable selects an older version. If such an action fails, use a newer version of the action.
 

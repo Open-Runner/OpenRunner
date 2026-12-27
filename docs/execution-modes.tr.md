@@ -92,7 +92,7 @@ OpenRunner, JavaScript action veya `.js` hook çalıştırırken sabitlenmiş No
 | Apple Silicon macOS host                  | `node24_darwin`    | Resmi macOS `darwin-arm64` paketi                                                   |
 | Windows host                              | `node24`           | Resmi Windows `x64` / `arm64` paketi                                                |
 
-OpenRunner `musl` ile `glibc` ayrımı için host'ta veya çalışan container'da `/lib/ld-musl-*.so.1` dosyasını arar. İndirilen paketlerin SHA-256 özetini doğrular ve paketleri `<data_dir>/externals/<dizin>` altında saklar.
+OpenRunner `musl` ile `glibc` ayrımı için host'ta veya çalışan container'da iki işarete bakar: `musl` kullanan bir sistemde `/lib/ld-musl-*.so.1` dosyası vardır ve `/bin/sh` `glibc` kullanmaz. Bu yüzden `musl` veya `musl-tools` paketi kurulu bir Ubuntu `glibc` sistemi sayılır. İndirilen paketlerin SHA-256 özetini doğrular ve paketleri `<data_dir>/externals/<dizin>` altında saklar.
 
 Bütün JavaScript action'ları Node.js 24 ile çalışır. `action.yml` dosyasında `node12`, `node16` veya `node20` yazan bir action da Node.js 24 ile çalışır ve hiçbir değişken eski bir sürümü seçemez. Böyle bir action hata verirse action'ın daha yeni bir sürümünü kullanın.
 

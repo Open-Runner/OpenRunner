@@ -597,17 +597,76 @@ fn darwin_and_host_bundle_spec_cover_arm64_and_refuse_x64() {
     ));
 }
 
+/// The loaders of a system, the loader that its shell names, and its libc.
+const SYSTEMS: [(&[&str], &str, ContainerLibc); 6] = [
+    (&[], "/lib64/ld-linux-x86-64.so.2", ContainerLibc::Glibc),
+    (
+        &["ld-linux-aarch64.so.1"],
+        "/lib/ld-linux-aarch64.so.1",
+        ContainerLibc::Glibc,
+    ),
+    // Ubuntu with the package `musl`.
+    (
+        &["ld-linux-aarch64.so.1", "ld-musl-aarch64.so.1"],
+        "/lib/ld-linux-aarch64.so.1",
+        ContainerLibc::Glibc,
+    ),
+    // The same on x64, where the loader of glibc is in another directory.
+    (
+        &["ld-musl-x86_64.so.1"],
+        "/lib64/ld-linux-x86-64.so.2",
+        ContainerLibc::Glibc,
+    ),
+    (
+        &["ld-musl-aarch64.so.1"],
+        "/lib/ld-musl-aarch64.so.1",
+        ContainerLibc::Musl,
+    ),
+    // Alpine with the package `gcompat`.
+    (
+        &["ld-linux-aarch64.so.1", "ld-musl-aarch64.so.1"],
+        "/lib/ld-musl-aarch64.so.1",
+        ContainerLibc::Musl,
+    ),
+];
+
+/// Lays a system of `SYSTEMS` out and gives its directory and its shell.
+fn system(loaders: &[&str], named: &str) -> (tempfile::TempDir, PathBuf) {
+    let dir = tempdir().unwrap();
+    for loader in loaders {
+        fs::write(dir.path().join(loader), "").unwrap();
+    }
+    let shell = dir.path().join("sh");
+    let program = [b"\x7fELF\x02\xff\0", named.as_bytes(), b"\0\xfe"].concat();
+    fs::write(&shell, program).unwrap();
+    (dir, shell)
+}
+
 #[test]
-fn detect_host_libc_distinguishes_glibc_and_musl_loaders() {
-    let Ok(dir) = tempdir() else {
-        panic!("temp dir");
-    };
-    let lib_dir = dir.path();
-    assert_eq!(detect_host_libc_in(lib_dir), ContainerLibc::Glibc);
+fn the_shell_of_the_system_tells_its_libc_beside_a_foreign_loader() {
+    for (loaders, named, libc) in SYSTEMS {
+        let (dir, shell) = system(loaders, named);
+        let found = detect_host_libc_in(dir.path(), &shell);
+        assert_eq!(found, libc, "{loaders:?} {named}");
+    }
+    let (dir, shell) = system(&["ld-musl-x86_64.so.1"], "");
+    assert_eq!(detect_host_libc_in(dir.path(), &shell), ContainerLibc::Musl);
+    fs::remove_file(&shell).unwrap();
+    assert_eq!(detect_host_libc_in(dir.path(), &shell), ContainerLibc::Musl);
+}
 
-    assert!(fs::write(lib_dir.join("ld-linux-aarch64.so.1"), b"").is_ok());
-    assert_eq!(detect_host_libc_in(lib_dir), ContainerLibc::Glibc);
-
-    assert!(fs::write(lib_dir.join("ld-musl-aarch64.so.1"), b"").is_ok());
-    assert_eq!(detect_host_libc_in(lib_dir), ContainerLibc::Musl);
+#[cfg(unix)]
+#[test]
+fn the_probe_of_a_container_finds_the_same_libc() {
+    for (loaders, named, libc) in SYSTEMS {
+        let (dir, shell) = system(loaders, named);
+        let probe = libc_probe(&dir.path().to_string_lossy(), &shell.to_string_lossy());
+        let ran = std::process::Command::new("sh")
+            .args(["-c", &probe])
+            .output()
+            .unwrap();
+        assert_eq!(String::from_utf8(ran.stderr).unwrap(), "");
+        let lines = [String::from_utf8(ran.stdout).unwrap()];
+        assert_eq!(parse_libc_probe_output(&lines), libc, "{loaders:?} {named}");
+    }
 }

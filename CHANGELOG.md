@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- A Linux machine or a job image that uses glibc and also has the package `musl` or `musl-tools`, such as the job image `rust`, now gets the Node.js build for glibc. Earlier versions took the build for Alpine there. On `arm64`, `setup-python` then passed the library directory of that build on to the later steps, and programs such as `node` stopped with `libc.musl-aarch64.so.1: cannot open shared object file`.
+
 ## [1.7.0] - 2026-12-27
 
 ### Added
