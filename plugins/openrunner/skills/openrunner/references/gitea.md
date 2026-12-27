@@ -8,7 +8,7 @@ Read this file only when the repository is on a Gitea or Forgejo server. It repl
 
 These facts have their own numbers with a `G`. "Measured" means Gitea 1.27.0 and 28.5.0 and Forgejo 15.0.15 and 17.0.5.
 
-- **G1. Versions.** OpenRunner 1.6.1 and older versions cannot serve these servers: `configure` has no `--server-type` there. The first version after 1.6.1 has it. It needs Gitea 1.27.0 or later, or Forgejo 15 or later, with Actions turned on. Docs: `gitea.md`.
+- **G1. Versions.** OpenRunner serves these servers in version 1.7.0 and later. In 1.6.1 and older versions, `configure` has no `--server-type`. The server needs Gitea 1.27.0 or later, or Forgejo 15 or later, with Actions turned on. Docs: `gitea.md`.
 - **G2. Address.** `--url` tells whose jobs the registration takes: `SITE/OWNER/REPO`, `SITE/ORG`, or `SITE` for the whole server. Docs: `gitea.md`, "Adding a Registration".
 - **G3. Labels.** A label names the place of its jobs: `NAME:host` runs them on the machine, `NAME:docker://IMAGE` in a container of the image. The workflow uses only the part before the first `:`. `--labels` replaces the default labels, and `self-hosted` and `openrunner` are not added by themselves. Without `--labels`, a registration gets `ubuntu-latest`, `ubuntu-26.04`, `ubuntu-24.04` and `ubuntu-22.04`, and their jobs run in a container of the `default_image` that was set at that moment. To change labels later, register again with `--replace`. Docs: `gitea.md`, "Labels".
 - **G4. Mode.** With `execution_mode = "auto"` the label decides. With `host`, a job whose label names an image fails. With `container`, a job whose label names the host fails, unless the job has a `container:` of its own. Docs: `gitea.md`, "Labels". Measured in `auto`: with a `NAME:host` label, a job with `container:` ran in its image and a job with `services:` ran in a container of `default_image`.
@@ -81,7 +81,7 @@ Gitea answers with `{"runners": [...]}` and the states `online` and `offline`, w
 
 Record the labels of every runner. When another runner has a label that you are about to use, the server gives each job to one of the two, and you cannot tell which: use a label of its own then.
 
-The measurement of the OpenRunner server over SSH stays as `references/server.md` says. When its version is 1.6.1 or older (G1), the move stops at the report: tell the user which version is there, that a later one is needed, and what `openrunner update --check` prints. When the version is not measured, name this condition as the first line of the command list.
+The measurement of the OpenRunner server over SSH stays as `references/server.md` says. When its version is 1.6.1 or older (G1), the move stops at the report: tell the user which version is there, that 1.7.0 or later is needed, and what `openrunner update --check` prints. When the version is not measured, name this condition as the first line of the command list.
 
 ## Step 4: Report, then ask
 
