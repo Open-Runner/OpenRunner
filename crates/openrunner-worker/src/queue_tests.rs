@@ -112,6 +112,7 @@ fn upload(id: &str) -> Upload {
     Upload {
         record_id: id.to_owned(),
         shown_in: id.to_owned(),
+        step: id.to_owned(),
         kind: UploadKind::Log,
         block: Block {
             path: PathBuf::from(id),

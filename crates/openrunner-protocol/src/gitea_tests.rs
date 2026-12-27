@@ -505,3 +505,73 @@ async fn a_refused_certificate_does_not_pass_but_a_server_that_is_down_does() {
     let error = server.ping(&tls.trusting_client(), "x").await.unwrap_err();
     assert!(error.is_transient(), "{error}");
 }
+
+fn service_token(claims: &str) -> Secret {
+    let claims = BASE64_URL.encode(claims);
+    Secret::new(format!("fake.{claims}.fake"))
+}
+
+#[test]
+fn a_summary_needs_a_server_that_takes_it_and_the_number_of_the_job() {
+    let token = service_token(r#"{"JobID": 9, "RunID": 7}"#);
+    for list in ["job-summary", "a,job-summary", "a, job-summary b"] {
+        assert!(
+            SummaryPlace::of(Some(list), "7", &token).is_some(),
+            "{list}"
+        );
+    }
+    for list in [
+        None,
+        Some(""),
+        Some("job-summary-v2"),
+        Some("no-job-summary"),
+    ] {
+        assert_eq!(SummaryPlace::of(list, "7", &token), None, "{list:?}");
+    }
+    let list = Some("job-summary");
+    assert_eq!(SummaryPlace::of(list, "", &token), None);
+    let claims = [
+        r#"{"JobID": 0}"#,
+        r#"{"JobID": -9}"#,
+        r#"{"JobID": "9"}"#,
+        "{}",
+        "9",
+    ];
+    let not_tokens = ["", "opaque", "a.b", "a.%.c", "a.e30.c.d"];
+    let tokens = claims.map(service_token).into_iter();
+    let not_tokens = not_tokens.map(|text| Secret::new(text.to_owned()));
+    for token in tokens.chain(not_tokens) {
+        let place = SummaryPlace::of(list, "7", &token);
+        assert_eq!(place, None, "{}", token.expose());
+    }
+}
+
+#[tokio::test]
+async fn a_summary_goes_to_its_step_below_the_address_of_the_server() {
+    let token = service_token(r#"{"JobID": 9}"#);
+    // A run cannot lead to another place.
+    for (run, segment) in [("7", "7"), ("../7", "..%2F7")] {
+        let tls = TlsMock::start().await;
+        let route = format!(
+            "/base/api/actions_pipeline/_apis/pipelines/workflows/{segment}/jobs/9/steps/2/summary"
+        );
+        Mock::given(method("PUT"))
+            .and(path(route))
+            .and(header(
+                "Authorization",
+                format!("Bearer {}", token.expose()),
+            ))
+            .and(header("Content-Type", "text/markdown; charset=utf-8"))
+            .respond_with(ResponseTemplate::new(200))
+            .mount(tls.server())
+            .await;
+        let server = Gitea::new(&tls.url("/base")).unwrap();
+        let place = SummaryPlace::of(Some("job-summary"), run, &token).unwrap();
+        let client = tls.trusting_client();
+        let put = server.put_summary(&client, &place, 2, "text".to_owned());
+        put.await.unwrap();
+        let other = server.put_summary(&client, &place, 3, "text".to_owned());
+        let error = other.await.unwrap_err();
+        assert!(!error.is_transient(), "{error}");
+    }
+}

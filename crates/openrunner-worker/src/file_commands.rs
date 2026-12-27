@@ -1,7 +1,7 @@
 //! Parsers and helpers for workflow file commands.
 
 use std::fs::{self, File};
-use std::io::{self, BufWriter, Write};
+use std::io::{self, BufWriter, Read as _, Write};
 use std::path::Path;
 
 use crate::env_names::EnvNames;
@@ -39,8 +39,18 @@ pub enum SummaryError {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum SummaryOutcome {
     Empty,
-    TooLarge { limit_kib: u64, actual_kib: u64 },
-    Written { size: u64 },
+    TooLarge {
+        limit_kib: u64,
+        actual_kib: u64,
+    },
+    /// Only the start of the file was written.
+    Cut {
+        limit_kib: u64,
+        actual_kib: u64,
+    },
+    Written {
+        size: u64,
+    },
 }
 
 /// Whether `name` is blocked from updates via env commands.
@@ -261,19 +271,59 @@ pub fn scrub_summary_file(
             actual_kib: len / 1024,
         });
     }
-    write_masked_lines(src, dst, mask)?;
+    write_masked_lines(&fs::read(src)?, dst, mask)?;
+    let size = fs::metadata(dst)?.len();
+    Ok(SummaryOutcome::Written { size })
+}
+
+/// Masks each line of `src` into `dst` as [`scrub_summary_file`], but keeps
+/// the start of a file over the limit. What is kept can be over it too, so
+/// that a cut after the masking tells that something is missing.
+///
+/// # Errors
+///
+/// Returns an I/O error if reading `src` or writing `dst` fails.
+pub fn scrub_summary_start(
+    src: &Path,
+    dst: &Path,
+    mask: impl Fn(&str) -> String,
+) -> Result<SummaryOutcome, SummaryError> {
+    let file = match File::open(src) {
+        Ok(file) => file,
+        Err(err) if err.kind() == io::ErrorKind::NotFound => return Ok(SummaryOutcome::Empty),
+        Err(err) => return Err(err.into()),
+    };
+    let len = file.metadata()?.len();
+    let mut text = Vec::new();
+    file.take(2 * SUMMARY_SIZE_LIMIT).read_to_end(&mut text)?;
+    if text.is_empty() {
+        return Ok(SummaryOutcome::Empty);
+    }
+    if len > 2 * SUMMARY_SIZE_LIMIT {
+        // A secret in a line without its end could be there in part, which no
+        // mask finds.
+        let end = text.iter().rposition(|byte| *byte == b'\n');
+        text.truncate(end.map_or(0, |end| end + 1));
+    }
+    write_masked_lines(&text, dst, mask)?;
+    if len > SUMMARY_SIZE_LIMIT {
+        return Ok(SummaryOutcome::Cut {
+            limit_kib: SUMMARY_SIZE_LIMIT / 1024,
+            actual_kib: len / 1024,
+        });
+    }
     let size = fs::metadata(dst)?.len();
     Ok(SummaryOutcome::Written { size })
 }
 
 fn write_masked_lines(
-    src: &Path,
+    text: &[u8],
     dst: &Path,
     mask: impl Fn(&str) -> String,
 ) -> Result<(), io::Error> {
     let mut lines = Vec::new();
     let mut reader = LineReader::default();
-    reader.read(&fs::read(src)?, &mut lines);
+    reader.read(text, &mut lines);
     reader.finish(&mut lines);
     let mut writer = BufWriter::new(File::create(dst)?);
     for line in lines {

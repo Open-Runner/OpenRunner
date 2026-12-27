@@ -24,7 +24,8 @@ use openrunner_worker::env_names::EnvNames;
 use openrunner_worker::event;
 use openrunner_worker::file_commands::{
     self, SET_ENV_BLOCKLIST, SummaryOutcome, append_prepend_path, blocked_env_message,
-    for_each_env_entry, is_blocked_env, parse_path_file, scrub_summary_file, summary_size_error,
+    for_each_env_entry, is_blocked_env, parse_path_file, scrub_summary_file, scrub_summary_start,
+    summary_size_error,
 };
 use openrunner_worker::mask;
 use openrunner_worker::matcher::{IssueMatchersConfig, MatchContext, MatcherSet};
@@ -1373,8 +1374,23 @@ impl FileRunner<'_, '_> {
         };
         let src = PathBuf::from(&path);
         let dst = PathBuf::from(format!("{path}-scrubbed"));
-        match scrub_summary_file(&src, &dst, |line| self.log.mask(line)) {
+        let mask = |line: &str| self.log.mask(line);
+        let scrubbed = if self.job.body.gitea {
+            scrub_summary_start(&src, &dst, mask)
+        } else {
+            scrub_summary_file(&src, &dst, mask)
+        };
+        match scrubbed {
             Ok(SummaryOutcome::Empty) => {}
+            Ok(SummaryOutcome::Cut {
+                limit_kib,
+                actual_kib,
+            }) => {
+                self.log.warning(&format!(
+                    "The step summary is cut: it has {actual_kib}k, and at most {limit_kib}k are shown."
+                ));
+                self.log.queue_summary(step_id, dst);
+            }
             Ok(SummaryOutcome::TooLarge {
                 limit_kib,
                 actual_kib,

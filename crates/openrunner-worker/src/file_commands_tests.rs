@@ -234,3 +234,34 @@ fn scrub_summary_rejects_oversized_file() -> Result<(), Box<dyn std::error::Erro
     );
     Ok(())
 }
+
+#[test]
+fn the_start_of_a_long_summary_is_kept_without_a_part_of_a_secret() {
+    let dir = TempDir::new("summary-start").unwrap();
+    let (src, dst) = (dir.0.join("summary"), dir.0.join("out-scrubbed"));
+    let mask = |line: &str| line.replace("hunter2", "***");
+    let limit = usize::try_from(SUMMARY_SIZE_LIMIT).unwrap();
+    let scrub = |text: &str| {
+        fs::write(&src, text).unwrap();
+        let outcome = scrub_summary_start(&src, &dst, mask).unwrap();
+        (outcome, fs::read_to_string(&dst).unwrap_or_default())
+    };
+    assert_eq!(scrub(""), (SummaryOutcome::Empty, String::new()));
+    let (outcome, text) = scrub("hunter2\n");
+    assert_eq!(text, format!("***{LINE_END}"));
+    let size = text.len() as u64;
+    assert_eq!(outcome, SummaryOutcome::Written { size });
+
+    let cut = |actual_kib| SummaryOutcome::Cut {
+        limit_kib: 1024,
+        actual_kib,
+    };
+    let (outcome, text) = scrub(&"x".repeat(limit + 1024));
+    assert_eq!(outcome, cut(1025));
+    assert!(text.len() > limit);
+    // Only the first half of the secret is read.
+    let line = "x".repeat(2 * limit - 5);
+    let (outcome, text) = scrub(&format!("{line}\nhunter2\n"));
+    assert_eq!(outcome, cut(2048));
+    assert_eq!(text, format!("{line}{LINE_END}"));
+}

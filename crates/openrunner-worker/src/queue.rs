@@ -90,6 +90,9 @@ pub enum QueueError {
     /// The server does not have the lines that it had, or takes none.
     #[error("the server did not take the lines of the log")]
     LogRefused,
+    /// The names of outputs that the server does not have.
+    #[error("the server did not take the outputs {0:?}")]
+    OutputsRefused(Vec<String>),
     /// A failure that is tried again.
     #[error("{0}; it is tried again")]
     Later(Box<QueueError>),
@@ -121,6 +124,9 @@ pub struct Upload {
     /// The record of the job that shows the file. A part of a step has a
     /// `record_id` of its own, which is no record of the job.
     pub shown_in: String,
+    /// The step of the workflow that it comes from: the stages of an action
+    /// have records of their own.
+    pub step: String,
     pub kind: UploadKind,
     pub block: Block,
 }

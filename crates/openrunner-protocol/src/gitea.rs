@@ -9,7 +9,7 @@ use std::fmt::{self, Display};
 use std::time::{Duration, SystemTime};
 
 use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD as BASE64;
+use base64::engine::general_purpose::{STANDARD as BASE64, URL_SAFE_NO_PAD as BASE64_URL};
 use reqwest::header::{CONTENT_TYPE, HeaderMap, HeaderName, HeaderValue};
 use reqwest::{Client, StatusCode, Url};
 use serde::de::{DeserializeOwned, Error as _};
@@ -29,6 +29,16 @@ pub const FETCH_TIMEOUT: Duration = Duration::from_secs(5);
 
 /// The largest task read. A task carries the event payload and the workflow.
 pub const MAX_TASK_BYTES: usize = 64 * 1024 * 1024;
+
+/// The timeout of [`Gitea::put_summary`].
+const SUMMARY_TIMEOUT: Duration = Duration::from_secs(5);
+
+/// The longest name and the longest value of an output that the server takes.
+pub const MAX_OUTPUT_NAME_BYTES: usize = 255;
+pub const MAX_OUTPUT_BYTES: usize = 1024 * 1024;
+
+/// The ability of a server that takes the summaries of steps.
+const SUMMARY_CAPABILITY: &str = "job-summary";
 
 /// The abilities that a registration names to the server: a cancelled task
 /// stays in the state "cancelling" until its last report.
@@ -258,6 +268,48 @@ pub struct LogPart<'a> {
     pub rows: &'a [LogRow],
     /// Ends the log.
     pub no_more: bool,
+}
+
+/// Where the summaries of the steps of a job go.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct SummaryPlace {
+    run_id: String,
+    job_id: i64,
+    token: Secret,
+}
+
+impl SummaryPlace {
+    /// The place for the job that `token`, the token for the services of the
+    /// run `run_id`, names. None when a server with `capabilities` takes no
+    /// summaries, or when the token names no job.
+    #[must_use]
+    pub fn of(capabilities: Option<&str>, run_id: &str, token: &Secret) -> Option<Self> {
+        let is_separator = |c: char| c == ',' || c.is_whitespace();
+        let mut capabilities = capabilities?.split(is_separator);
+        if run_id.is_empty() || !capabilities.any(|name| name == SUMMARY_CAPABILITY) {
+            return None;
+        }
+        let mut parts = token.expose().split('.');
+        let (Some(_), Some(claims), Some(_), None) =
+            (parts.next(), parts.next(), parts.next(), parts.next())
+        else {
+            return None;
+        };
+        let claims = BASE64_URL.decode(claims).ok()?;
+        let claims: Claims = serde_json::from_slice(&claims).ok()?;
+        (claims.job_id > 0).then(|| Self {
+            run_id: run_id.to_owned(),
+            job_id: claims.job_id,
+            token: token.clone(),
+        })
+    }
+}
+
+/// The claims of the token for the services of a job.
+#[derive(Deserialize)]
+struct Claims {
+    #[serde(rename = "JobID")]
+    job_id: i64,
 }
 
 /// The answer to [`Gitea::update_task`].
@@ -591,6 +643,56 @@ impl Gitea {
             result: answer.state.result,
             sent_outputs: answer.sent_outputs,
         })
+    }
+
+    /// Puts `text` in the place of the summary that the step `step` of the
+    /// workflow, from 0 on, has at the server.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the call fails, and when the server takes no summary of this
+    /// step or of this length.
+    pub async fn put_summary(
+        &self,
+        client: &Client,
+        place: &SummaryPlace,
+        step: usize,
+        text: String,
+    ) -> Result<(), GiteaError> {
+        let url = self.summary_url(place, step)?;
+        let response = client
+            .put(url.clone())
+            .timeout(SUMMARY_TIMEOUT)
+            .bearer_auth(place.token.expose())
+            .header(CONTENT_TYPE, "text/markdown; charset=utf-8")
+            .body(text)
+            .send()
+            .await;
+        let url = String::from(url);
+        let response = response.map_err(|source| HttpError::Transport {
+            url: url.clone(),
+            source,
+        })?;
+        let status = response.status();
+        if status.is_success() {
+            return Ok(());
+        }
+        let body = http::body_within(response, &url, MAX_BODY_BYTES).await?;
+        let body = String::from_utf8_lossy(&body).into_owned();
+        Err(HttpError::Status { url, status, body }.into())
+    }
+
+    fn summary_url(&self, place: &SummaryPlace, step: usize) -> Result<Url, GiteaError> {
+        let mut url = self.base.clone();
+        let (job_id, step) = (place.job_id.to_string(), step.to_string());
+        // The base ends with `actions/`.
+        url.path_segments_mut()
+            .map_err(|()| GiteaError::Address("it has no path"))?
+            .pop_if_empty()
+            .pop()
+            .extend(["actions_pipeline", "_apis", "pipelines", "workflows"])
+            .extend([&place.run_id, "jobs", &job_id, "steps", &step, "summary"]);
+        Ok(url)
     }
 
     fn url(&self, call: &Call) -> String {

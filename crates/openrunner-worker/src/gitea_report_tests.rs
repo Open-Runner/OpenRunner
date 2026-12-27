@@ -4,6 +4,8 @@
 use std::rc::Rc;
 use std::sync::{Arc, Mutex};
 
+use base64::Engine as _;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use openrunner_protocol::github::Secret;
 use openrunner_protocol::http;
 use openrunner_protocol::job_message::JobBody;
@@ -43,9 +45,40 @@ struct Server {
     /// The most lines that one call leaves there.
     takes: Option<usize>,
     result: Option<&'static str>,
+    outputs: BTreeMap<String, Value>,
+    /// How many calls leave their outputs away.
+    forgets: usize,
+    summaries: Vec<(String, String)>,
+    /// The status of each of the next summaries; 200 after them.
+    refusals: Vec<u16>,
 }
 
 impl Server {
+    fn put_summary(&mut self, request: &Request) -> ResponseTemplate {
+        let text = String::from_utf8(request.body.clone()).unwrap();
+        self.summaries.push((request.url.path().to_owned(), text));
+        let is_refused = !self.refusals.is_empty();
+        let status = if is_refused {
+            self.refusals.remove(0)
+        } else {
+            200
+        };
+        ResponseTemplate::new(status)
+    }
+
+    fn update_task(&mut self, body: &Value) -> ResponseTemplate {
+        self.states.push(body["state"].clone());
+        if self.forgets == 0 {
+            let outputs = body["outputs"].as_object().unwrap().clone();
+            self.outputs.extend(outputs);
+        }
+        self.forgets = self.forgets.saturating_sub(1);
+        let result = self.result.unwrap_or("RESULT_UNSPECIFIED");
+        let sent: Vec<&String> = self.outputs.keys().collect();
+        ResponseTemplate::new(200)
+            .set_body_json(json!({"state": {"result": result}, "sentOutputs": sent}))
+    }
+
     fn update_log(&mut self, body: &Value) -> ResponseTemplate {
         let index: usize = body["index"].as_str().unwrap().parse().unwrap();
         let rows = body["rows"].as_array().unwrap();
@@ -72,14 +105,15 @@ impl Server {
         if is_out && !self.is_lost {
             return unavailable;
         }
+        if request.method == "PUT" {
+            return self.put_summary(request);
+        }
         self.longest = self.longest.max(request.body.len());
         let body: Value = serde_json::from_slice(&request.body).unwrap();
         let answer = if request.url.path().ends_with("/UpdateLog") {
             self.update_log(&body)
         } else {
-            self.states.push(body["state"].clone());
-            let result = self.result.unwrap_or("RESULT_UNSPECIFIED");
-            ResponseTemplate::new(200).set_body_json(json!({"state": {"result": result}}))
+            self.update_task(&body)
         };
         if is_out { unavailable } else { answer }
     }
@@ -107,6 +141,13 @@ impl Respond for Shared {
     fn respond(&self, request: &Request) -> ResponseTemplate {
         self.with(|server| server.answer(request))
     }
+}
+
+/// The place of the summaries of the job 9 in the run 7.
+fn summary_place() -> Option<SummaryPlace> {
+    let claims = URL_SAFE_NO_PAD.encode(r#"{"JobID":9}"#);
+    let token = Secret::new(format!("fake.{claims}.fake"));
+    SummaryPlace::of(Some("job-summary"), "7", &token)
 }
 
 struct Bench {
@@ -139,6 +180,7 @@ impl Bench {
             dir: dir.path().to_path_buf(),
             job_id: JOB.to_owned(),
             steps: [FIRST, SKIPPED, SECOND, NEVER].map(str::to_owned).to_vec(),
+            summaries: summary_place(),
             keep_step_logs: false,
             pause: |_| Duration::ZERO,
             report: Box::new(move |error: &QueueError| {
@@ -168,7 +210,9 @@ impl Bench {
     /// The end of the job: the queues are empty, then the last report.
     async fn finish(&self, result: TaskResult) -> Result<(), QueueError> {
         self.queues.drain().await;
-        self.sender().finish(result, clock()).await
+        self.sender()
+            .finish(result, &BTreeMap::new(), clock())
+            .await
     }
 
     fn files(&self) -> usize {
@@ -430,4 +474,104 @@ async fn each_kind_of_news_has_its_own_wait() {
     sender.failing.set(true);
     timeline.output(&mut step, "more").unwrap();
     near(waited(sender).await, Duration::from_secs(5));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn the_outputs_are_sent_until_the_server_has_them() {
+    let bench = Bench::new().await;
+    bench.timeline().end().unwrap();
+    bench.server.with(|server| server.forgets = 2);
+    let outputs = BTreeMap::from([("word".to_owned(), "hello".to_owned())]);
+    let now = clock();
+    let ended = bench.sender().finish(TaskResult::Success, &outputs, now);
+    ended.await.unwrap();
+    assert_eq!(bench.server.with(|server| server.states.len()), 3);
+    let taken = bench.server.with(|server| server.outputs.clone());
+    assert_eq!(taken, BTreeMap::from([("word".to_owned(), json!("hello"))]));
+
+    let bench = Bench::new().await;
+    bench.server.with(|server| server.forgets = usize::MAX);
+    let ended = bench.sender().finish(TaskResult::Success, &outputs, now);
+    let error = ended.await.unwrap_err();
+    assert!(error.to_string().contains("word"), "{error}");
+}
+
+impl Bench {
+    /// Uploads `text` as a summary of a part of `step`.
+    async fn summarize(&self, step: &str, text: &str) -> Result<(), QueueError> {
+        let path = self.dir.path().join("summary");
+        fs::write(&path, text).unwrap();
+        let upload = Upload {
+            record_id: SETUP.to_owned(),
+            shown_in: SETUP.to_owned(),
+            step: step.to_owned(),
+            kind: UploadKind::Summary,
+            block: crate::log::Block {
+                path: path.clone(),
+                first: true,
+                last: true,
+                total_lines: 0,
+            },
+        };
+        let sent = self.sender().upload(&upload).await;
+        assert!(!path.exists());
+        sent
+    }
+
+    fn summaries(&self) -> Vec<(String, String)> {
+        self.server
+            .with(|server| std::mem::take(&mut server.summaries))
+    }
+}
+
+fn summary(step: usize, text: &str) -> (String, String) {
+    let place = "/api/actions_pipeline/_apis/pipelines/workflows/7/jobs/9/steps";
+    (format!("{place}/{step}/summary"), text.to_owned())
+}
+
+/// The server replaces the text of a step by the next one.
+#[tokio::test(flavor = "current_thread")]
+async fn a_step_has_one_summary_of_all_its_parts() {
+    let bench = Bench::new().await;
+    for (step, text) in [(FIRST, "a\n"), (SECOND, "b\n"), (FIRST, "c\n")] {
+        bench.summarize(step, text).await.unwrap();
+    }
+    // No step of the workflow.
+    bench.summarize(SETUP, "d\n").await.unwrap();
+    let expected = [summary(0, "a\n"), summary(2, "b\n"), summary(0, "a\n\nc\n")];
+    assert_eq!(bench.summaries(), expected);
+    bench.finish(TaskResult::Success).await.unwrap();
+    assert_eq!(bench.files(), 0);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_summary_is_sent_once_more_only_when_that_can_help() {
+    let bench = Bench::new().await;
+    for (refusals, calls, is_sent) in [
+        (vec![503], 2, true),
+        (vec![503, 429, 200], 2, false),
+        (vec![400], 1, false),
+    ] {
+        bench.server.with(|server| server.refusals = refusals);
+        let sent = bench.summarize(FIRST, "a").await;
+        assert_eq!(sent.is_ok(), is_sent, "{sent:?}");
+        assert_eq!(bench.summaries().len(), calls);
+        bench.server.with(|server| server.refusals.clear());
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_long_summary_is_cut_with_a_note() {
+    let bench = Bench::new().await;
+    let limit = usize::try_from(SUMMARY_SIZE_LIMIT).unwrap();
+    bench.summarize(FIRST, &"x".repeat(limit)).await.unwrap();
+    assert_eq!(bench.summaries(), [summary(0, &"x".repeat(limit))]);
+    // Two bytes for each letter, so the cut is inside one.
+    let long = format!("x{}", "\u{e9}".repeat(limit / 2));
+    bench.summarize(SECOND, &long).await.unwrap();
+    let (_, text) = bench.summaries().remove(0);
+    assert!(text.len() <= limit, "{}", text.len());
+    assert!(text.len() > limit - 200, "{}", text.len());
+    assert!(text.ends_with(CUT_NOTE));
+    assert!(!text.contains('\u{fffd}'));
 }

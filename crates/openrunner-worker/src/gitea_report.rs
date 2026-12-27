@@ -7,15 +7,18 @@
 
 use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
-use std::fs::{self, File};
+use std::fs::{self, File, OpenOptions};
 use std::future::ready;
-use std::io::{self, BufRead as _, BufReader, Seek as _, SeekFrom};
+use std::io::{self, BufRead as _, BufReader, Read as _, Seek as _, SeekFrom, Write as _};
 use std::ops::Range;
+#[cfg(unix)]
+use std::os::unix::fs::OpenOptionsExt as _;
 use std::path::{Path, PathBuf};
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use openrunner_protocol::gitea::{
-    Gitea, GiteaError, Identity, LogPart, LogRow, StepState, TaskResult, TaskState, Utc,
+    Gitea, GiteaError, Identity, LogPart, LogRow, StepState, SummaryPlace, TaskResult, TaskState,
+    Utc,
 };
 use openrunner_protocol::results::Step;
 use openrunner_protocol::retry::random_millis;
@@ -25,6 +28,7 @@ use tokio::sync::Notify;
 use tokio::time::Instant;
 
 use crate::blocking::off_thread;
+use crate::file_commands::SUMMARY_SIZE_LIMIT;
 use crate::log::BOM;
 use crate::queue::{self, QueueError, Record, RecordState, Sender, Upload, UploadKind};
 
@@ -49,6 +53,16 @@ pub const STATE_INTERVAL: Duration = Duration::from_secs(5);
 const LAST_TRIES: u32 = 10;
 const LAST_LIMIT: Duration = Duration::from_secs(30);
 
+/// The wait before a summary is sent once more.
+const SUMMARY_RETRY: Duration = Duration::from_secs(1);
+
+/// The end of the name of a file with the summaries of one step.
+const SUMMARIES: &str = ".summaries";
+
+/// The end of a summary that is cut.
+const CUT_NOTE: &str =
+    "\n\n---\n\n*Job summary truncated: it exceeded the maximum allowed size.*\n";
+
 /// Room for what is around the lines in a request.
 const PART_FRAME: usize = 256;
 
@@ -67,6 +81,8 @@ pub struct GiteaTask {
     pub job_id: String,
     /// The records of the steps of the workflow, in their order there.
     pub steps: Vec<String>,
+    /// Where the summaries of the steps go; none for a server without them.
+    pub summaries: Option<SummaryPlace>,
     /// Whether the block files of the step logs stay.
     pub keep_step_logs: bool,
     pub pause: fn(Duration) -> Duration,
@@ -166,13 +182,19 @@ impl GiteaSender {
         std::future::pending::<()>().await;
     }
 
-    /// Sends the rest of the log, then the state with `result`, or with the
-    /// one that the server gave the task.
+    /// Sends the rest of the log, then `outputs` and the state with `result`,
+    /// or with the one that the server gave the task.
     ///
     /// # Errors
     ///
     /// The last failure of the part that never arrived.
-    pub async fn finish(&self, result: TaskResult, now: SystemTime) -> Result<(), QueueError> {
+    pub async fn finish(
+        &self,
+        result: TaskResult,
+        outputs: &BTreeMap<String, String>,
+        now: SystemTime,
+    ) -> Result<(), QueueError> {
+        let summaries = self.remove_summaries().await;
         let result = match self.ended.get() {
             TaskResult::Unspecified => result,
             ended => ended,
@@ -180,9 +202,9 @@ impl GiteaSender {
         close(&mut self.progress.borrow_mut().task, result, Utc(now));
         let log = self.persist(async || self.send_rest().await).await;
         let state = self
-            .persist(async || self.send_state().await.map(drop))
+            .persist(async || self.send_state(outputs).await.map(drop))
             .await;
-        log.and(state)
+        log.and(state).and(summaries)
     }
 
     /// Waits until something has to be sent.
@@ -295,7 +317,7 @@ impl GiteaSender {
     }
 
     async fn send_running(&self) -> Result<(), QueueError> {
-        let result = self.send_state().await?;
+        let result = self.send_state(&BTreeMap::new()).await?;
         if result != TaskResult::Unspecified && self.ended.get() == TaskResult::Unspecified {
             self.ended.set(result);
             (self.task.ended)(result);
@@ -303,23 +325,32 @@ impl GiteaSender {
         Ok(())
     }
 
-    /// Sends the state; the result that the server has for the task.
-    async fn send_state(&self) -> Result<TaskResult, QueueError> {
+    /// Sends the state and `outputs`, of which the server has to take all;
+    /// the result that the server has for the task.
+    async fn send_state(
+        &self,
+        outputs: &BTreeMap<String, String>,
+    ) -> Result<TaskResult, QueueError> {
         let (state, started) = {
             let mut progress = self.progress.borrow_mut();
             progress.changed = false;
             (progress.task.clone(), Instant::now())
         };
         let task = &self.task;
-        let outputs = BTreeMap::new();
         let call = task
             .gitea
-            .update_task(&task.client, &task.identity, &state, &outputs);
+            .update_task(&task.client, &task.identity, &state, outputs);
         let answer = call.await;
         let mut progress = self.progress.borrow_mut();
         match answer {
             Ok(answer) => {
                 progress.reported_at = started;
+                let taken = answer.sent_outputs;
+                let missing = outputs.keys().filter(|name| !taken.contains(name));
+                let missing: Vec<String> = missing.cloned().collect();
+                if !missing.is_empty() {
+                    return Err(QueueError::OutputsRefused(missing));
+                }
                 Ok(answer.result)
             }
             Err(error) => {
@@ -357,20 +388,63 @@ impl GiteaSender {
         }
     }
 
+    /// Sends the summary in `upload` with those that its step had before: the
+    /// server keeps one text for each step of the workflow.
+    async fn send_summary(&self, upload: &Upload) -> Result<(), QueueError> {
+        let (Some(place), Some(step)) = (&self.task.summaries, self.step(&upload.step)) else {
+            return Ok(());
+        };
+        let kept = self.summary_path(step);
+        let new = upload.block.path.clone();
+        let text = off_thread(move || add_summary(&kept, &new)).await;
+        let text = text.map_err(QueueError::Read)?;
+        let task = &self.task;
+        let put = || {
+            task.gitea
+                .put_summary(&task.client, place, step, text.clone())
+        };
+        match put().await {
+            Err(error) if error.is_transient() => {
+                tokio::time::sleep((task.pause)(SUMMARY_RETRY)).await;
+                Ok(put().await?)
+            }
+            sent => Ok(sent?),
+        }
+    }
+
+    fn summary_path(&self, step: usize) -> PathBuf {
+        let name = format!("{}.{step}{SUMMARIES}", self.task.job_id);
+        self.task.dir.join(name)
+    }
+
+    async fn remove_summaries(&self) -> Result<(), QueueError> {
+        if self.task.summaries.is_some() {
+            for step in 0..self.task.steps.len() {
+                self.remove_file(self.summary_path(step)).await?;
+            }
+        }
+        Ok(())
+    }
+
     fn step(&self, record_id: &str) -> Option<usize> {
         self.task.steps.iter().position(|id| id == record_id)
     }
 }
 
 impl Sender for GiteaSender {
-    /// Removes a file that the server does not get. The job log is read from
-    /// its files, which go when their lines are sent.
+    /// Sends a summary and removes its file, and any other file that the
+    /// server does not get. The job log is read from its files, which go when
+    /// their lines are sent.
     async fn upload(&self, upload: &Upload) -> Result<(), QueueError> {
         let is_log = upload.kind == UploadKind::Log;
         if is_log && (upload.record_id == self.task.job_id || self.task.keep_step_logs) {
             return Ok(());
         }
-        self.remove_file(upload.block.path.clone()).await
+        let sent = match upload.kind {
+            UploadKind::Summary => self.send_summary(upload).await,
+            UploadKind::Log | UploadKind::DiagLog => Ok(()),
+        };
+        sent.and(self.remove_file(upload.block.path.clone()).await)
     }
 
     fn update(&self, _: &str, _: &[Step<'_>]) -> impl Future<Output = Result<(), QueueError>> {
@@ -541,6 +615,34 @@ impl From<GiteaError> for QueueError {
 
 fn block_path(dir: &Path, job_id: &str, file: u32) -> PathBuf {
     dir.join(format!("{job_id}.{file}"))
+}
+
+/// Adds the text of `new` to `kept`, and returns the start of all that is
+/// there.
+fn add_summary(kept: &Path, new: &Path) -> io::Result<String> {
+    let mut options = OpenOptions::new();
+    options.read(true).append(true).create(true);
+    #[cfg(unix)]
+    options.mode(0o600);
+    let mut file = options.open(kept)?;
+    if file.metadata()?.len() > 0 {
+        file.write_all(b"\n")?;
+    }
+    io::copy(&mut File::open(new)?, &mut file)?;
+    file.rewind()?;
+    let mut text = Vec::new();
+    file.take(SUMMARY_SIZE_LIMIT + 1).read_to_end(&mut text)?;
+    Ok(cut_summary(String::from_utf8_lossy(&text).into_owned()))
+}
+
+/// `text`, or its start and a note when it is longer than a summary may be.
+fn cut_summary(mut text: String) -> String {
+    if text.len() as u64 > SUMMARY_SIZE_LIMIT {
+        let length = usize::try_from(SUMMARY_SIZE_LIMIT).unwrap_or(usize::MAX) - CUT_NOTE.len();
+        text.truncate(text.floor_char_boundary(length));
+        text.push_str(CUT_NOTE);
+    }
+    text
 }
 
 /// Reads the whole lines after `cursor`, up to [`MAX_PART_BYTES`].

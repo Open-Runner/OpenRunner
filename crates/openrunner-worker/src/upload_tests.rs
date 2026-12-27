@@ -67,6 +67,7 @@ impl Dir {
         Upload {
             record_id: record_id.to_owned(),
             shown_in: record_id.to_owned(),
+            step: record_id.to_owned(),
             kind: UploadKind::Log,
             block: Block {
                 path,
@@ -477,6 +478,7 @@ async fn summary_upload_sends_plain_blob_and_metadata_without_text_content_type(
     let upload = Upload {
         record_id: STEP.to_owned(),
         shown_in: JOB.to_owned(),
+        step: JOB.to_owned(),
         kind: UploadKind::Summary,
         block: Block {
             path: path.clone(),
@@ -524,6 +526,7 @@ async fn summary_upload_refuses_when_exceeding_soft_size_limit() {
     let upload = Upload {
         record_id: STEP.to_owned(),
         shown_in: JOB.to_owned(),
+        step: JOB.to_owned(),
         kind: UploadKind::Summary,
         block: Block {
             path: path.clone(),
@@ -564,6 +567,7 @@ async fn diag_upload_sends_zip_blob_without_metadata() {
     let upload = Upload {
         record_id: JOB.to_owned(),
         shown_in: JOB.to_owned(),
+        step: JOB.to_owned(),
         kind: UploadKind::DiagLog,
         block: Block {
             path: path.clone(),

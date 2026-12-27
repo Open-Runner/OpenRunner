@@ -10,6 +10,7 @@ use std::pin::pin;
 use std::time::{Duration, SystemTime};
 
 use openrunner_expr::JobStatus;
+use openrunner_protocol::gitea::{MAX_OUTPUT_BYTES, MAX_OUTPUT_NAME_BYTES};
 use openrunner_protocol::job_message::{
     ContextData, JobBody, Step, StepReference, Token, TokenValue,
 };
@@ -595,7 +596,8 @@ fn evaluate_job_outputs<S: Sender>(
     match evaluated {
         Ok(outputs) => {
             for (key, value) in outputs {
-                record_one_output(timeline, complete, job_outputs, key, value)?;
+                let refusal = body.gitea.then(|| too_long(&key, &value)).flatten();
+                record_one_output(timeline, complete, job_outputs, (key, value), refusal)?;
             }
         }
         Err(err) => {
@@ -612,14 +614,30 @@ fn evaluate_job_outputs<S: Sender>(
     Ok(())
 }
 
+/// Why the server of the job would refuse the output.
+fn too_long(key: &str, value: &str) -> Option<String> {
+    let (name, limit) = if key.len() > MAX_OUTPUT_NAME_BYTES {
+        ("name", MAX_OUTPUT_NAME_BYTES)
+    } else if value.len() > MAX_OUTPUT_BYTES {
+        ("value", MAX_OUTPUT_BYTES)
+    } else {
+        return None;
+    };
+    Some(format!("its {name} is longer than {limit} bytes."))
+}
+
+/// Sets an output of the job, or writes why it is not set: `refusal`, or what
+/// the value is.
 fn record_one_output<S: Sender>(
     timeline: &mut Timeline<'_, S>,
     complete: &mut StepRun,
     job_outputs: &mut BTreeMap<String, OutputValue>,
-    key: String,
-    value: String,
+    (key, value): (String, String),
+    refusal: Option<String>,
 ) -> Result<(), LogError> {
-    if value.is_empty() {
+    if let Some(reason) = refusal {
+        timeline.warning(complete, &format!("Skip output '{key}' since {reason}"))?;
+    } else if value.is_empty() {
         timeline.debug(complete, &format!("Skip output '{key}' since it's empty"))?;
     } else if timeline.mask(&value) != value {
         timeline.warning(
@@ -1464,7 +1482,8 @@ fn register_post_and_telemetry<S: Sender>(
             .registered_post_ids
             .insert(post_plan.parent_step_id.clone())
     {
-        let post_record = timeline.post_step(&post_plan.record_id, &post_plan.display_name)?;
+        let mut post_record = timeline.post_step(&post_plan.record_id, &post_plan.display_name)?;
+        post_record.set_stage_of(&post_plan.parent_step_id);
         state.post_steps.push((post_record, post_plan));
     }
     Ok(action_ran.ran)

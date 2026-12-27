@@ -469,6 +469,7 @@ async fn send(
     let upload = Upload {
         record_id: ids.0.to_owned(),
         shown_in: ids.1.to_owned(),
+        step: ids.1.to_owned(),
         kind,
         block: Block {
             path,

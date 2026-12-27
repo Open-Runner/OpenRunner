@@ -118,6 +118,8 @@ pub struct Timeline<'q, S> {
 /// One step: its record and its log.
 pub struct StepRun {
     record: Record,
+    /// The step of the workflow, for a stage before or after its main one.
+    stage_of: Option<String>,
     log: PagingLog,
     step_type: Option<String>,
     action_name: Option<String>,
@@ -131,6 +133,11 @@ impl StepRun {
     #[must_use]
     pub fn id(&self) -> &str {
         &self.record.id
+    }
+
+    /// Makes the record a stage of `step`, a step of the workflow.
+    pub fn set_stage_of(&mut self, step: &str) {
+        self.stage_of = Some(step.to_owned());
     }
 
     /// Sets telemetry metadata recorded on the completed step result.
@@ -249,6 +256,7 @@ impl<'q, S: Sender> Timeline<'q, S> {
         self.queues.queue_record(record.clone());
         StepRun {
             record,
+            stage_of: None,
             log,
             step_type: None,
             action_name: None,
@@ -315,6 +323,7 @@ impl<'q, S: Sender> Timeline<'q, S> {
         self.queues.queue_upload(Upload {
             record_id: summary_id.to_owned(),
             shown_in: step.id().to_owned(),
+            step: step.stage_of.as_deref().unwrap_or(step.id()).to_owned(),
             kind: UploadKind::Summary,
             block: Block {
                 path,
@@ -330,6 +339,7 @@ impl<'q, S: Sender> Timeline<'q, S> {
         self.queues.queue_upload(Upload {
             record_id: self.job_id.clone(),
             shown_in: self.job_id.clone(),
+            step: self.job_id.clone(),
             kind: UploadKind::DiagLog,
             block: Block {
                 path,
@@ -593,6 +603,7 @@ impl<'q, S: Sender> Timeline<'q, S> {
             self.queues.queue_upload(Upload {
                 record_id: record_id.to_owned(),
                 shown_in: record_id.to_owned(),
+                step: record_id.to_owned(),
                 kind: UploadKind::Log,
                 block,
             });
