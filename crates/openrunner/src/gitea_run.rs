@@ -42,8 +42,9 @@ use crate::setup::{self, Failures, JobNames, Ran, Reached, SetupError};
 const CANCEL_LIMIT: Duration = Duration::from_mins(5);
 
 /// The same time when the process ends: it is killed soon after, and the last
-/// report has to be sent before.
-const SHUTDOWN_LIMIT: Duration = Duration::ZERO;
+/// report has to be sent before. A job that was cancelled before keeps its
+/// first stop, so whoever ends the process has to shorten its time.
+pub(crate) const SHUTDOWN_LIMIT: Duration = Duration::ZERO;
 
 /// The variable that lists what the server can do.
 const CAPABILITIES: &str = "GITEA_ACTIONS_CAPABILITIES";
@@ -392,11 +393,18 @@ async fn watch_over(
         }
     }
     canceller.cancel(CANCEL_LIMIT);
-    if *stop.borrow() == Stop::Shutdown {
+    let told = *stop.borrow();
+    if told == Stop::Shutdown {
         ran.borrow_mut()
             .stopped
             .get_or_insert_with(|| SHUTDOWN_SIGNAL.to_owned());
         canceller.shorten(SHUTDOWN_LIMIT).await;
+    } else if stop
+        .wait_for(|stop| *stop == Stop::CancelTimeout)
+        .await
+        .is_ok()
+    {
+        canceller.cut();
     }
 }
 

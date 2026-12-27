@@ -458,6 +458,29 @@ async fn a_shutdown_cuts_off_the_steps_that_take_too_long() {
     assert_eq!(bench.server.results().0, "CANCELLED");
 }
 
+/// The job keeps the cancellation as its stop, but not the time of it.
+#[tokio::test(flavor = "current_thread")]
+#[cfg(unix)]
+async fn a_shutdown_shortens_the_time_of_a_cancelled_job() {
+    let mut bench = Bench::stoppable().await;
+    bench.settings.cancel_timeout = |limit| {
+        if limit == SHUTDOWN_LIMIT {
+            Duration::from_millis(300)
+        } else {
+            limit
+        }
+    };
+    bench.canceller = Canceller::new(bench.settings.cancel_timeout);
+    let end = async {
+        bench.until_there("started").await;
+        bench.canceller.cancel(CANCEL_LIMIT);
+        bench.canceller.shorten(SHUTDOWN_LIMIT).await;
+    };
+    let job = STOPPED.replace("echo afterwards", "exec sleep 60");
+    tokio::join!(bench.run(&job), end);
+    assert_eq!(bench.server.results().0, "CANCELLED");
+}
+
 /// The name and the errors of a job are shown outside its log too.
 #[tokio::test(flavor = "current_thread")]
 async fn no_secret_leaves_with_the_name_or_the_errors_of_a_job() {

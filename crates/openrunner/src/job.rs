@@ -173,6 +173,11 @@ impl Canceller {
     /// ends at the deadline for `timeout`, or at its own when that is nearer.
     pub async fn shorten(&self, timeout: Duration) {
         tokio::time::sleep((self.deadline)(timeout)).await;
+        self.cut();
+    }
+
+    /// Cuts off a job that was cancelled before.
+    pub fn cut(&self) {
         escalate_cancel(&self.stop);
     }
 
