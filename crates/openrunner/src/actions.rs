@@ -11,7 +11,6 @@ use openrunner_protocol::job_message::{ContextData, JobBody, Step, StepReference
 use openrunner_protocol::launch::{
     ActionDownloadInfo, ActionReference, LaunchService, basic_credentials,
 };
-use openrunner_protocol::run_service::AcquiredJob;
 use openrunner_template::{
     ActionManifest, ActionRuns, CompositeRuns, CompositeStepKind, DockerRuns,
     parse_action_manifest, parse_gitea_action_manifest,
@@ -34,7 +33,7 @@ use crate::gitea_actions::GiteaActions;
 use crate::gitea_uses;
 use crate::script::{self, Sink as ScriptSink};
 use crate::self_repository::{self, SelfRepository};
-use crate::setup::JobSettings;
+use crate::setup::{JobNames, JobSettings};
 
 /// Subdirectory under a registration's work directory containing materialized actions.
 pub const ACTIONS_DIR: &str = "_actions";
@@ -360,7 +359,7 @@ pub async fn prepare_actions<S: Sender>(
     step_log: &mut StepRun,
     client: &Client,
     settings: &JobSettings,
-    job: &AcquiredJob,
+    job: &JobNames,
     body: &JobBody,
     directories: &Directories,
     steps: &[Step],

@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use openrunner_protocol::gitea::{Need, Task, TaskResult};
+use openrunner_protocol::gitea::{Need, SummaryPlace, Task, TaskResult};
 use openrunner_protocol::github::Secret;
 use openrunner_protocol::job_message::{ContextData, Endpoint, Token, TokenValue, VariableValue};
 use openrunner_template::DispatchInput;
@@ -334,12 +334,7 @@ fn variables(task: &Task) -> Vec<(String, VariableValue)> {
 
 /// The services that the actions of the job call, with their tokens.
 fn connection(task: &Task, server_url: &str) -> Endpoint {
-    let runtime = text(&task.context, "gitea_runtime_token");
-    let runtime = if runtime.is_empty() {
-        job_token(task)
-    } else {
-        runtime
-    };
+    let runtime = runtime_token(task);
     let mut parameters = vec![(ACCESS_TOKEN.to_owned(), Secret::new(runtime.to_owned()))];
     let mut data = vec![
         (
@@ -366,16 +361,37 @@ fn connection(task: &Task, server_url: &str) -> Endpoint {
 /// The variables by which a workflow finds out where it runs; they win over
 /// the `env` of the workflow.
 fn marks(context: &Map<String, Value>) -> Token {
-    let literal = |text: &str| Token::new(TokenValue::String(text.to_owned()));
     let marks = [
         ("ACT", "true"),
         ("GITEA_ACTIONS", "true"),
         ("GITEA_ACTIONS_RUNNER_VERSION", env!("CARGO_PKG_VERSION")),
         ("GITEA_RUN_ID", text(context, "run_id")),
     ];
-    let given = marks.into_iter().filter(|(_, value)| !value.is_empty());
-    let given = given.map(|(name, value)| (literal(name), literal(value)));
-    Token::new(TokenValue::Mapping(given.collect()))
+    literals(marks.into_iter().filter(|(_, value)| !value.is_empty()))
+}
+
+/// Environment variables without expressions.
+pub fn literals<'a>(variables: impl IntoIterator<Item = (&'a str, &'a str)>) -> Token {
+    let literal = |text: &str| Token::new(TokenValue::String(text.to_owned()));
+    let variables = variables.into_iter();
+    let variables = variables.map(|(name, value)| (literal(name), literal(value)));
+    Token::new(TokenValue::Mapping(variables.collect()))
+}
+
+/// Where the summaries of the steps of `task` go on a server with
+/// `capabilities`; none for one that takes no summaries.
+#[must_use]
+pub fn summary_place(task: &Task, capabilities: Option<&str>) -> Option<SummaryPlace> {
+    let token = Secret::new(runtime_token(task).to_owned());
+    SummaryPlace::of(capabilities, text(&task.context, "run_id"), &token)
+}
+
+/// The token for the services that the actions of the job call.
+fn runtime_token(task: &Task) -> &str {
+    match text(&task.context, "gitea_runtime_token") {
+        "" => job_token(task),
+        token => token,
+    }
 }
 
 #[cfg(test)]

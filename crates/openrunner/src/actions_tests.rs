@@ -3,12 +3,9 @@ use std::path::Path;
 
 use flate2::Compression;
 use flate2::write::GzEncoder;
-use openrunner_protocol::github::Secret;
 use openrunner_protocol::http;
 use openrunner_protocol::job_message::{self, JobBody, StepReference};
 use openrunner_protocol::results::Step as ResultsStep;
-use openrunner_protocol::run_service::{AcquiredJob, JobConnection, RunService};
-use openrunner_protocol::vss;
 use openrunner_testkit::TlsMock;
 use openrunner_worker::container::Directories;
 use openrunner_worker::mask::SecretMasker;
@@ -114,7 +111,7 @@ impl Sender for NoopSender {
     fn failed(&self, _error: &QueueError) {}
 }
 
-fn sample_job(tls: &TlsMock, ref_name: &str, ref_ver: &str) -> (AcquiredJob, JobBody) {
+fn sample_job(tls: &TlsMock, ref_name: &str, ref_ver: &str) -> (JobNames, JobBody) {
     let raw = json!({
         "plan": {
             "scopeIdentifier": "11111111-1111-1111-1111-111111111111",
@@ -156,19 +153,10 @@ fn sample_job(tls: &TlsMock, ref_name: &str, ref_ver: &str) -> (AcquiredJob, Job
     let Ok(body) = job_message::parse(&raw.to_string()) else {
         panic!("parse job body");
     };
-    let Ok(service) = RunService::new(&tls.url("/results"), vss::CONNECTION) else {
-        panic!("run service");
-    };
-    let job = AcquiredJob {
+    let job = JobNames {
         plan_id: "22222222-2222-2222-2222-222222222222".to_owned(),
         job_id: "33333333-3333-3333-3333-333333333333".to_owned(),
         display_name: "basic".to_owned(),
-        billing_owner_id: None,
-        connection: JobConnection {
-            service,
-            token: Secret::new("tok-1".to_owned()),
-        },
-        body: Ok(body.clone()),
     };
     (job, body)
 }
@@ -176,7 +164,7 @@ fn sample_job(tls: &TlsMock, ref_name: &str, ref_ver: &str) -> (AcquiredJob, Job
 struct TestHarness {
     client: reqwest::Client,
     settings: JobSettings,
-    job: AcquiredJob,
+    job: JobNames,
     body: JobBody,
     queues: Queues<NoopSender>,
     pages: std::path::PathBuf,

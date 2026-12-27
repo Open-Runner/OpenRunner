@@ -18,6 +18,7 @@ use std::time::{Duration, Instant, SystemTime};
 
 use openrunner_protocol::broker::{BrokerError, ErrorKind, Message};
 use openrunner_protocol::job_cancel;
+use openrunner_protocol::job_message::JobBody;
 use openrunner_protocol::retry::random_millis;
 use openrunner_protocol::run_service::{
     AcquiredJob, Annotation, AnnotationLevel, Completion, Conclusion, JobRequest, RunService,
@@ -38,7 +39,7 @@ use crate::listener::{CallError, Ended, Listener, Output};
 use crate::metrics::{JobResult, Metrics};
 use crate::retries::AcquireThrottle;
 use crate::service_log::JobEvent;
-use crate::setup::{self, JobSettings, Reached};
+use crate::setup::{self, JobNames, JobSettings, Reached};
 
 // Job failure annotations produced by OpenRunner outside timeline issues.
 
@@ -168,6 +169,13 @@ impl Canceller {
         tell(&self.stop, stop);
     }
 
+    /// Cuts off a job that was cancelled before and has `timeout` no more: it
+    /// ends at the deadline for `timeout`, or at its own when that is nearer.
+    pub async fn shorten(&self, timeout: Duration) {
+        tokio::time::sleep((self.deadline)(timeout)).await;
+        escalate_cancel(&self.stop);
+    }
+
     /// Cancels the job, and cuts it off when it still runs at the deadline
     /// for `timeout`. A job that was told to stop before keeps that stop and
     /// its deadline.
@@ -190,7 +198,7 @@ impl Canceller {
 
 /// How the job ended.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
-enum Outcome {
+pub(crate) enum Outcome {
     /// Completed with this conclusion.
     Completed(Conclusion),
     /// The first renew failed.
@@ -204,7 +212,7 @@ enum Outcome {
 }
 
 /// The result name of `conclusion`.
-fn result_name(conclusion: Conclusion) -> &'static str {
+pub(crate) fn result_name(conclusion: Conclusion) -> &'static str {
     match conclusion {
         Conclusion::Succeeded => "Succeeded",
         Conclusion::SucceededWithIssues => "SucceededWithIssues",
@@ -590,13 +598,13 @@ where
 }
 
 /// Counts a running job in the metrics until it is dropped.
-struct RunningJobGuard {
+pub(crate) struct RunningJobGuard {
     metrics: Rc<Metrics>,
     started: Instant,
 }
 
 impl RunningJobGuard {
-    fn start(metrics: Rc<Metrics>) -> Self {
+    pub(crate) fn start(metrics: Rc<Metrics>) -> Self {
         metrics.inc_jobs_running();
         Self {
             metrics,
@@ -604,7 +612,7 @@ impl RunningJobGuard {
         }
     }
 
-    fn finish(self, result: JobResult) {
+    pub(crate) fn finish(self, result: JobResult) {
         self.metrics
             .record_job_result(result, self.started.elapsed());
     }
@@ -616,7 +624,7 @@ impl Drop for RunningJobGuard {
     }
 }
 
-fn metric_result(outcome: Outcome) -> JobResult {
+pub(crate) fn metric_result(outcome: Outcome) -> JobResult {
     match outcome {
         Outcome::Completed(Conclusion::Succeeded | Conclusion::SucceededWithIssues) => {
             JobResult::Succeeded
@@ -646,15 +654,16 @@ fn history_verdict(outcome: Outcome) -> Verdict {
 /// Puts the job in the history when it is on. A history that cannot be
 /// written is an error line, and the job runs without it; the result of that
 /// line comes back apart, because the job runs even when it is lost.
-async fn start_history<O: Output>(
+pub(crate) async fn start_history<O: Output>(
     inputs: &mut JobInputs<O>,
-    job: &AcquiredJob,
+    job: &JobNames,
+    body: Option<&JobBody>,
 ) -> (Option<Rc<Recorder>>, io::Result<()>) {
     let settings = &inputs.settings;
     if !settings.history.is_on() {
         return (None, Ok(()));
     }
-    let record = JobRecord::new(&inputs.work_name, job, (settings.clock)());
+    let record = JobRecord::new(&inputs.work_name, job, body, (settings.clock)());
     let canceller = inputs.canceller.clone();
     match settings.history.start(record, canceller).await {
         Ok(recorder) => (Some(recorder), Ok(())),
@@ -664,7 +673,7 @@ async fn start_history<O: Output>(
 
 /// Writes the end of the job to the history, then removes the ended jobs
 /// that are over its limits.
-async fn finish_history<O: Output>(
+pub(crate) async fn finish_history<O: Output>(
     inputs: &mut JobInputs<O>,
     recorder: Option<Rc<Recorder>>,
     outcome: Outcome,
@@ -720,7 +729,8 @@ async fn close<O: Output>(
         () = signalled(cancel) => return Ok(Outcome::Cancelled),
     };
     let guard = RunningJobGuard::start(Rc::clone(&inputs.settings.metrics));
-    let (recorder, reported) = start_history(inputs, job).await;
+    let body = job.body.as_ref().ok();
+    let (recorder, reported) = start_history(inputs, &JobNames::from(job), body).await;
     // The setup step is sent to its end, so its queues drain and its log
     // directory is removed. The work reads the job's stop from `stop`, which
     // holds the first of `cancel` and a lost lock. The work is boxed, so the
@@ -745,7 +755,7 @@ async fn close<O: Output>(
 
 /// Removes the versions that the images in `used`, which the job pulled, had
 /// before. A stop ends it, and the next job goes on with it.
-async fn remove_old_images<O: Output>(
+pub(crate) async fn remove_old_images<O: Output>(
     inputs: &mut JobInputs<O>,
     used: &BTreeSet<String>,
     stop: &mut watch::Receiver<Stop>,
@@ -903,7 +913,7 @@ fn completed_verdict(
     (conclusion, None)
 }
 
-fn conclusion_of(result: openrunner_worker::queue::TaskResult) -> Conclusion {
+pub(crate) fn conclusion_of(result: openrunner_worker::queue::TaskResult) -> Conclusion {
     use openrunner_worker::queue::TaskResult;
     match result {
         TaskResult::Succeeded => Conclusion::Succeeded,

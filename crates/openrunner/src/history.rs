@@ -20,8 +20,8 @@ use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
 use openrunner_protocol::guid::{RandomError, new_guid};
+use openrunner_protocol::job_message::JobBody;
 use openrunner_protocol::results::{Step, StepConclusion, StepStatus};
-use openrunner_protocol::run_service::AcquiredJob;
 use openrunner_protocol::timestamp::millisecond_utc;
 use openrunner_worker::cache::dir_size;
 use openrunner_worker::modes::remove_entry;
@@ -33,7 +33,7 @@ use crate::history_reader::{
     self as reader, Choices, Cursor, JobDetail, JobFilter, JobPage, LogPart, ReadError, SummaryPart,
 };
 use crate::job::Canceller;
-use crate::setup::github_field;
+use crate::setup::{JobNames, github_field};
 
 /// The record of a job in its directory.
 pub const RECORD: &str = "job.json";
@@ -139,12 +139,14 @@ pub struct JobRecord {
 impl JobRecord {
     /// The record of `job`, which `registration` starts at `now`.
     #[must_use]
-    pub fn new(registration: &str, job: &AcquiredJob, now: SystemTime) -> Self {
+    pub fn new(
+        registration: &str,
+        job: &JobNames,
+        body: Option<&JobBody>,
+        now: SystemTime,
+    ) -> Self {
         let github = |field: &str| {
-            job.body
-                .as_ref()
-                .ok()
-                .and_then(|body| github_field(body, field))
+            body.and_then(|body| github_field(body, field))
                 .unwrap_or_default()
                 .to_owned()
         };

@@ -274,10 +274,51 @@ pub struct Ran {
     pub telemetry: Vec<Telemetry>,
     /// The names of the images that the job pulled.
     pub images: BTreeSet<String>,
+    /// Why something other than a step stopped the job, for the end of the
+    /// job log.
+    pub stopped: Option<String>,
 }
 
+impl Ran {
+    /// A job that came no further than `reached`.
+    #[must_use]
+    pub const fn new(reached: Reached) -> Self {
+        Self {
+            reached,
+            stop: None,
+            step_results: None,
+            job_annotations: Vec::new(),
+            job_errors: Vec::new(),
+            job_outputs: BTreeMap::new(),
+            telemetry: Vec::new(),
+            images: BTreeSet::new(),
+            stopped: None,
+        }
+    }
+}
+
+/// What a job is called in its log, its records and the calls for it.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct JobNames {
+    /// In the lower-case `D` form, as `job_id`.
+    pub plan_id: String,
+    pub job_id: String,
+    pub display_name: String,
+}
+
+impl From<&AcquiredJob> for JobNames {
+    fn from(job: &AcquiredJob) -> Self {
+        Self {
+            plan_id: job.plan_id.clone(),
+            job_id: job.job_id.clone(),
+            display_name: job.display_name.clone(),
+        }
+    }
+}
+
+/// Why the steps of a job did not run to their end.
 #[derive(Debug, thiserror::Error)]
-enum SetupError {
+pub(crate) enum SetupError {
     #[error(transparent)]
     Results(#[from] ResultsError),
     #[error("the log directory could not be created: {0}")]
@@ -310,16 +351,7 @@ pub async fn run_steps<O: Output>(
     stop: &watch::Receiver<Stop>,
     recorder: Option<&Rc<Recorder>>,
 ) -> io::Result<Ran> {
-    let ran = RefCell::new(Ran {
-        reached: Reached::NoResults,
-        stop: None,
-        step_results: None,
-        job_annotations: Vec::new(),
-        job_errors: Vec::new(),
-        job_outputs: BTreeMap::new(),
-        telemetry: Vec::new(),
-        images: BTreeSet::new(),
-    });
+    let ran = RefCell::new(Ran::new(Reached::NoResults));
     let Some(endpoint) = results_endpoint(job, body) else {
         return Ok(ran.into_inner());
     };
@@ -419,11 +451,9 @@ impl StepIds {
     }
 }
 
-/// The queues serve the steps while they run, then drain; the job's
-/// directory is removed when no block is left in it. `ran` follows how far
-/// the steps came. A shutdown that came before the job log ends writes its
-/// line there. The directory of `recorder` always holds the job record, so
-/// it stays.
+/// Runs the steps and sends them to the results service. The directory of
+/// the job is removed when no block is left in it; the one of `recorder`
+/// always holds the job record, so it stays.
 async fn send<O>(
     inputs: &JobInputs<O>,
     job: &AcquiredJob,
@@ -440,19 +470,46 @@ async fn send<O>(
         inner: results,
         recorder: recorder.cloned(),
     };
+    let dir = log_dir(settings, recorder)?;
+    let queues = Queues::new(sender);
+    let names = JobNames::from(job);
+    let job = (&names, body);
+    let written = run_in(inputs, job, (&queues, &dir), failures, (stop, ran)).await;
+    let removed = remove_if_empty(&dir);
+    written?;
+    removed
+}
+
+/// The directory for the log blocks of a job.
+pub(crate) fn log_dir(
+    settings: &JobSettings,
+    recorder: Option<&Rc<Recorder>>,
+) -> Result<PathBuf, SetupError> {
+    match recorder {
+        Some(recorder) => Ok(recorder.dir().to_path_buf()),
+        None => job_dir(&settings.pages, &new_guid()?),
+    }
+}
+
+/// Runs the steps of a job, whose log blocks go to `dir`. `queues` serve
+/// them while they run, then drain. `ran` follows how far the steps came. A
+/// shutdown that came before the job log ends writes its line there.
+pub(crate) async fn run_in<O, S: Sender>(
+    inputs: &JobInputs<O>,
+    (job, body): (&JobNames, &JobBody),
+    (queues, dir): (&Queues<S>, &Path),
+    failures: &RefCell<Failures>,
+    (stop, ran): (&watch::Receiver<Stop>, &RefCell<Ran>),
+) -> Result<(), SetupError> {
+    let settings = &inputs.settings;
     let masker = masker(body, &settings.host_secrets).await?;
     let ids = StepIds::new()?;
-    let dir = match recorder {
-        Some(recorder) => recorder.dir().to_path_buf(),
-        None => job_dir(&settings.pages, &new_guid()?)?,
-    };
     let temp_dir = temp_directory(settings, &inputs.work_name);
-    let queues = Queues::new(sender);
     let written = queues
         .serve(run_timeline(
-            &queues,
+            queues,
             masker,
-            &dir,
+            dir,
             temp_dir.as_deref(),
             &ids,
             inputs,
@@ -469,9 +526,7 @@ async fn send<O>(
         failures.borrow_mut().extend(errors);
     }
     clean_used_temp(temp_dir.as_deref(), failures).await;
-    let removed = remove_if_empty(&dir);
-    written?;
-    removed
+    Ok(written?)
 }
 
 #[expect(clippy::too_many_arguments, reason = "internal job timeline runner")]
@@ -482,7 +537,7 @@ async fn run_timeline<O, S: Sender>(
     temp_dir: Option<&Path>,
     ids: &StepIds,
     inputs: &JobInputs<O>,
-    job: &AcquiredJob,
+    job: &JobNames,
     body: &JobBody,
     stop: &watch::Receiver<Stop>,
     ran: &RefCell<Ran>,
@@ -504,7 +559,7 @@ async fn run_timeline<O, S: Sender>(
     let set_up = set_up(&mut timeline, ids, &runner, inputs, job, &body, &notes);
     let set_up = Box::pin(set_up).await?;
     after_set_up(&mut timeline, set_up, &body, (settings, ids), (stop, ran)).await?;
-    evict_cache(&mut timeline, settings).await?;
+    after_steps(&mut timeline, settings, ran).await?;
     timeline.job_debug(&format!("Finishing: {}", job.display_name))?;
     let completed = timeline.end()?;
     let mut guard = ran.borrow_mut();
@@ -518,6 +573,20 @@ async fn run_timeline<O, S: Sender>(
         guard.job_annotations = completed.job_annotations;
     }
     Ok(())
+}
+
+/// Writes why something other than a step stopped the job, then evicts from
+/// the cache.
+async fn after_steps<S: Sender>(
+    timeline: &mut Timeline<'_, S>,
+    settings: &JobSettings,
+    ran: &RefCell<Ran>,
+) -> Result<(), LogError> {
+    let stopped = ran.borrow_mut().stopped.take();
+    if let Some(reason) = stopped {
+        timeline.job_error(&reason)?;
+    }
+    evict_cache(timeline, settings).await
 }
 
 /// Runs cache eviction and writes its error as a job debug line.
@@ -670,7 +739,7 @@ async fn set_up<S: Sender, O>(
     ids: &StepIds,
     runner: &RunnerLines<'_>,
     inputs: &JobInputs<O>,
-    job: &AcquiredJob,
+    job: &JobNames,
     body: &JobBody,
     notes: &[String],
 ) -> Result<Option<PreparedJob>, LogError> {
@@ -757,7 +826,8 @@ fn build_pre_runs<S: Sender>(
 ) -> Result<Vec<(StepRun, PreStepSpec)>, LogError> {
     let mut out = Vec::with_capacity(specs.len());
     for pre in specs {
-        let record = timeline.step(&pre.record_id, &pre.display_name)?;
+        let mut record = timeline.step(&pre.record_id, &pre.display_name)?;
+        record.set_stage_of(&pre.step.id);
         out.push((record, pre));
     }
     Ok(out)
@@ -916,7 +986,7 @@ async fn prepare_job_state<S: Sender, O>(
     timeline: &mut Timeline<'_, S>,
     step_log: &mut StepRun,
     inputs: &JobInputs<O>,
-    job: &AcquiredJob,
+    job: &JobNames,
     body: &JobBody,
     notes: &[String],
 ) -> Result<PreparedState, PrepareStepError> {
@@ -974,7 +1044,7 @@ async fn prepare_job_actions<S: Sender, O>(
     timeline: &mut Timeline<'_, S>,
     step_log: &mut StepRun,
     inputs: &JobInputs<O>,
-    job: &AcquiredJob,
+    job: &JobNames,
     body: &JobBody,
     prepared: &Prepared,
     display_names: &[StepDisplayName],
@@ -1342,10 +1412,10 @@ fn evaluate_display_names<S: Sender>(
 }
 
 /// The lines for the service log about what failed beside the steps of a job.
-type Failures = Vec<(LogLevel, String)>;
+pub(crate) type Failures = Vec<(LogLevel, String)>;
 
 /// A failure that a later try made good is a warning.
-fn level_of(error: &QueueError) -> LogLevel {
+pub(crate) fn level_of(error: &QueueError) -> LogLevel {
     match error {
         QueueError::FeedRetried(_) | QueueError::Later(_) => LogLevel::Warn,
         _ => LogLevel::Error,
@@ -1398,7 +1468,7 @@ fn job_dir(pages: &Path, attempt: &str) -> Result<PathBuf, SetupError> {
 }
 
 /// Blocks whose upload failed stay, and so does their directory.
-fn remove_if_empty(dir: &Path) -> Result<(), SetupError> {
+pub(crate) fn remove_if_empty(dir: &Path) -> Result<(), SetupError> {
     match std::fs::remove_dir(dir) {
         Err(error) if error.kind() == io::ErrorKind::DirectoryNotEmpty => Ok(()),
         removed => removed.map_err(SetupError::RemoveDir),
@@ -1407,7 +1477,10 @@ fn remove_if_empty(dir: &Path) -> Result<(), SetupError> {
 
 /// `SecretMasker::for_job` off the runtime thread: it compiles the regex
 /// mask hints and runs every encoder.
-async fn masker(body: &JobBody, host_secrets: &[String]) -> Result<SecretMasker, SetupError> {
+pub(crate) async fn masker(
+    body: &JobBody,
+    host_secrets: &[String],
+) -> Result<SecretMasker, SetupError> {
     let body = body.clone();
     let host_secrets = host_secrets.to_vec();
     tokio::task::spawn_blocking(move || {
