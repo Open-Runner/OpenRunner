@@ -750,6 +750,9 @@ async fn a_registration_on_gitea_runs_beside_the_ones_on_github() {
     let tls = TlsMock::start().await;
     let declare = "/api/actions/runner.v1.RunnerService/Declare";
     mount(&tls, "POST", declare, json_answer(200, &json!({})), 1).await;
+    let fetch = "/api/actions/runner.v1.RunnerService/FetchTask";
+    let no_task = json_answer(200, &json!({ "tasksVersion": "1" }));
+    mount(&tls, "POST", fetch, no_task, 1_000).await;
     broker_of(&tls, "a", held_poll()).await;
     let (exit, process) = follow(&tls, vec![started(&tls, "a")], async |process| {
         until_polled(&tls, &["a"], 1).await;
@@ -776,5 +779,7 @@ async fn a_registration_on_gitea_runs_beside_the_ones_on_github() {
     })
     .await;
     assert_eq!(exit, Exit::with(SUCCESS));
-    assert_eq!(process.shown("error"), 0);
+    // The clean-up for the added registration finds no docker here.
+    assert_eq!(process.shown("error: Docker CLI unavailable"), 1);
+    assert_eq!(process.shown("error"), 1);
 }

@@ -83,6 +83,8 @@ impl fmt::Display for Hold {
 pub struct Gate {
     limits: watch::Sender<Limits>,
     running: Cell<u32>,
+    /// The places of jobs that are asked for now.
+    reserved: Cell<u32>,
     /// A directory on each disk that jobs fill.
     disks: RefCell<Vec<PathBuf>>,
     free: fn(&Path) -> io::Result<u64>,
@@ -103,6 +105,28 @@ impl Drop for Slot {
     }
 }
 
+/// A place that is kept for a job while a server is asked for one. No other
+/// job gets it, but the gate stays open: the ones that wait for a job go on.
+#[must_use]
+pub struct Reservation(Rc<Gate>);
+
+impl Reservation {
+    /// The place for the job that came.
+    pub fn fill(self) -> Slot {
+        let gate = &self.0;
+        gate.running.set(gate.running.get().saturating_add(1));
+        gate.refresh();
+        Slot(Rc::clone(gate))
+    }
+}
+
+impl Drop for Reservation {
+    fn drop(&mut self) {
+        let reserved = &self.0.reserved;
+        reserved.set(reserved.get().saturating_sub(1));
+    }
+}
+
 impl Gate {
     /// The gate of a process that keeps its files in `data_dir`.
     #[must_use]
@@ -114,6 +138,7 @@ impl Gate {
         let gate = Self {
             limits: watch::Sender::new(limits),
             running: Cell::new(0),
+            reserved: Cell::new(0),
             disks: RefCell::new(vec![data_dir.to_path_buf()]),
             free,
             short: RefCell::new(None),
@@ -143,13 +168,20 @@ impl Gate {
 
     /// The place for one more job, if there is one.
     pub fn take(self: &Rc<Self>) -> Option<Slot> {
+        self.reserve().map(Reservation::fill)
+    }
+
+    /// Keeps the place for one more job, if there is one. None can also mean
+    /// that another reservation has the last place.
+    pub fn reserve(self: &Rc<Self>) -> Option<Reservation> {
         self.look();
-        if self.hold().is_some() {
+        let limit = self.limits.borrow().max_jobs;
+        let used = self.running.get().saturating_add(self.reserved.get());
+        if self.hold().is_some() || (limit > 0 && used >= limit) {
             return None;
         }
-        self.running.set(self.running.get().saturating_add(1));
-        self.refresh();
-        Some(Slot(Rc::clone(self)))
+        self.reserved.set(self.reserved.get().saturating_add(1));
+        Some(Reservation(Rc::clone(self)))
     }
 
     /// Waits until a new job can be taken.

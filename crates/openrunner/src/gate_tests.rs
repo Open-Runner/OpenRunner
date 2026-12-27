@@ -80,6 +80,29 @@ fn no_more_jobs_run_than_the_limit_and_the_end_of_one_lets_the_next_in() {
     assert!(gate.take().is_none());
 }
 
+/// Other registrations wait for a job at the open gate, so a question for one
+/// may not close it.
+#[tokio::test(start_paused = true)]
+async fn a_reserved_place_counts_but_closes_the_gate_only_with_its_job() {
+    let gate = limited_to(1);
+    let is_closed = async || {
+        let wait = Duration::from_secs(1);
+        tokio::time::timeout(wait, gate.closed()).await.is_ok()
+    };
+    let reserved = gate.reserve().unwrap();
+    assert!(!is_closed().await);
+    assert!(gate.take().is_none());
+    assert!(gate.reserve().is_none());
+    assert_eq!(gate.hold(), None);
+    assert!(!is_closed().await);
+    drop(reserved);
+    let slot = gate.reserve().unwrap().fill();
+    assert_eq!(gate.hold(), Some(Hold::Jobs { limit: 1 }));
+    assert!(is_closed().await);
+    drop(slot);
+    assert!(gate.take().is_some());
+}
+
 #[test]
 fn zero_is_no_limit() {
     let gate = open();

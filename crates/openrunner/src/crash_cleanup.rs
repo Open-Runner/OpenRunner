@@ -249,6 +249,23 @@ fn merge_worker_report(
     }
 }
 
+/// The label of the containers of `served` and its name on the server; none
+/// when it cannot be read.
+fn label_and_name(served: &Served) -> Option<(String, String)> {
+    match served.registration.as_ref().ok()? {
+        AnyRegistration::GitHub(registration) => {
+            let text = served.store.original_text(ConfigType::Runner).ok()?;
+            Some((
+                instance_label(&text),
+                registration.settings.agent_name.clone(),
+            ))
+        }
+        AnyRegistration::Gitea(registration) => {
+            Some((registration.instance_label(), registration.name.clone()))
+        }
+    }
+}
+
 fn registration_targets(
     served: &[Served],
     work_root: &Path,
@@ -256,27 +273,20 @@ fn registration_targets(
 ) -> Vec<CleanupTarget> {
     let mut targets = Vec::new();
     for entry in served {
-        let Some(reg) = entry
-            .registration
-            .as_ref()
-            .ok()
-            .and_then(AnyRegistration::on_github)
-        else {
+        let Some((label, name)) = label_and_name(entry) else {
             continue;
         };
-        let Ok(runner_text) = entry.store.original_text(ConfigType::Runner) else {
-            continue;
-        };
-        let work_name = entry.store.dir().and_then(Path::file_name).map_or_else(
-            || reg.settings.agent_name.clone(),
-            |name| name.to_string_lossy().into_owned(),
-        );
+        let work_name = entry
+            .store
+            .dir()
+            .and_then(Path::file_name)
+            .map_or(name, |name| name.to_string_lossy().into_owned());
         if let Err(error) = registrations::check_name(&work_name) {
             report.warnings.push(error.to_string());
             continue;
         }
         targets.push(CleanupTarget {
-            label: instance_label(&runner_text),
+            label,
             reg_work: work_root.join(&work_name),
             work_name,
         });
@@ -520,6 +530,43 @@ mod tests {
         assert_eq!(report.pages_removed, 0);
         let calls = fs::read_to_string(&docker_log).unwrap();
         assert!(calls.contains("rm --force ctr-stale"), "{calls}");
+    }
+
+    /// Its containers carry the label that its jobs give them.
+    #[tokio::test(flavor = "current_thread")]
+    #[cfg(unix)]
+    async fn a_registration_on_a_gitea_server_is_cleaned_by_the_label_of_its_jobs() {
+        use crate::gitea_registration::tests::gitea_registration;
+
+        let root = tempfile::tempdir().unwrap();
+        let settings = JobSettings {
+            execution_mode: ExecutionPolicy::Container,
+            ..with_docker(root.path())
+        };
+        let docker_log = install_fake_docker(root.path());
+        let stale = settings.work.join("web/repo/repo/a");
+        fs::create_dir_all(stale.parent().unwrap()).unwrap();
+        fs::write(&stale, "text").unwrap();
+        let registration = gitea_registration();
+        let label = registration.instance_label();
+        let served = Served {
+            name: "web".to_owned(),
+            registration: Ok(AnyRegistration::Gitea(Box::new(registration.clone()))),
+            store: ConfigStore::Dir(root.path().join("registrations/web")),
+        };
+        let terminal = Rc::new(RefCell::new(Recorder::default()));
+        run_for_added(&served, &settings, &terminal).await.unwrap();
+        assert!(!stale.exists());
+        let calls = fs::read_to_string(&docker_log).unwrap();
+        assert!(calls.contains(&format!("label={label}")), "{calls}");
+        // Another registration on the same server, or the same number on
+        // another server, does not share its containers.
+        let mut other = registration.clone();
+        other.identity.uuid = "00000000-0000-4000-8000-000000000008".to_owned();
+        assert_ne!(other.instance_label(), label);
+        let mut other = registration;
+        other.server_url = "https://other.example.com".to_owned();
+        assert_ne!(other.instance_label(), label);
     }
 
     /// With two registrations the tool cache repair runs once, after the

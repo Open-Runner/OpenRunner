@@ -91,7 +91,7 @@ where
                     self.client.clone(),
                     *registration,
                     (served.name, dir.clone()),
-                    Rc::clone(&self.host.jobs.get().live),
+                    self.host.clone(),
                     output,
                     self.pause,
                 );

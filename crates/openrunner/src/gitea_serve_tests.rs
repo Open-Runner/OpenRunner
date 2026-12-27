@@ -1,16 +1,24 @@
 use std::cell::RefCell;
+use std::collections::VecDeque;
 use std::fs;
+use std::sync::{Arc, Mutex};
 
+use base64::Engine as _;
+use base64::prelude::BASE64_STANDARD;
 use openrunner_testkit::TlsMock;
 use serde_json::{Value, json};
 use tokio::sync::watch;
-use wiremock::ResponseTemplate;
+use wiremock::matchers::path_regex;
+use wiremock::{Mock, Request, Respond, ResponseTemplate};
 
 use super::*;
+use crate::config::ExecutionPolicy;
+use crate::gate;
 use crate::gitea_registration;
 use crate::gitea_registration::tests::gitea_registration;
-use crate::listener::tests::{TEST_LIMIT, json_answer, mount, requests};
-use crate::serve::turned;
+use crate::listener::tests::{TEST_LIMIT, hosting, json_answer, mount, requests};
+use crate::setup::tests::settings;
+use crate::test_files::host_env;
 
 const DECLARE: &str = "/api/actions/runner.v1.RunnerService/Declare";
 const NAME: &str = "web";
@@ -30,11 +38,94 @@ impl Output for Lines {
     }
 }
 
+#[derive(Default)]
+struct Asked {
+    /// The answers to the next questions for a task; no task after them.
+    answers: VecDeque<ResponseTemplate>,
+    /// The version in each question.
+    versions: Vec<String>,
+    /// The result of each task that ended.
+    results: Vec<String>,
+    /// Whether a task was asked for while one ran.
+    overlapped: bool,
+    is_running: bool,
+}
+
+/// The part of the server that gives tasks and takes their reports.
+#[derive(Clone, Default)]
+struct Tasks(Arc<Mutex<Asked>>);
+
+impl Tasks {
+    fn with<T>(&self, read: impl FnOnce(&mut Asked) -> T) -> T {
+        read(&mut self.0.lock().unwrap())
+    }
+
+    fn answer(&self, answer: ResponseTemplate) {
+        self.with(|asked| asked.answers.push_back(answer));
+    }
+
+    fn asked(&self) -> usize {
+        self.with(|asked| asked.versions.len())
+    }
+
+    async fn until(&self, is_so: impl Fn(&mut Asked) -> bool) {
+        while !self.with(&is_so) {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    }
+}
+
+impl Respond for Tasks {
+    fn respond(&self, request: &Request) -> ResponseTemplate {
+        let body: Value = request.body_json().unwrap();
+        self.with(|asked| match request.url.path().rsplit('/').next() {
+            Some("FetchTask") => {
+                asked.overlapped |= asked.is_running;
+                let version = body["tasksVersion"].as_str().unwrap_or("0");
+                asked.versions.push(version.to_owned());
+                asked.answers.pop_front().unwrap_or_else(|| no_task(1))
+            }
+            Some("UpdateLog") => {
+                let index: usize = body["index"].as_str().unwrap_or("0").parse().unwrap();
+                let rows = body["rows"].as_array().map_or(0, Vec::len);
+                json_answer(200, &json!({ "ackIndex": (index + rows).to_string() }))
+            }
+            _ => {
+                let result = body["state"]["result"].as_str().unwrap_or_default();
+                asked.is_running = matches!(result, "" | "RESULT_UNSPECIFIED");
+                if !asked.is_running {
+                    asked.results.push(result.to_owned());
+                }
+                json_answer(200, &json!({}))
+            }
+        })
+    }
+}
+
+fn no_task(version: u32) -> ResponseTemplate {
+    json_answer(200, &json!({ "tasksVersion": version.to_string() }))
+}
+
+/// A task of the version `version` whose one step runs `script`.
+fn task(version: u32, script: &str) -> ResponseTemplate {
+    let workflow = format!(
+        "on: push\njobs:\n  build:\n    runs-on: ubuntu-latest\n    steps:\n      - run: {script}\n"
+    );
+    let task = json!({
+        "id": "4",
+        "workflowPayload": BASE64_STANDARD.encode(workflow),
+        "context": { "job": "build", "repository": "example-user/example-repo" },
+    });
+    let answer = json!({ "task": task, "tasksVersion": version.to_string() });
+    json_answer(200, &answer)
+}
+
 struct Machine {
     tls: TlsMock,
     root: tempfile::TempDir,
     lines: Lines,
-    live: Rc<Live>,
+    tasks: Tasks,
+    host: Host,
     shutdown: watch::Sender<bool>,
     drain: watch::Sender<bool>,
     retire: watch::Sender<bool>,
@@ -42,17 +133,46 @@ struct Machine {
 
 impl Machine {
     async fn new() -> Self {
+        Self::limited_to(0).await
+    }
+
+    /// A machine that runs at most `max_jobs` jobs; zero is no limit.
+    async fn limited_to(max_jobs: u32) -> Self {
+        let root = tempfile::tempdir().unwrap();
+        let mut settings = settings(root.path());
+        settings.env = host_env();
+        settings.execution_mode = ExecutionPolicy::Host;
+        settings.gate = gate::tests::limited_to(max_jobs);
         let machine = Self {
             tls: TlsMock::start().await,
-            root: tempfile::tempdir().unwrap(),
+            root,
             lines: Lines::default(),
-            live: Rc::default(),
+            tasks: Tasks::default(),
+            host: hosting(settings),
             shutdown: watch::Sender::new(false),
             drain: watch::Sender::new(false),
             retire: watch::Sender::new(false),
         };
         fs::create_dir(machine.dir()).unwrap();
+        let tasks = path_regex("/runner.v1.RunnerService/(FetchTask|UpdateLog|UpdateTask)$");
+        let tasks = Mock::given(tasks).respond_with(machine.tasks.clone());
+        tasks.mount(machine.tls.server()).await;
         machine
+    }
+
+    async fn connected(max_jobs: u32) -> Self {
+        let machine = Self::limited_to(max_jobs).await;
+        machine.answers(json_answer(200, &json!({})), 1).await;
+        machine
+    }
+
+    fn has_line(&self, part: &str) -> bool {
+        self.lines.0.borrow().iter().any(|line| line.contains(part))
+    }
+
+    fn is_busy(&self) -> bool {
+        let seen = self.host.jobs.get().live.registrations();
+        seen.first().is_some_and(|seen| seen.busy)
     }
 
     fn dir(&self) -> PathBuf {
@@ -68,7 +188,8 @@ impl Machine {
     }
 
     fn link(&self) -> Option<Link> {
-        self.live.registrations().first().map(|seen| seen.link)
+        let seen = self.host.jobs.get().live.registrations();
+        seen.first().map(|seen| seen.link)
     }
 
     async fn until(&self, link: Link) {
@@ -83,6 +204,7 @@ impl Machine {
         let registration = GiteaRegistration {
             server_url: self.tls.url("").trim_end_matches('/').to_owned(),
             ephemeral,
+            labels: vec!["ubuntu-latest:host".to_owned()],
             ..gitea_registration()
         };
         gitea_registration::save(&self.dir(), &registration).unwrap();
@@ -90,7 +212,7 @@ impl Machine {
             self.tls.trusting_client(),
             registration,
             (NAME.to_owned(), self.dir()),
-            Rc::clone(&self.live),
+            self.host.clone(),
             self.lines.clone(),
             move |_| wait,
         );
@@ -247,4 +369,184 @@ async fn a_signal_that_never_comes_ends_nothing() {
         unless_ended(&mut signals, async { 1 }).await,
         Err(Listened::Stopped)
     );
+}
+
+const SHORT: Duration = Duration::from_millis(5);
+
+#[tokio::test(flavor = "current_thread")]
+async fn one_task_after_the_other_is_taken_and_reported() {
+    let machine = Machine::connected(0).await;
+    machine.tasks.answer(no_task(3));
+    machine.tasks.answer(task(4, "exit 0"));
+    machine.tasks.answer(task(4, "exit 3"));
+    machine.tasks.answer(no_task(5));
+    let ended = machine
+        .serve(false, SHORT, async || {
+            machine.tasks.until(|asked| asked.versions.len() == 5).await;
+            assert!(!machine.is_busy());
+            machine.drain.send_replace(true);
+        })
+        .await;
+    assert_eq!(ended, exit(SUCCESS, true, false));
+    machine.tasks.with(|asked| {
+        // After a task no version is named, so the server looks again.
+        assert_eq!(asked.versions[..5], ["0", "3", "0", "0", "5"]);
+        assert_eq!(asked.results, ["RESULT_SUCCESS", "RESULT_FAILURE"]);
+        assert!(!asked.overlapped);
+    });
+    assert!(machine.dir().join(".gitea").exists());
+    assert_eq!(machine.host.jobs.get().gate.hold(), None);
+}
+
+/// The server gave the task away with the answer, so it must get a result.
+#[tokio::test(flavor = "current_thread")]
+async fn a_task_that_comes_after_a_signal_still_ends_at_the_server() {
+    for (signal, result, drained) in [
+        ("drain", "RESULT_SUCCESS", true),
+        ("shutdown", "RESULT_CANCELLED", false),
+    ] {
+        let machine = Machine::connected(0).await;
+        let late = task(4, "exit 0").set_delay(Duration::from_millis(300));
+        machine.tasks.answer(late);
+        let ended = machine
+            .serve(false, SHORT, async || {
+                machine.tasks.until(|asked| asked.versions.len() == 1).await;
+                let sender = match signal {
+                    "drain" => &machine.drain,
+                    _ => &machine.shutdown,
+                };
+                sender.send_replace(true);
+            })
+            .await;
+        assert_eq!(ended, exit(SUCCESS, drained, false), "{signal}");
+        machine
+            .tasks
+            .with(|asked| assert_eq!(asked.results, [result]));
+        assert_eq!(machine.tasks.asked(), 1);
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+#[cfg(unix)]
+async fn a_shutdown_stops_the_job_and_a_retirement_waits_for_it() {
+    let machine = Machine::connected(0).await;
+    let started = machine.root.path().join("started");
+    let script = format!("touch '{}' && exec sleep 60", started.display());
+    machine.tasks.answer(task(4, &script));
+    let ended = machine
+        .serve(false, SHORT, async || {
+            while !started.exists() {
+                tokio::time::sleep(SHORT).await;
+            }
+            assert!(machine.is_busy());
+            machine.retire.send_replace(true);
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert!(machine.is_busy());
+            machine.shutdown.send_replace(true);
+        })
+        .await;
+    assert_eq!(ended, exit(SUCCESS, false, false));
+    let results = machine.tasks.with(|asked| asked.results.clone());
+    assert_eq!(results, ["RESULT_CANCELLED"]);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn no_task_is_asked_for_while_no_job_may_run() {
+    let machine = Machine::connected(1).await;
+    let gate = Rc::clone(&machine.host.jobs.get().gate);
+    let other = gate.take().unwrap();
+    machine.tasks.answer(task(4, "exit 0"));
+    machine
+        .serve(false, SHORT, async || {
+            machine.until(Link::Waiting).await;
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert_eq!(machine.tasks.asked(), 0);
+            drop(other);
+            machine.tasks.until(|asked| asked.results.len() == 1).await;
+            machine.until(Link::Connected).await;
+            machine.shutdown.send_replace(true);
+        })
+        .await;
+    assert!(gate.take().is_some());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_failed_question_is_asked_again_and_told_once() {
+    let machine = Machine::connected(0).await;
+    let refused = json!({ "code": "invalid_argument", "message": "no" });
+    machine.tasks.answer(ResponseTemplate::new(502));
+    machine.tasks.answer(json_answer(400, &refused));
+    // A task without a number cannot be reported.
+    machine
+        .tasks
+        .answer(json_answer(200, &json!({ "task": {} })));
+    machine.tasks.answer(task(4, "exit 0"));
+    machine
+        .serve(false, SHORT, async || {
+            machine.tasks.until(|asked| asked.results.len() == 1).await;
+            machine.shutdown.send_replace(true);
+        })
+        .await;
+    let lines = machine.lines.0.borrow().join("\n");
+    assert_eq!(
+        lines.matches("The server was not asked").count(),
+        1,
+        "{lines}"
+    );
+    assert!(machine.has_line("Runner reconnected."));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_registration_that_the_server_forgot_ends_with_its_question() {
+    let unauthenticated = json!({ "code": "unauthenticated", "message": "no" });
+    for answer in [unknown(), json_answer(401, &unauthenticated)] {
+        let machine = Machine::connected(0).await;
+        machine.tasks.answer(answer);
+        let ended = machine.serve(false, SHORT, async || {}).await;
+        assert_eq!(ended, exit(TERMINATED_ERROR, false, false));
+        assert_eq!(machine.tasks.asked(), 1);
+        assert!(machine.dir().join(".gitea").exists());
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_one_time_registration_takes_one_task_and_goes() {
+    let machine = Machine::connected(0).await;
+    machine.tasks.answer(no_task(1));
+    machine.tasks.answer(task(4, "exit 3"));
+    let ended = machine.serve(true, SHORT, async || {}).await;
+    let spent = Exit {
+        spent: true,
+        ..Exit::with(SUCCESS)
+    };
+    assert_eq!(ended, spent);
+    assert_eq!(machine.tasks.asked(), 2);
+    assert!(!machine.dir().exists());
+}
+
+/// 2, 4, then 5 seconds, each up to a fifth longer or shorter.
+#[test]
+fn the_questions_come_less_often_while_no_task_comes() {
+    let mut questions = Questions::default();
+    let assert_near = |questions: &Questions, seconds: f64| {
+        for _ in 0..50 {
+            let wait = questions.wait().as_secs_f64();
+            assert!((seconds * 0.8..seconds * 1.2).contains(&wait), "{wait}");
+        }
+    };
+    for seconds in [2.0, 4.0, 5.0, 5.0] {
+        questions.answered(1);
+        assert_near(&questions, seconds);
+    }
+    questions.empty = u32::MAX;
+    questions.answered(1);
+    assert_near(&questions, 5.0);
+    let mut questions = Questions {
+        failed: 2,
+        ..Questions::default()
+    };
+    assert_near(&questions, 4.0);
+    questions.answered(7);
+    questions.answered(6);
+    assert_eq!((questions.failed, questions.version), (0, 7));
 }

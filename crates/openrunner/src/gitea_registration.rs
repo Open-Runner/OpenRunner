@@ -7,6 +7,7 @@ use std::path::Path;
 use openrunner_protocol::gitea::{Gitea, GiteaError, Identity};
 use openrunner_protocol::gitea_admin::{Site, is_scope};
 use openrunner_protocol::github::Secret;
+use openrunner_worker::container::instance_label;
 use serde::{Deserialize, Serialize};
 
 use crate::files;
@@ -50,6 +51,13 @@ impl GiteaRegistration {
             Some(scope) => format!("{}/{scope}", self.server_url),
             None => self.server_url.clone(),
         }
+    }
+
+    /// The label that marks the containers and networks of its jobs. It stays
+    /// the same for as long as the server knows the registration.
+    #[must_use]
+    pub fn instance_label(&self) -> String {
+        instance_label(&format!("{}\n{}", self.server_url, self.identity.uuid))
     }
 
     /// The server and the scope of the registration.

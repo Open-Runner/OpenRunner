@@ -477,7 +477,7 @@ async fn check(
         AnyRegistration::GitHub(registration) => authenticate(client, name, *registration).await,
         AnyRegistration::Gitea(registration) => {
             let asked = declare(client, &registration).await;
-            asked.map_err(|error| match error {
+            asked.map(|_| ()).map_err(|error| match error {
                 GiteaError::Unregistered { .. } => gone(&registration.server_url, name),
                 error => error.to_string(),
             })
