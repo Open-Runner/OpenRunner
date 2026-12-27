@@ -336,6 +336,7 @@ pub(crate) fn empty_record() -> JobRecord {
         job_id: String::new(),
         name: String::new(),
         server_url: None,
+        server_type: None,
         repository: String::new(),
         workflow: String::new(),
         run_id: String::new(),

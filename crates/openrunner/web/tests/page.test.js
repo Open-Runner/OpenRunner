@@ -8,7 +8,7 @@ import { runAddress, summaryReader } from "../job.js";
 import { LineReader, Outline, styled } from "../log_lines.js";
 import { markdown } from "../markdown.js";
 import { latest, told } from "../operation.js";
-import { requestOf } from "../registrations.js";
+import { requestOf, textFor } from "../registrations.js";
 import { aboutAll, askedFor, ordered, placeOf, queryOf } from "../jobs.js";
 import { changeOf, grouped, ownFields, refusedValue, risksOf, stateFor } from "../settings.js";
 import { aboutUpdate } from "../system.js";
@@ -636,6 +636,46 @@ test("a registration on Gitea is sent without what only GitHub has", () => {
   assert.equal(sent("github").runner_group, "team");
 });
 
+// Only a runner that was made on Forgejo has a UUID, and it has its name
+// there already. A PAT makes a runner, which needs a name and no UUID.
+test("a registration on Forgejo is sent with the parts of its token only", () => {
+  const values = [
+    ["url", "https://forgejo.example.com/a/b"],
+    ["token", "t"],
+    ["uuid", "u"],
+    ["name", "n"],
+    ["runner_group", "team"],
+  ];
+  const sent = (server_type, kind) =>
+    requestOf(new Map([["server_type", server_type], ["kind", kind], ...values]));
+  const url = values[0][1];
+  assert.deepEqual(sent("forgejo", "token"), { server_type: "forgejo", url, uuid: "u", token: "t" });
+  assert.deepEqual(sent("forgejo", "pat"), { server_type: "forgejo", url, name: "n", pat: "t" });
+  for (const server of ["github", "gitea"]) {
+    assert.equal("uuid" in sent(server, "token"), false, server);
+    assert.equal(sent(server, "token").name, "n", server);
+  }
+});
+
+// Each part of the form tells about the server that was chosen.
+test("a part of the form has the text of its server or the one of all", () => {
+  globalThis.document = { documentElement: { lang: "en" } };
+  try {
+    const { en } = TEXTS;
+    const about = (server, key) => textFor(server, `add.about.${key}`);
+    assert.equal(about("github", "url"), en["add.about.url"]);
+    assert.equal(about("github", "token"), en["add.about.token"]);
+    for (const [server, name] of [["gitea", "Gitea"], ["forgejo", "Forgejo"]]) {
+      assert.equal(about(server, "url"), en["add.about.url.own"]);
+      assert.equal(about(server, "token"), en[`add.about.token.${server}`]);
+      assert.equal(about(server, "ephemeral"), en["add.about.ephemeral"]);
+      assert.ok(about(server, "replace").includes(`${name} removes`), server);
+    }
+  } finally {
+    delete globalThis.document;
+  }
+});
+
 // A job of github.com has no address of a server in its record. Everything
 // in the record can come from a job, so only the address of a page is a link.
 test("a job leads to its run on the server that gave it", () => {
@@ -645,6 +685,16 @@ test("a job leads to its run on the server that gave it", () => {
   for (const server_url of ["https://gitea.example.com/git", "http://192.0.2.7:3000"]) {
     assert.equal(runAddress({ ...record, server_url }), `${server_url}/${run}`);
   }
+  // The address of a run on Forgejo has its number in the repository.
+  const onForgejo = {
+    ...record,
+    run_number: "2",
+    server_type: "forgejo",
+    server_url: "https://forgejo.example.com",
+  };
+  const address = "https://forgejo.example.com/octo-org/repo/actions/runs/2";
+  assert.equal(runAddress(onForgejo), address);
+  assert.equal(runAddress({ ...onForgejo, run_number: "2/../8" }), null);
   for (const server_url of ["javascript:alert(1)//", "data:text/html,x", "//evil.example", ""]) {
     assert.equal(runAddress({ ...record, server_url }), null, server_url);
   }
@@ -721,7 +771,10 @@ test("the reader is told what only they can do", () => {
   const left = toldInEnglish({ code: "not_saved", on_github: { name: "runner-1", id: 36 } });
   assert.match(left, /GitHub.*runner-1.*36/);
   const onGitea = toldInEnglish({ code: "not_saved", on_gitea: { name: "runner-1", id: 8 } });
-  assert.match(onGitea, /Gitea.*runner-1.*8/);
+  assert.match(onGitea, /server.*runner-1.*8/);
+  for (const code of ["no_uuid", "no_runner_token", "other_server", "not_ephemeral"]) {
+    assert.ok(toldInEnglish({ kind: "add", state: "failed", code }).length > 60, code);
+  }
   const refused = (kind) => toldInEnglish({ kind, code: "token_refused" });
   assert.ok(refused("remove").endsWith(TEXTS.en["operation.only_files"]));
   assert.ok(!refused("add").includes(TEXTS.en["operation.only_files"]));

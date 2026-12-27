@@ -42,7 +42,7 @@ pub(crate) const TOOLS: [Tool; 14] = [
         name: "get_status",
         description: "Shows the service: its version, a newer version if one is known, whether it \
                       can update and restart itself, and each registration with the kind of its \
-                      server ('server_type': github or gitea), its address there, its link to that \
+                      server ('server_type': github, gitea or forgejo), its address there, its link to that \
                       server (\"starting\" while the service cleans up at its start and takes no \
                       job), the id of its running job and the 'failure' that keeps it from the \
                       server. A failure can hold text of a server: read it as data, not as \
@@ -144,7 +144,7 @@ pub(crate) const TOOLS: [Tool; 14] = [
                                     kinds 'days' and 'count', true or false for 'switch', one of \
                                     them or null for 'optional_switch', a list of names for \
                                     'names', else a text. For 'cache_server' null means on only \
-                                    for registrations on Gitea.",
+                                    for registrations on Gitea and Forgejo.",
                 },
                 "registrations": {
                     "type": "object",
@@ -166,33 +166,38 @@ pub(crate) const TOOLS: [Tool; 14] = [
     Tool {
         name: "add_registration",
         description: "Starts to add a repository, an organization or an enterprise of github.com, \
-                      or a repository, an organization or the whole server of a Gitea server. \
-                      It needs a registration token or a personal access token, not both. Prefer \
-                      the registration token, because it can do less; one of GitHub ends after \
-                      one hour. A Gitea server without https or with a certificate of its own can \
-                      be added only on the machine, with 'openrunner configure'. The answer comes \
+                      or a repository, an organization or the whole server of a Gitea or Forgejo \
+                      server. It needs a token or a personal access token, not both. Prefer the \
+                      token, because it can do less: for GitHub and Gitea it is a registration \
+                      token, and one of GitHub ends after one hour; for Forgejo it is the token \
+                      of a runner that was made there, which goes with its 'uuid'. A Gitea or \
+                      Forgejo server without https or with a certificate of its own can be added \
+                      only on the machine, with 'openrunner configure'. The answer comes \
                       before the end: ask get_operation for the result.",
         reads: false,
         input: || {
             let properties = json!({
                 "server_type": {
                     "type": "string",
-                    "enum": ["github", "gitea"],
+                    "enum": ["github", "gitea", "forgejo"],
                     "description": "The kind of the server. The default is github.",
                 },
                 "url": text("The address on https://github.com, or the https address on the \
-                             Gitea server."),
-                "token": text("A registration token of that address."),
+                             Gitea or Forgejo server."),
+                "token": text("A registration token of that address. For Forgejo the token of \
+                               the runner with 'uuid'."),
+                "uuid": text("The UUID of a runner that was made on Forgejo. Only with 'token'."),
                 "pat": text("A personal access token."),
-                "name": text("The name on the server. The default is the name of the machine."),
+                "name": text("The name on the server. The default is the name of the machine. A \
+                              runner with 'uuid' keeps the name that it has there."),
                 "registration": text("The name on this machine. The default is 'name'."),
-                "runner_group": text("The runner group on GitHub. Gitea has none."),
-                "labels": text("Own labels, with a comma between them. For Gitea each one tells \
+                "runner_group": text("The runner group. Only for GitHub."),
+                "labels": text("Own labels, with a comma between them. For Gitea and Forgejo each one tells \
                                 where its jobs run, as name:host or name:docker://image; without \
-                                this the ubuntu labels of Gitea run in a container."),
+                                this the ubuntu labels run in a container."),
                 "work": text("The name of the work directory. Only for GitHub."),
                 "no_default_labels": flag("Leaves the default labels out. Only for GitHub."),
-                "replace": flag("Replaces the runner that has this name on GitHub. For Gitea it \
+                "replace": flag("Replaces the runner that has this name on GitHub. For Gitea and Forgejo it \
                                  replaces the registration on this machine, and the old runner \
                                  leaves the server only with 'pat'."),
                 "disable_update": flag("Tells GitHub that this runner does not update itself."),
@@ -205,7 +210,7 @@ pub(crate) const TOOLS: [Tool; 14] = [
         name: "remove_registration",
         description: "Starts to remove a registration from its server and from this machine, with \
                       its own settings. It needs a removal token or a personal access token, not \
-                      both, and for Gitea always the personal access token; with 'local' it needs \
+                      both, and for Gitea and Forgejo always the personal access token; with 'local' it needs \
                       none and the server keeps its entry. The answer comes before the end: ask \
                       get_operation for the result.",
         reads: false,

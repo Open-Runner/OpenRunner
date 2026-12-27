@@ -671,6 +671,7 @@ async fn a_job_is_in_the_history_with_its_result_and_its_errors() {
     let mut bench = Bench::new().await;
     let dir = bench.root.path().join("history");
     bench.settings.history = History::new(dir.clone(), Limits::default(), true);
+    bench.server_type = ServerType::Forgejo;
     bench.run("steps:\n  - run: echo ran").await;
     bench
         .server
@@ -690,6 +691,7 @@ async fn a_job_is_in_the_history_with_its_result_and_its_errors() {
         jobs[0]["server_url"],
         bench.tls.url("").trim_end_matches('/')
     );
+    assert_eq!(jobs[0]["server_type"], "forgejo");
     assert_eq!(jobs[1]["conclusion"], "failure");
     let errors = jobs[1]["errors"].as_array().unwrap();
     assert_eq!(errors.len(), 1, "{errors:?}");

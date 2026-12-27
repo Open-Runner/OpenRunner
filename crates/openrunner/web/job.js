@@ -6,7 +6,7 @@ import { build, el, icon, nameTab, refresh, show } from "./dom.js";
 import { facts, stateIcon, stateOf, took } from "./jobs.js";
 import { showLog } from "./log.js";
 import { markdown } from "./markdown.js";
-import { dateTime, errorText, t } from "./texts.js";
+import { dateTime, errorText, SERVERS, t } from "./texts.js";
 
 const WAIT = 2000;
 
@@ -15,10 +15,16 @@ export function runAddress(record) {
   const server = record.server_url ?? "https://github.com";
   const isWeb = /^https?:\/\//.test(server) && URL.canParse(server);
   const repository = /^[\w.-]+\/[\w.-]+$/.test(record.repository);
-  const run = /^\d+$/.test(record.run_id);
-  return isWeb && repository && run
-    ? `${server}/${record.repository}/actions/runs/${record.run_id}`
+  // Forgejo counts the runs of each repository in their addresses.
+  const run = record.server_type === "forgejo" ? record.run_number : record.run_id;
+  return isWeb && repository && /^\d+$/.test(run)
+    ? `${server}/${record.repository}/actions/runs/${run}`
     : null;
+}
+
+/** The name of the server that gave the job of `record`. */
+function serverOf(record) {
+  return SERVERS[record.server_type] ?? (record.server_url ? SERVERS.gitea : SERVERS.github);
 }
 
 /**
@@ -193,7 +199,7 @@ function head(job) {
         el(
           "a",
           { href: address, target: "_blank", rel: "noopener noreferrer" },
-          t("job.open", { server: job.record.server_url ? "Gitea" : "GitHub" }),
+          t("job.open", { server: serverOf(job.record) }),
         ),
     ),
     about(job),

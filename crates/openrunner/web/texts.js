@@ -1,5 +1,8 @@
 /** The texts of the page in each language, and dates and durations. */
 
+/** The kinds of servers and their names, which are the same in each language. */
+export const SERVERS = { github: "GitHub", gitea: "Gitea", forgejo: "Forgejo" };
+
 export const TEXTS = {
   en: {
     "menu.status": "Status",
@@ -70,15 +73,15 @@ export const TEXTS = {
     "status.all": "All jobs",
     "status.idle": "Idle",
     "hold.jobs":
-      "No new job is taken: as many jobs run as this server may run at the same time ({limit}). The next jobs wait in the queue of GitHub or Gitea.",
+      "No new job is taken: as many jobs run as this server may run at the same time ({limit}). The next jobs wait in the queue of GitHub, Gitea or Forgejo.",
     "hold.disk":
-      "No new job is taken: the disk of {path} has {free} free, and at least {min} is needed. The next jobs wait in the queue of GitHub or Gitea.",
+      "No new job is taken: the disk of {path} has {free} free, and at least {min} is needed. The next jobs wait in the queue of GitHub, Gitea or Forgejo.",
     "hold.unknown_disk":
-      "No new job is taken: the free space of {path} cannot be read ({error}). The next jobs wait in the queue of GitHub or Gitea.",
+      "No new job is taken: the free space of {path} cannot be read ({error}). The next jobs wait in the queue of GitHub, Gitea or Forgejo.",
     "status.job": "Runs a job",
     "link.starting": "Starting, the service cleans up first",
     "link.connected": "Connected",
-    "link.waiting": "Waits, no new job is taken. GitHub or Gitea can show it as offline.",
+    "link.waiting": "Waits, no new job is taken. GitHub, Gitea or Forgejo can show it as offline.",
     "link.disconnected": "Not connected",
     "link.reconnecting": "Reconnecting",
     "link.ended": "Ended",
@@ -189,15 +192,15 @@ export const TEXTS = {
     "settings.about.cache_max_size":
       "The size limit of the cache for actions and tools. Example: 10GB.",
     "settings.about.cache_server":
-      "Keeps the caches of actions/cache, setup-node, Docker builds and similar tools on this server. Off: the jobs of GitHub use the caches at GitHub, and the jobs of Gitea have no cache. The first jobs after a change find no cache.",
-    "settings.unset.cache_server": "On only for Gitea (default)",
+      "Keeps the caches of actions/cache, setup-node, Docker builds and similar tools on this server. Off: the jobs of GitHub use the caches at GitHub, and the jobs of Gitea and Forgejo have no cache. The first jobs after a change find no cache.",
+    "settings.unset.cache_server": "On only for Gitea and Forgejo (default)",
     "settings.about.cache_server_max_size":
       "The size limit of the caches on this server, for all repositories together. The caches that were not used for the longest time go first. Example: 20GB.",
     "settings.about.history_max_days": "Jobs older than this number of days leave the history.",
     "settings.about.history_max_size":
       "The size limit of the history. The oldest jobs leave it first. Example: 5GB.",
     "settings.about.max_concurrent_jobs":
-      "How many jobs may run at the same time on this server. The jobs of all registrations count together, and the others wait in the queue of GitHub or Gitea. 0: no limit.",
+      "How many jobs may run at the same time on this server. The jobs of all registrations count together, and the others wait in the queue of GitHub, Gitea or Forgejo. 0: no limit.",
     "settings.about.min_free_disk":
       "No new job is taken while a disk has less free space than this. Running jobs go on. Example: 10GB. 0: off.",
     "settings.about.log_level":
@@ -239,23 +242,28 @@ export const TEXTS = {
     "token": "Token",
     "token.kind": "Kind of token",
     "token.registration": "Registration token",
+    "token.runner": "Runner token",
     "token.removal": "Removal token",
     "token.pat": "Personal access token (PAT)",
     "add.server": "Server",
     "add.url": "Address",
     "add.about.url": "The address of a repository, an organization or an enterprise.",
-    "add.about.url.gitea":
+    "add.about.url.own":
       "The https address of a repository or an organization, or of the whole server.",
     "add.about.token":
       "The registration token is in the command that GitHub shows under Settings > Actions > Runners > New self-hosted runner. It is valid for 1 hour. A classic PAT needs the repo scope for a repository and admin:org for an organization. The token is used only for this step and is not saved.",
     "add.name": "Runner name",
     "add.about.token.gitea":
       "Gitea shows the registration token under Settings > Actions > Runners > Create new Runner. A PAT needs the scope write:repository for a repository, write:organization for an organization and write:admin for the whole server. The token is used only for this step and is not saved.",
+    "add.about.token.forgejo":
+      "Forgejo shows the UUID and the token of a new runner under Settings > Actions > Runners > Create new runner. The token is saved, because the registration works with it. A PAT makes the runner for you and is not saved. It needs the scope write:repository for a repository, write:organization for an organization and write:admin for the whole server.",
+    "add.uuid": "UUID",
+    "add.about.uuid": "The UUID of the runner, which Forgejo shows beside its token.",
     "add.about.name": "The name that the server shows. Empty: the name of this machine.",
     "add.labels": "Labels",
     "add.about.labels": "Extra labels with a comma between them. Example: gpu,large.",
-    "add.about.labels.gitea":
-      "Where the jobs of each label run, with a comma between them. Example: linux:host,ubuntu-latest:docker://node:24. Empty: the ubuntu labels of Gitea, in a container.",
+    "add.about.labels.own":
+      "Where the jobs of each label run, with a comma between them. Example: linux:host,ubuntu-latest:docker://node:24. Empty: the ubuntu labels, in a container.",
     "add.runner_group": "Runner group",
     "add.about.runner_group": "Empty: the default group.",
     "add.registration": "Registration name",
@@ -266,8 +274,8 @@ export const TEXTS = {
       "The name that is saved in the registration. Empty: _work. It does not change where jobs run.",
     "add.replace": "Replace the runner of the same name",
     "add.about.replace": "GitHub may have a runner of this name already. This one takes its place.",
-    "add.about.replace.gitea":
-      "Replaces the registration of this name on this machine. Gitea removes the old runner only when you give a PAT.",
+    "add.about.replace.own":
+      "Replaces the registration of this name on this machine. {server} removes the old runner only when you give a PAT.",
     "add.no_default_labels": "Leave out the default labels",
     "add.about.no_default_labels":
       "The runner gets only the labels that you typed, so at least one is needed.",
@@ -281,7 +289,7 @@ export const TEXTS = {
     "remove.busy": "This registration runs a job. That job goes on to its end.",
     "remove.about.token":
       "The removal token is in the command that GitHub shows under Settings > Actions > Runners > the runner > Remove. It is valid for 1 hour and is not saved.",
-    "remove.about.token.gitea":
+    "remove.about.token.own":
       "The PAT needs the scope write:repository for a repository, write:organization for an organization and write:admin for the whole server. It is not saved.",
     "remove.local": "Delete only the files on this machine",
     "remove.about.local":
@@ -301,18 +309,28 @@ export const TEXTS = {
       "If the server does not have this registration any more, choose to delete only the files.",
     "operation.on_server":
       "{server} has the runner {name} (id {id}) now. Remove it there before you try again.",
+    "operation.on_own_server":
+      "The server has the runner {name} (id {id}) now. Remove it there before you try again.",
     "operation.code.wrong_url":
       "The address is not that of a repository, an organization or an enterprise on https://github.com.",
     "operation.code.wrong_gitea_url":
-      "There is no Gitea server at this address, or the address is not its final one. It must begin with https:// and hold no password.",
+      "There is no Gitea or Forgejo server at this address, or the address is not its final one. It must begin with https:// and hold no password.",
     "operation.code.gitea_unreachable":
-      "The Gitea server could not be reached. A server without https or with a certificate of its own can be added only on this machine, with openrunner configure.",
+      "The server could not be reached. A server without https or with a certificate of its own can be added only on this machine, with openrunner configure.",
     "operation.code.gitea_failed":
-      "Gitea answered with an error. The log of the service has the details.",
+      "The server answered with an error. The log of the service has the details.",
+    "operation.code.other_server":
+      "The server at this address is not of the kind that you chose. Choose the other kind.",
+    "operation.code.no_uuid":
+      "A runner token needs the UUID of its runner. Forgejo shows both when you create the runner.",
+    "operation.code.no_runner_token":
+      "The UUID needs the token of its runner. Forgejo shows both when you create the runner.",
+    "operation.code.not_ephemeral":
+      "Forgejo made this runner for more than one job. Give a PAT to make one for one job, or do not choose one job only.",
     "operation.code.wrong_label":
       "A label cannot be used. Write name:host for jobs on this machine, or name:docker://image for jobs in a container. Only a Linux machine runs jobs in a container.",
     "operation.code.old_stays":
-      "The old runner is still in the list of Gitea. Delete it there. The log of the service has the details.",
+      "The old runner is still in the list of the server. Delete it there. The log of the service has the details.",
     "operation.code.token_refused":
       "The server did not accept the token. It may be wrong, expired or for another address, or the address does not exist.",
     "operation.code.github_unreachable": "GitHub could not be reached.",
@@ -430,15 +448,15 @@ export const TEXTS = {
     "status.all": "Bütün işler",
     "status.idle": "Boşta",
     "hold.jobs":
-      "Yeni iş alınmıyor. Bu sunucuda aynı anda en çok {limit} iş çalışabilir ve bu sınır dolu. Sonraki işler GitHub veya Gitea kuyruğunda bekler.",
+      "Yeni iş alınmıyor. Bu sunucuda aynı anda en çok {limit} iş çalışabilir ve bu sınır dolu. Sonraki işler GitHub, Gitea veya Forgejo kuyruğunda bekler.",
     "hold.disk":
-      "Yeni iş alınmıyor. {path} dizininin diskinde {free} boş alan var, en az {min} gerekiyor. Sonraki işler GitHub veya Gitea kuyruğunda bekler.",
+      "Yeni iş alınmıyor. {path} dizininin diskinde {free} boş alan var, en az {min} gerekiyor. Sonraki işler GitHub, Gitea veya Forgejo kuyruğunda bekler.",
     "hold.unknown_disk":
-      "Yeni iş alınmıyor. {path} dizininin diskindeki boş alan okunamadı ({error}). Sonraki işler GitHub veya Gitea kuyruğunda bekler.",
+      "Yeni iş alınmıyor. {path} dizininin diskindeki boş alan okunamadı ({error}). Sonraki işler GitHub, Gitea veya Forgejo kuyruğunda bekler.",
     "status.job": "İş çalıştırıyor",
     "link.starting": "Başlıyor, servis önce temizlik yapıyor",
     "link.connected": "Bağlı",
-    "link.waiting": "Bekliyor, yeni iş alınmıyor. GitHub'da veya Gitea'da Offline görünebilir.",
+    "link.waiting": "Bekliyor, yeni iş alınmıyor. GitHub'da, Gitea'da veya Forgejo'da Offline görünebilir.",
     "link.disconnected": "Bağlı değil",
     "link.reconnecting": "Yeniden bağlanıyor",
     "link.ended": "Sona erdi",
@@ -551,15 +569,15 @@ export const TEXTS = {
     "settings.about.cache_max_size":
       "Action ve tool cache'inin boyut sınırı. Örnek: 10GB.",
     "settings.about.cache_server":
-      "actions/cache, setup-node, Docker build ve benzeri araçların cache'leri bu sunucuda saklanır. Kapalıyken GitHub işleri GitHub'daki cache'i kullanır, Gitea işlerinin cache'i olmaz. Ayar değişince ilk işler cache bulamaz.",
-    "settings.unset.cache_server": "Yalnızca Gitea'da açık (varsayılan)",
+      "actions/cache, setup-node, Docker build ve benzeri araçların cache'leri bu sunucuda saklanır. Kapalıyken GitHub işleri GitHub'daki cache'i kullanır, Gitea ve Forgejo işlerinin cache'i olmaz. Ayar değişince ilk işler cache bulamaz.",
+    "settings.unset.cache_server": "Yalnızca Gitea ve Forgejo'da açık (varsayılan)",
     "settings.about.cache_server_max_size":
       "Bu sunucudaki cache'lerin, bütün repository'ler için toplam boyut sınırı. Önce en uzun süredir kullanılmayan cache'ler silinir. Örnek: 20GB.",
     "settings.about.history_max_days": "Bu gün sayısından eski işler geçmişten silinir.",
     "settings.about.history_max_size":
       "İş geçmişinin boyut sınırı. Önce en eski işler silinir. Örnek: 5GB.",
     "settings.about.max_concurrent_jobs":
-      "Bu sunucuda aynı anda en fazla kaç işin çalışacağı. Bütün kayıtların işleri birlikte sayılır, diğer işler GitHub'da veya Gitea'da sırada bekler. 0: sınır yok.",
+      "Bu sunucuda aynı anda en fazla kaç işin çalışacağı. Bütün kayıtların işleri birlikte sayılır, diğer işler GitHub'da, Gitea'da veya Forgejo'da sırada bekler. 0: sınır yok.",
     "settings.about.min_free_disk":
       "Bir diskteki boş alan bu değerin altına inince yeni iş alınmaz. Çalışan işler devam eder. Örnek: 10GB. 0: kapalı.",
     "settings.about.log_level":
@@ -601,23 +619,28 @@ export const TEXTS = {
     "token": "Token",
     "token.kind": "Token türü",
     "token.registration": "Registration token",
+    "token.runner": "Runner token",
     "token.removal": "Removal token",
     "token.pat": "Personal access token (PAT)",
     "add.server": "Sunucu",
     "add.url": "Adres",
     "add.about.url": "Repository, organization veya enterprise adresi.",
-    "add.about.url.gitea":
+    "add.about.url.own":
       "Repository'nin, organization'ın veya bütün sunucunun https adresi.",
     "add.about.token":
       "Registration token, GitHub'da Settings > Actions > Runners > New self-hosted runner sayfasındaki komutta yazar ve 1 saat geçerlidir. Classic PAT için repository'de repo, organization'da admin:org yetkisi gerekir. Token yalnızca bu işlemde kullanılır ve kaydedilmez.",
     "add.name": "Runner adı",
     "add.about.token.gitea":
       "Registration token, Gitea'da Settings > Actions > Runners > Create new Runner altında yazar. PAT için repository'de write:repository, organization'da write:organization, bütün sunucuda write:admin yetkisi gerekir. Token yalnızca bu işlemde kullanılır ve kaydedilmez.",
+    "add.about.token.forgejo":
+      "Forgejo'da Settings > Actions > Runners > Create new runner ile bir runner oluşturun. UUID'si ve token'ı açılan sayfada yazar. Bu token kaydedilir, çünkü kayıt onunla çalışır. PAT verirseniz runner sizin yerinize oluşturulur ve PAT kaydedilmez. PAT için repository'de write:repository, organization'da write:organization, bütün sunucuda write:admin yetkisi gerekir.",
+    "add.uuid": "UUID",
+    "add.about.uuid": "Runner'ın Forgejo'da token'ının yanında yazan UUID'si.",
     "add.about.name": "Sunucuda görünen ad. Boşsa bu makinenin adı kullanılır.",
     "add.labels": "Label'lar",
     "add.about.labels": "Eklenecek label'lar. Aralarına virgül koyun. Örnek: gpu,large.",
-    "add.about.labels.gitea":
-      "Her label'ın işlerinin çalıştığı yer. Aralarına virgül koyun. Örnek: linux:host,ubuntu-latest:docker://node:24. Boşsa Gitea'nın ubuntu label'ları container içinde kullanılır.",
+    "add.about.labels.own":
+      "Her label'ın işlerinin çalıştığı yer. Aralarına virgül koyun. Örnek: linux:host,ubuntu-latest:docker://node:24. Boşsa ubuntu label'ları container içinde kullanılır.",
     "add.runner_group": "Runner group",
     "add.about.runner_group": "Boşsa varsayılan grup kullanılır.",
     "add.registration": "Kayıt adı",
@@ -628,8 +651,8 @@ export const TEXTS = {
       "Kayda yazılan dizin adı. Boşsa _work kullanılır. İşlerin çalıştığı dizin değişmez.",
     "add.replace": "Aynı adlı runner'ın yerine geç",
     "add.about.replace": "GitHub'da bu adda bir runner varsa yeni kayıt onun yerini alır.",
-    "add.about.replace.gitea":
-      "Bu makinede bu adda bir kayıt varsa yeni kayıt onun yerini alır. Eski runner'ın Gitea'dan da silinmesi için PAT gerekir.",
+    "add.about.replace.own":
+      "Bu makinede bu adda bir kayıt varsa yeni kayıt onun yerini alır. Eski runner'ın {server} üzerinden de silinmesi için PAT gerekir.",
     "add.no_default_labels": "Varsayılan label'lar eklenmesin",
     "add.about.no_default_labels":
       "Runner yalnızca yazdığınız label'ları alır. Bu yüzden en az bir label yazmanız gerekir.",
@@ -643,7 +666,7 @@ export const TEXTS = {
     "remove.busy": "Bu kayıt şu anda bir iş çalıştırıyor. Bu iş sonuna kadar çalışır.",
     "remove.about.token":
       "Removal token, GitHub'da Settings > Actions > Runners > runner'ın adı > Remove sayfasındaki komutta yazar. 1 saat geçerlidir ve kaydedilmez.",
-    "remove.about.token.gitea":
+    "remove.about.token.own":
       "PAT için repository'de write:repository, organization'da write:organization, bütün sunucuda write:admin yetkisi gerekir. PAT kaydedilmez.",
     "remove.local": "Yalnızca bu makinedeki dosyaları sil",
     "remove.about.local":
@@ -662,18 +685,28 @@ export const TEXTS = {
       "Bu kayıt sunucuda artık yoksa yalnızca bu makinedeki dosyaları silmeyi seçin.",
     "operation.on_server":
       "{server} üzerinde {name} adlı runner (id {id}) oluştu. Yeniden denemeden önce onu oradan silin.",
+    "operation.on_own_server":
+      "Sunucuda {name} adlı runner (id {id}) oluştu. Yeniden denemeden önce onu oradan silin.",
     "operation.code.wrong_url":
       "Adres, https://github.com üzerindeki bir repository, organization veya enterprise adresi değil.",
     "operation.code.wrong_gitea_url":
-      "Bu adreste bir Gitea sunucusu yok veya sunucu başka bir adrese yönlendiriyor. Adres https:// ile başlamalı ve parola içermemeli.",
+      "Bu adreste bir Gitea veya Forgejo sunucusu yok veya sunucu başka bir adrese yönlendiriyor. Adres https:// ile başlamalı ve parola içermemeli.",
     "operation.code.gitea_unreachable":
-      "Gitea sunucusuna ulaşılamadı. https kullanmayan veya kendi sertifikasını kullanan bir sunucu yalnızca bu makinede openrunner configure komutuyla eklenebilir.",
+      "Sunucuya ulaşılamadı. https kullanmayan veya kendi sertifikasını kullanan bir sunucu yalnızca bu makinede openrunner configure komutuyla eklenebilir.",
     "operation.code.gitea_failed":
-      "Gitea hata cevabı verdi. Ayrıntılar servisin log'unda yazar.",
+      "Sunucu hata cevabı verdi. Ayrıntılar servisin log'unda yazar.",
+    "operation.code.other_server":
+      "Bu adresteki sunucu seçtiğiniz türde değil. Diğer türü seçin.",
+    "operation.code.no_uuid":
+      "Runner token için runner'ın UUID'si de gerekir. Forgejo, runner oluşturulunca ikisini de gösterir.",
+    "operation.code.no_runner_token":
+      "UUID için runner'ın token'ı da gerekir. Forgejo, runner oluşturulunca ikisini de gösterir.",
+    "operation.code.not_ephemeral":
+      "Bu runner Forgejo'da birden çok iş için oluşturulmuş. Tek işlik runner için PAT verin veya tek iş seçeneğini kaldırın.",
     "operation.code.wrong_label":
       "Bir label kullanılamıyor. Bu makinede çalışacak işler için ad:host, container içinde çalışacak işler için ad:docker://image yazın. Container yalnızca Linux makinede kullanılabilir.",
     "operation.code.old_stays":
-      "Eski runner Gitea listesinde kaldı. Onu Gitea'dan silin. Ayrıntılar servisin log'unda yazar.",
+      "Eski runner sunucunun listesinde kaldı. Onu oradan silin. Ayrıntılar servisin log'unda yazar.",
     "operation.code.token_refused":
       "Sunucu token'ı kabul etmedi. Token yanlış, süresi dolmuş veya başka bir adrese ait olabilir. Adres de yanlış olabilir.",
     "operation.code.github_unreachable": "GitHub'a ulaşılamadı.",

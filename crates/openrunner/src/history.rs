@@ -19,6 +19,7 @@ use std::rc::Rc;
 use std::sync::{Arc, Mutex, MutexGuard, PoisonError};
 use std::time::{Duration, SystemTime};
 
+use openrunner_protocol::gitea::ServerType;
 use openrunner_protocol::guid::{RandomError, new_guid};
 use openrunner_protocol::job_message::JobBody;
 use openrunner_protocol::results::{Step, StepConclusion, StepStatus};
@@ -122,6 +123,10 @@ pub struct JobRecord {
     /// end; none for a job of github.com.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub server_url: Option<String>,
+    /// The kind of that server. A record without it is from a version that
+    /// knew only Gitea beside github.com.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_type: Option<ServerType>,
     pub repository: String,
     pub workflow: String,
     pub run_id: String,
@@ -159,6 +164,7 @@ impl JobRecord {
             job_id: job.job_id.clone(),
             name: job.display_name.clone(),
             server_url: None,
+            server_type: None,
             repository: github("repository"),
             workflow: github("workflow"),
             run_id: github("run_id"),

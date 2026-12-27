@@ -17,6 +17,7 @@ use std::rc::Rc;
 use std::time::{Duration, Instant, SystemTime};
 
 use openrunner_protocol::broker::{BrokerError, ErrorKind, Message};
+use openrunner_protocol::gitea::ServerType;
 use openrunner_protocol::job_cancel;
 use openrunner_protocol::job_message::JobBody;
 use openrunner_protocol::retry::random_millis;
@@ -668,14 +669,15 @@ pub(crate) async fn start_history<O: Output>(
     inputs: &mut JobInputs<O>,
     job: &JobNames,
     body: Option<&JobBody>,
-    server_url: Option<&str>,
+    server: Option<(ServerType, &str)>,
 ) -> (Option<Rc<Recorder>>, io::Result<()>) {
     let settings = &inputs.settings;
     if !settings.history.is_on() {
         return (None, Ok(()));
     }
     let record = JobRecord {
-        server_url: server_url.map(str::to_owned),
+        server_url: server.map(|(_, url)| url.to_owned()),
+        server_type: server.map(|(server_type, _)| server_type),
         ..JobRecord::new(&inputs.work_name, job, body, (settings.clock)())
     };
     let canceller = inputs.canceller.clone();

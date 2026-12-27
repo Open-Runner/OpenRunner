@@ -10,7 +10,7 @@ export function told({ kind, name, state, code, on_github: left, on_gitea: leftO
     // The one on the server may be gone, and then no token is right.
     kind === "remove" && code === "token_refused" && t("operation.only_files"),
     left && t("operation.on_server", { server: "GitHub", ...left }),
-    leftOnGitea && t("operation.on_server", { server: "Gitea", ...leftOnGitea }),
+    leftOnGitea && t("operation.on_own_server", leftOnGitea),
     // GitHub made the App before it gave the code.
     kind === "connect" && state === "failed" && t("app.left"),
   ];

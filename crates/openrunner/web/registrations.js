@@ -5,7 +5,7 @@ import { el, refresh, show } from "./dom.js";
 import { appView } from "./github_app.js";
 import { registrationRow } from "./jobs.js";
 import { isRunning, latest, showResult } from "./operation.js";
-import { errorText, t } from "./texts.js";
+import { errorText, SERVERS, t } from "./texts.js";
 
 const WAIT = 2000;
 
@@ -20,24 +20,36 @@ const GITHUB_ONLY = ["runner_group", "work", "no_default_labels", "disable_updat
 /** The controls that have a value before anything is typed. */
 const CHOSEN = ["server_type", "kind"];
 
-const SERVERS = [
-  ["github", "GitHub"],
-  ["gitea", "Gitea"],
-];
-
 const EXAMPLES = {
   github: "https://github.com/owner/repo",
   gitea: "https://gitea.example.com/owner/repo",
+  forgejo: "https://forgejo.example.com/owner/repo",
 };
 
-/** Whether `server` has the option `key`. */
-function has(server, key) {
-  return server !== "gitea" || !GITHUB_ONLY.includes(key);
+/**
+ * Whether `server` has the option `key` for a token of the kind `kind`. A
+ * runner that was made on Forgejo has a UUID and a name there already.
+ */
+function has(server, kind, key) {
+  const isMade = server === "forgejo" && kind === "token";
+  if (key === "uuid" || key === "name") {
+    return isMade === (key === "uuid");
+  }
+  return isGitHub(server) || !GITHUB_ONLY.includes(key);
 }
 
-/** The text `key` for `server`, which can have one of its own. */
-function textFor(server, key) {
-  return t(`${key}.${server}`) ?? t(key);
+function isGitHub(server) {
+  return (server ?? "github") === "github";
+}
+
+/**
+ * The text `key` for `server`: its own one, the one of every server beside
+ * GitHub, or the one of all.
+ */
+export function textFor(server, key) {
+  const names = [`${key}.${server}`, ...(isGitHub(server) ? [] : [`${key}.own`]), key];
+  const name = names.find((name) => t(name) !== undefined);
+  return t(name, { server: SERVERS[server] });
 }
 
 /**
@@ -47,7 +59,7 @@ function textFor(server, key) {
 export function requestOf(values) {
   const { kind, token, ...rest } = Object.fromEntries(values);
   const given = Object.entries(rest).filter(
-    ([key, value]) => value && has(rest.server_type, key),
+    ([key, value]) => value && has(rest.server_type, kind, key),
   );
   return { ...Object.fromEntries(given), ...(token && { [kind]: token }) };
 }
@@ -69,7 +81,7 @@ function textInput(id, attributes = {}) {
  * The controls for the kind of the token and the token. The browser must not
  * fill in the password of this page, which would go to the server then.
  */
-function tokenControls(id, own) {
+function tokenControls(id, own, on = {}) {
   const kinds = [
     ["token", t(own)],
     ["pat", t("token.pat")],
@@ -77,7 +89,7 @@ function tokenControls(id, own) {
   const items = kinds.map(([value, text]) => el("option", { value }, text));
   const secret = { type: "password", autocomplete: "new-password", required: true };
   return [
-    ["kind", control(el("select", { id: `${id}-kind` }, ...items))],
+    ["kind", control(el("select", { id: `${id}-kind`, on }, ...items))],
     ["token", textInput(`${id}-token`, secret)],
   ];
 }
@@ -129,12 +141,13 @@ class Addition {
   /** Calls `started` with the operation that the form starts. */
   constructor(started) {
     this.#started = started;
-    const servers = SERVERS.map(([value, name]) => el("option", { value }, name));
+    const servers = Object.entries(SERVERS).map(([value, name]) => el("option", { value }, name));
     const change = () => this.#show();
     this.#controls = new Map([
       ["server_type", control(el("select", { id: "add-server", on: { change } }, ...servers))],
       ["url", textInput("add-url", { type: "url", required: true })],
-      ...tokenControls("add", "token.registration"),
+      ...tokenControls("add", "token.registration", { change }),
+      ["uuid", textInput("add-uuid", { required: true })],
       ...OPTIONS.map((key) => [key, textInput(`add-${key}`)]),
       ...FLAGS.map((key) => [key, control(el("input", { id: `add-${key}`, type: "checkbox" }))]),
     ]);
@@ -154,6 +167,7 @@ class Addition {
       row("add.server", null, made("server_type")),
       part("url", row),
       row("token.kind", null, made("kind")),
+      part("uuid", row),
       token,
       el(
         "details",
@@ -170,10 +184,14 @@ class Addition {
 
   /** Shows what the chosen server has, with its texts. */
   #show() {
-    const server = this.#controls.get("server_type").read();
+    const [server, kind] = ["server_type", "kind"].map((key) => this.#controls.get(key).read());
+    const own = server === "forgejo" ? "token.runner" : "token.registration";
+    this.#controls.get("kind").element.options[0].textContent = t(own);
     this.#controls.get("url").element.placeholder = EXAMPLES[server];
     for (const [key, element] of this.#parts) {
-      element.hidden = !has(server, key);
+      element.hidden = !has(server, kind, key);
+      // A control that is not shown must not keep the form from being sent.
+      this.#controls.get(key).element.disabled = element.hidden;
       element.querySelector("p").textContent = textFor(server, `add.about.${key}`);
     }
   }
@@ -227,10 +245,10 @@ class Addition {
   }
 }
 
-/** The part with the token for a removal. Gitea has no token only for it. */
+/** The part with the token for a removal. Only GitHub has a token for it. */
 function removalToken(server, controls) {
   const [kind, token] = ["kind", "token"].map((key) => controls.get(key).element);
-  const onlyPat = server === "gitea";
+  const onlyPat = !isGitHub(server);
   if (onlyPat) {
     controls.get("kind").write("pat");
   }

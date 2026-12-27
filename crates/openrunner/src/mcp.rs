@@ -24,7 +24,7 @@ const VERSION_FIELD: &str = "io.modelcontextprotocol/protocolVersion";
 const CAPABILITIES_FIELD: &str = "io.modelcontextprotocol/clientCapabilities";
 const SERVER_FIELD: &str = "io.modelcontextprotocol/serverInfo";
 
-const INSTRUCTIONS: &str = "OpenRunner runs GitHub Actions and Gitea Actions jobs on this \
+const INSTRUCTIONS: &str = "OpenRunner runs GitHub Actions, Gitea Actions and Forgejo Actions jobs on this \
     machine for the registrations that get_status shows. A tool that is refused answers with a code in 'error', \
     and with the setting in 'key' when the reason is about one. The code 'bad_request' means \
     that the arguments do not match the input schema. For 'internal', 'broken_file', \
