@@ -19,13 +19,16 @@ use crate::history::{History, Limits};
 use crate::listener::tests::{Lines, TEST_LIMIT, bearer};
 use crate::setup::JobSettings;
 use crate::setup::tests::{entries, settings};
-use crate::test_files::{host_env, install_node};
+use crate::test_files::host_env;
+#[cfg(unix)]
+use crate::test_files::install_node;
 
 const NAME: &str = "web";
 const SECRET: &str = "fake-secret-value";
 const ID_TOKEN: &str = "fake-id-token";
 /// A label that the execution mode of the tests does not allow.
 const IN_CONTAINER: &str = "ubuntu:docker://image";
+#[cfg(unix)]
 const SUMMARIES: &str = "/api/actions_pipeline/_apis/pipelines/workflows/7/jobs/9/steps";
 
 #[derive(Default)]
@@ -202,6 +205,7 @@ impl Bench {
     }
 
     /// Waits until a step wrote the file `name` beside the workspaces.
+    #[cfg(unix)]
     async fn until_there(&self, name: &str) {
         while !self.root.path().join(name).exists() {
             tokio::time::sleep(Duration::from_millis(5)).await;
@@ -366,6 +370,7 @@ async fn a_job_without_a_place_for_its_log_still_reports_a_result() {
 }
 
 /// A step that runs until something stops it, then one that runs always.
+#[cfg(unix)]
 const STOPPED: &str = "steps:
   - run: |
       touch \"$PLACE/started\"
@@ -374,6 +379,7 @@ const STOPPED: &str = "steps:
   - if: always()
     run: echo afterwards";
 
+#[cfg(unix)]
 impl Bench {
     async fn stoppable() -> Self {
         let mut bench = Self::new().await;
