@@ -5,6 +5,7 @@ use std::sync::{Arc, Mutex};
 
 use base64::Engine as _;
 use base64::prelude::BASE64_STANDARD;
+use openrunner_protocol::gitea::ServerType;
 use openrunner_protocol::gitea_access::{Access, Connector, Roots};
 use openrunner_protocol::http;
 use openrunner_protocol::proxy::Proxies;
@@ -47,6 +48,8 @@ struct Asked {
     answers: VecDeque<ResponseTemplate>,
     /// The version in each question.
     versions: Vec<String>,
+    /// The key of each question.
+    keys: Vec<Option<String>>,
     /// The result of each task that ended.
     results: Vec<String>,
     /// Whether a task was asked for while one ran.
@@ -86,6 +89,9 @@ impl Respond for Tasks {
                 asked.overlapped |= asked.is_running;
                 let version = body["tasksVersion"].as_str().unwrap_or("0");
                 asked.versions.push(version.to_owned());
+                let key = request.headers.get("x-runner-request-key");
+                let key = key.map(|key| key.to_str().unwrap().to_owned());
+                asked.keys.push(key);
                 asked.answers.pop_front().unwrap_or_else(|| no_task(1))
             }
             Some("UpdateLog") => {
@@ -583,6 +589,49 @@ async fn a_failed_question_is_asked_again_and_told_once() {
         "{lines}"
     );
     assert!(machine.has_line("Runner reconnected."));
+}
+
+/// The keys of the first questions to a server of the kind `server_type`,
+/// which answers them with `answers`.
+async fn keys_of(server_type: ServerType, answers: Vec<ResponseTemplate>) -> Vec<Option<String>> {
+    let count = answers.len() + 1;
+    let machine = Machine::connected(0).await;
+    machine.tasks.with(|asked| asked.answers.extend(answers));
+    let registration = GiteaRegistration {
+        server_url: machine.tls.url("").trim_end_matches('/').to_owned(),
+        server_type,
+        ephemeral: false,
+        ..gitea_registration()
+    };
+    let clients = Clients {
+        own: machine.tls.trusting_client(),
+        common: machine.tls.trusting_client(),
+    };
+    let work = async || {
+        machine.tasks.until(|asked| asked.keys.len() >= count).await;
+        machine.shutdown.send_replace(true);
+    };
+    machine
+        .serve_as(registration, clients, Duration::ZERO, work)
+        .await;
+    machine.tasks.with(|asked| asked.keys[..count].to_vec())
+}
+
+/// A Forgejo server gives the task of a lost answer again when the question
+/// has the same key.
+#[tokio::test(flavor = "current_thread")]
+async fn only_a_question_without_an_answer_is_asked_again_with_its_key() {
+    let broken = json_answer(200, &json!({ "task": { "id": "4" }, "tasksVersion": "2" }));
+    let answers = vec![ResponseTemplate::new(502), no_task(2), broken];
+    let keys = keys_of(ServerType::Forgejo, answers.clone()).await;
+    let keys: Vec<String> = keys.into_iter().map(Option::unwrap).collect();
+    assert_eq!(keys[0].len(), 36, "{keys:?}");
+    assert_eq!(keys[0], keys[1]);
+    assert_ne!(keys[1], keys[2]);
+    // The same key would bring the task that cannot be read again.
+    assert_ne!(keys[2], keys[3]);
+    let none = keys_of(ServerType::Gitea, answers).await;
+    assert_eq!(none, [None, None, None, None]);
 }
 
 #[tokio::test(flavor = "current_thread")]

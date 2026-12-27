@@ -49,6 +49,9 @@ const PING: &str = "ping.v1.PingService";
 
 const UUID_HEADER: HeaderName = HeaderName::from_static("x-runner-uuid");
 const TOKEN_HEADER: HeaderName = HeaderName::from_static("x-runner-token");
+/// The number of a question for a task. The same number again brings the same
+/// answer again.
+const KEY_HEADER: HeaderName = HeaderName::from_static("x-runner-request-key");
 const VERSION_HEADER: (&str, &str) = ("connect-protocol-version", "1");
 const CAPABILITIES_HEADER: &str = "x-gitea-actions-capabilities";
 
@@ -323,10 +326,15 @@ pub struct LogPart<'a> {
 
 /// Where the summaries of the steps of a job go.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct SummaryPlace {
-    run_id: String,
-    job_id: i64,
-    token: Secret,
+pub enum SummaryPlace {
+    /// An address of its own below the run.
+    Run {
+        run_id: String,
+        job_id: i64,
+        token: Secret,
+    },
+    /// The task, by a call of the runner service.
+    Task { identity: Identity, id: i64 },
 }
 
 impl SummaryPlace {
@@ -348,7 +356,7 @@ impl SummaryPlace {
         };
         let claims = BASE64_URL.decode(claims).ok()?;
         let claims: Claims = serde_json::from_slice(&claims).ok()?;
-        (claims.job_id > 0).then(|| Self {
+        (claims.job_id > 0).then(|| Self::Run {
             run_id: run_id.to_owned(),
             job_id: claims.job_id,
             token: token.clone(),
@@ -400,6 +408,23 @@ struct DeclareRequest<'a> {
 struct FetchTaskRequest {
     #[serde(serialize_with = "int64")]
     tasks_version: i64,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct UpdateStepSummaryRequest<'a> {
+    #[serde(serialize_with = "int64")]
+    task_id: i64,
+    summaries: [StepSummary<'a>; 1],
+}
+
+/// The whole summary of a step.
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct StepSummary<'a> {
+    #[serde(serialize_with = "int64")]
+    step_number: i64,
+    content: &'a str,
 }
 
 #[derive(Serialize)]
@@ -515,6 +540,7 @@ struct Call {
     name: &'static str,
     timeout: Duration,
     limit: usize,
+    key: Option<HeaderValue>,
 }
 
 impl Call {
@@ -524,6 +550,7 @@ impl Call {
             name,
             timeout: CALL_TIMEOUT,
             limit: MAX_BODY_BYTES,
+            key: None,
         }
     }
 }
@@ -683,7 +710,9 @@ impl Gitea {
     }
 
     /// Asks for a task. The server gives it to the registration with this
-    /// answer; there is no second step that accepts it.
+    /// answer; there is no second step that accepts it. A question with the
+    /// `key` of one whose answer was lost brings the same task again, on a
+    /// server that knows keys.
     ///
     /// # Errors
     ///
@@ -694,8 +723,11 @@ impl Gitea {
         client: &Client,
         identity: &Identity,
         tasks_version: i64,
+        key: Option<&str>,
     ) -> Result<Fetched, GiteaError> {
+        let key = key.map(HeaderValue::from_str).transpose();
         let call = Call {
+            key: key.map_err(|_| GiteaError::Header("request key"))?,
             timeout: FETCH_TIMEOUT,
             limit: MAX_TASK_BYTES,
             ..Call::new(RUNNER, "FetchTask")
@@ -768,40 +800,61 @@ impl Gitea {
         step: usize,
         text: String,
     ) -> Result<(), GiteaError> {
-        let url = self.summary_url(place, step)?;
-        let response = client
-            .put(url.clone())
-            .timeout(SUMMARY_TIMEOUT)
-            .bearer_auth(place.token.expose())
-            .header(CONTENT_TYPE, "text/markdown; charset=utf-8")
-            .body(text)
-            .send()
-            .await;
-        let url = String::from(url);
-        let response = response.map_err(|source| HttpError::Transport {
-            url: url.clone(),
-            source,
-        })?;
-        let status = response.status();
-        if status.is_success() {
-            return Ok(());
+        match place {
+            SummaryPlace::Run {
+                run_id,
+                job_id,
+                token,
+            } => {
+                let url = self.summary_url(run_id, *job_id, step)?;
+                put_text(client, url, token, text).await
+            }
+            SummaryPlace::Task { identity, id } => {
+                self.update_step_summary(client, identity, *id, step, &text)
+                    .await
+            }
         }
-        refuse_redirect(&url, status, response.headers())?;
-        let body = http::body_within(response, &url, MAX_BODY_BYTES).await?;
-        let body = String::from_utf8_lossy(&body).into_owned();
-        Err(HttpError::Status { url, status, body }.into())
     }
 
-    fn summary_url(&self, place: &SummaryPlace, step: usize) -> Result<Url, GiteaError> {
+    /// A server that does not know the call has no summaries, which is no
+    /// failure.
+    async fn update_step_summary(
+        &self,
+        client: &Client,
+        identity: &Identity,
+        task_id: i64,
+        step: usize,
+        content: &str,
+    ) -> Result<(), GiteaError> {
+        let call = Call {
+            timeout: SUMMARY_TIMEOUT,
+            ..Call::new(RUNNER, "UpdateStepSummary")
+        };
+        let step_number = i64::try_from(step).unwrap_or(i64::MAX);
+        let request = UpdateStepSummaryRequest {
+            task_id,
+            summaries: [StepSummary {
+                step_number,
+                content,
+            }],
+        };
+        let answer = self.send(client, &call, Some(identity), &request).await?;
+        match answer.status {
+            StatusCode::OK | StatusCode::NOT_FOUND => Ok(()),
+            status => Err(refusal(self.url(&call), status, &answer.body)),
+        }
+    }
+
+    fn summary_url(&self, run_id: &str, job_id: i64, step: usize) -> Result<Url, GiteaError> {
         let mut url = self.base.clone();
-        let (job_id, step) = (place.job_id.to_string(), step.to_string());
+        let (job_id, step) = (job_id.to_string(), step.to_string());
         // The base ends with `actions/`.
         url.path_segments_mut()
             .map_err(|()| GiteaError::Address("it has no path"))?
             .pop_if_empty()
             .pop()
             .extend(["actions_pipeline", "_apis", "pipelines", "workflows"])
-            .extend([&place.run_id, "jobs", &job_id, "steps", &step, "summary"]);
+            .extend([run_id, "jobs", &job_id, "steps", &step, "summary"]);
         Ok(url)
     }
 
@@ -853,12 +906,14 @@ impl Gitea {
         let body =
             serde_json::to_string(request).map_err(|_| GiteaError::Request { url: url.clone() })?;
         let identity = identity.map(identity_headers).transpose()?;
+        let key = call.key.iter().map(|key| (KEY_HEADER, key.clone()));
         let response = client
             .post(&url)
             .timeout(call.timeout)
             .header(CONTENT_TYPE, "application/json")
             .header(VERSION_HEADER.0, VERSION_HEADER.1)
             .headers(identity.unwrap_or_default())
+            .headers(key.collect())
             .body(body)
             .send()
             .await
@@ -876,6 +931,36 @@ impl Gitea {
             body,
         })
     }
+}
+
+/// Puts `text` at `url`, for the bearer of `token`.
+async fn put_text(
+    client: &Client,
+    url: Url,
+    token: &Secret,
+    text: String,
+) -> Result<(), GiteaError> {
+    let response = client
+        .put(url.clone())
+        .timeout(SUMMARY_TIMEOUT)
+        .bearer_auth(token.expose())
+        .header(CONTENT_TYPE, "text/markdown; charset=utf-8")
+        .body(text)
+        .send()
+        .await;
+    let url = String::from(url);
+    let response = response.map_err(|source| HttpError::Transport {
+        url: url.clone(),
+        source,
+    })?;
+    let status = response.status();
+    if status.is_success() {
+        return Ok(());
+    }
+    refuse_redirect(&url, status, response.headers())?;
+    let body = http::body_within(response, &url, MAX_BODY_BYTES).await?;
+    let body = String::from_utf8_lossy(&body).into_owned();
+    Err(HttpError::Status { url, status, body }.into())
 }
 
 /// The most characters of an address from an answer that are shown.

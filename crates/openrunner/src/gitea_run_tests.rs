@@ -39,6 +39,9 @@ struct Reported {
     outputs: Map<String, Value>,
     /// The path, the token and the text of each summary.
     summaries: Vec<(String, String, String)>,
+    /// The calls that bring summaries, and the status that they get.
+    summary_calls: Vec<Value>,
+    summary_status: Option<u16>,
     /// The result that the server gives the task by itself.
     result: Option<&'static str>,
 }
@@ -101,6 +104,11 @@ impl Respond for Server {
                 return ResponseTemplate::new(200);
             }
             let body: Value = serde_json::from_slice(&request.body).unwrap();
+            if path.ends_with("/UpdateStepSummary") {
+                reported.summary_calls.push(body);
+                let status = reported.summary_status.unwrap_or(200);
+                return ResponseTemplate::new(status).set_body_json(json!({}));
+            }
             let answer = if path.ends_with("/UpdateLog") {
                 reported.update_log(&body)
             } else {
@@ -626,6 +634,35 @@ async fn the_summaries_of_a_step_arrive_together_and_masked() {
         (path, token.clone(), text.to_owned())
     });
     assert_eq!(summaries, expected);
+}
+
+/// An older Forgejo server does not know the call; its jobs do not suffer.
+#[tokio::test(flavor = "current_thread")]
+#[cfg(unix)]
+async fn a_forgejo_server_gets_the_summaries_with_a_call_of_the_service() {
+    for status in [200, 404] {
+        let mut bench = Bench::new().await;
+        bench.server_type = ServerType::Forgejo;
+        bench
+            .server
+            .with(|reported| reported.summary_status = Some(status));
+        bench
+            .run(
+                "steps:
+  - run: echo first >> \"$GITHUB_STEP_SUMMARY\"
+  - env: {KEY: '${{ secrets.KEY }}'}
+    run: echo \"key $KEY\" >> \"$FORGEJO_STEP_SUMMARY\"",
+            )
+            .await;
+        bench.assert_ended("SUCCESS", &["SUCCESS", "SUCCESS"]);
+        let calls = bench.server.with(|reported| reported.summary_calls.clone());
+        let expected = [("0", "first\n"), ("1", "key ***\n")].map(|(step, text)| {
+            json!({"taskId": "4", "summaries": [{"stepNumber": step, "content": text}]})
+        });
+        assert_eq!(calls, expected, "{status}");
+        assert_eq!(bench.lines.count("error: "), 0, "{status}");
+        assert_eq!(bench.server.with(|reported| reported.summaries.len()), 0);
+    }
 }
 
 #[tokio::test(flavor = "current_thread")]

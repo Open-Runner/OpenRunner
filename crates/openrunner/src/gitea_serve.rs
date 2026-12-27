@@ -14,7 +14,8 @@ use std::path::PathBuf;
 use std::rc::Rc;
 use std::time::Duration;
 
-use openrunner_protocol::gitea::{Gitea, GiteaError, Task};
+use openrunner_protocol::gitea::{Gitea, GiteaError, ServerType, Task};
+use openrunner_protocol::guid::{RandomError, new_guid};
 use openrunner_protocol::retry::random_millis;
 use reqwest::Client;
 use tokio::sync::watch;
@@ -71,6 +72,8 @@ enum Failure {
     Server(#[from] GiteaError),
     #[error(transparent)]
     Output(#[from] io::Error),
+    #[error(transparent)]
+    Random(#[from] RandomError),
 }
 
 /// How the serving ended without a failure.
@@ -92,6 +95,9 @@ struct Questions {
     /// The answers without a task and the failures, each in a row.
     empty: u32,
     failed: u32,
+    /// The key of a question whose answer may be lost. The next question has
+    /// it again, because the server can have given a task with that answer.
+    unanswered: Option<String>,
 }
 
 impl Questions {
@@ -293,8 +299,14 @@ where
         questions: &mut Questions,
         place: Reservation,
     ) -> Result<Option<(Task, Slot)>, Failure> {
-        let identity = &self.registration.identity;
-        let asked = gitea.fetch_task(&self.clients.own, identity, questions.version);
+        let registration = &self.registration;
+        let key = match (registration.server_type, questions.unanswered.take()) {
+            (ServerType::Gitea, _) => None,
+            (ServerType::Forgejo, Some(key)) => Some(key),
+            (ServerType::Forgejo, None) => Some(new_guid()?),
+        };
+        let (client, identity) = (&self.clients.own, &registration.identity);
+        let asked = gitea.fetch_task(client, identity, questions.version, key.as_deref());
         match asked.await {
             Ok(fetched) => {
                 questions.answered(fetched.tasks_version);
@@ -308,6 +320,7 @@ where
             Err(error) if is_gone(&error) => Err(error.into()),
             Err(error) => {
                 questions.failed = questions.failed.saturating_add(1);
+                questions.unanswered = key.filter(|_| error.is_transient());
                 let is_first = questions.failed == 1;
                 self.set_link(Link::Reconnecting);
                 let level = if is_first {

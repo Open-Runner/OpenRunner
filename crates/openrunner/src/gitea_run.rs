@@ -315,6 +315,7 @@ async fn report<O: Output>(
         summaries: gitea_contexts::summary_place(
             &given.task,
             given.server_type,
+            &given.identity,
             given.capabilities.as_deref(),
         ),
         keep_step_logs: recorder.is_some(),

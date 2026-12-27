@@ -3,7 +3,7 @@
 
 use std::collections::BTreeMap;
 
-use openrunner_protocol::gitea::{Need, ServerType, SummaryPlace, Task, TaskResult};
+use openrunner_protocol::gitea::{Identity, Need, ServerType, SummaryPlace, Task, TaskResult};
 use openrunner_protocol::github::Secret;
 use openrunner_protocol::job_message::{ContextData, Endpoint, Token, TokenValue, VariableValue};
 use openrunner_template::{InputType, WorkflowInput};
@@ -416,14 +416,22 @@ pub fn literals<'a>(variables: impl IntoIterator<Item = (&'a str, &'a str)>) -> 
     Token::new(TokenValue::Mapping(variables.collect()))
 }
 
-/// Where the summaries of the steps of `task` go on a server with
-/// `capabilities`; none for one that takes no summaries.
+/// Where the summaries of the steps of `task`, which was given to `identity`,
+/// go on a server with `capabilities`; none for one that takes no summaries.
 #[must_use]
 pub fn summary_place(
     task: &Task,
     server_type: ServerType,
+    identity: &Identity,
     capabilities: Option<&str>,
 ) -> Option<SummaryPlace> {
+    if server_type == ServerType::Forgejo {
+        let identity = identity.clone();
+        return Some(SummaryPlace::Task {
+            identity,
+            id: task.id,
+        });
+    }
     let token = Secret::new(runtime_token(task, server_type).to_owned());
     SummaryPlace::of(capabilities, text(&task.context, "run_id"), &token)
 }

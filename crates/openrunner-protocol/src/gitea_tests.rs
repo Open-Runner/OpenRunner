@@ -95,7 +95,7 @@ async fn answering(status: u16, body: &str) -> TlsMock {
 
 async fn fetch(tls: &TlsMock) -> Result<Fetched, GiteaError> {
     service(tls)
-        .fetch_task(&tls.trusting_client(), &identity(), 0)
+        .fetch_task(&tls.trusting_client(), &identity(), 0, None)
         .await
 }
 
@@ -527,7 +527,7 @@ async fn an_identity_that_a_header_cannot_carry_is_not_sent() {
             token: Secret::new(token.to_owned()),
         };
         let error = service(&tls)
-            .fetch_task(&tls.trusting_client(), &identity, 0)
+            .fetch_task(&tls.trusting_client(), &identity, 0, None)
             .await
             .unwrap_err();
         assert!(matches!(error, GiteaError::Header(_)), "{error:?}");
