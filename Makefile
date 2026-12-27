@@ -42,7 +42,7 @@ lint: fmt-check clippy
 complexity:
 	lizard -C 10 -w -l rust -l python -l javascript $(LIZARD_EXCLUDE) crates plugins tools/capture tools/gitea tools/plugin
 
-# Runs jobs of the Gitea versions in tools/gitea/SHA256SUMS; needs Linux with
+# Runs jobs of the Gitea and Forgejo versions in tools/gitea/SHA256SUMS; needs Linux with
 # Docker.
 gitea-test: icu
 	$(CARGO) build -p openrunner
