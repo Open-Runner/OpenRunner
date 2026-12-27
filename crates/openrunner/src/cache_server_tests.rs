@@ -445,15 +445,21 @@ fn the_bridge_address_is_the_gateway_or_the_first_address_of_the_subnet() {
 
 #[test]
 fn the_value_of_a_registration_wins_over_the_one_of_the_server() {
-    for is_on in [true, false] {
+    for (is_on, default, expected) in [
+        (Some(true), false, true),
+        (Some(false), true, false),
+        (None, true, true),
+        (None, false, false),
+    ] {
         let serving = CacheServing {
             server: Some(CacheServer::new(PathBuf::from("/none"), 1)),
             is_on,
             registrations: BTreeMap::from([("on".to_owned(), true), ("off".to_owned(), false)]),
             lease: None,
         };
-        assert!(serving.server_for("on").is_some());
-        assert!(serving.server_for("off").is_none());
-        assert_eq!(serving.server_for("other").is_some(), is_on);
+        assert!(serving.server_for("on", default).is_some());
+        assert!(serving.server_for("off", default).is_none());
+        let other = serving.server_for("other", default);
+        assert_eq!(other.is_some(), expected, "{is_on:?} {default}");
     }
 }

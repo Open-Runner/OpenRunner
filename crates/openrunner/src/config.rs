@@ -273,8 +273,9 @@ pub struct Config {
     pub keep_workspace: KeepWorkspace,
     /// Shared action and tool cache limit in bytes.
     pub cache_max_size: u64,
-    /// Whether the jobs keep their dependency caches on this machine.
-    pub cache_server: bool,
+    /// Whether the jobs keep their dependency caches on this machine. None
+    /// while nothing sets it; the kind of the server decides then.
+    pub cache_server: Option<bool>,
     /// The bytes that those caches may take together.
     pub cache_server_max_size: u64,
     /// The registrations with a value of their own for `cache_server`.
@@ -1009,7 +1010,7 @@ fn parse_history(
 
 struct LimitSettings {
     cache_max_size: u64,
-    cache_server: bool,
+    cache_server: Option<bool>,
     cache_server_max_size: u64,
     history: Limits,
     gate: gate::Limits,
@@ -1021,8 +1022,10 @@ fn parse_limit_settings(
     env: &dyn Fn(&str) -> Option<String>,
 ) -> Result<LimitSettings, ConfigError> {
     let cache_server = file.cache_server.map(|is_on| is_on.to_string());
+    let cache_server = pick("cache_server", cache_server, origin, env);
+    let is_set = cache_server.1.value.is_some();
     Ok(LimitSettings {
-        cache_server: parse_switch(pick("cache_server", cache_server, origin, env))?,
+        cache_server: is_set.then(|| parse_switch(cache_server)).transpose()?,
         cache_server_max_size: parse_size(
             "cache_server_max_size",
             file.cache_server_max_size.clone(),
@@ -1431,7 +1434,7 @@ mod tests {
                 keep_workspace: KeepWorkspace::default(),
                 cache_max_size: DEFAULT_CACHE_MAX_BYTES,
                 // An update must not move the caches of a job by itself.
-                cache_server: false,
+                cache_server: None,
                 cache_server_max_size: 20 * 1024 * 1024 * 1024,
                 registration_cache_servers: BTreeMap::new(),
                 history: limits(90, 5 * 1024 * 1024 * 1024),
@@ -2342,7 +2345,7 @@ mod tests {
                 .collect()
         };
         let config = read(file, &[]).unwrap();
-        assert!(config.cache_server);
+        assert_eq!(config.cache_server, Some(true));
         assert_eq!(config.registration_cache_servers, own(&[("repo-a", false)]));
         let env = [
             (NAME, "repo-b=true,repo-c=false"),
@@ -2350,7 +2353,7 @@ mod tests {
             ("OPENRUNNER_CACHE_SERVER_MAX_SIZE", "1GB"),
         ];
         let config = read(file, &env).unwrap();
-        assert!(!config.cache_server);
+        assert_eq!(config.cache_server, Some(false));
         assert_eq!(config.cache_server_max_size, 1024 * 1024 * 1024);
         let expected = own(&[("repo-b", true), ("repo-c", false)]);
         assert_eq!(config.registration_cache_servers, expected);

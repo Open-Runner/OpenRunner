@@ -14,15 +14,17 @@ use wiremock::matchers::any;
 use wiremock::{Mock, Request, Respond, ResponseTemplate};
 
 use super::*;
+use crate::cache_server::CacheServer;
+use crate::cache_server::tests::users;
 use crate::config::ExecutionPolicy;
 use crate::history::{History, Limits};
 use crate::listener::tests::{Lines, TEST_LIMIT, bearer};
-use crate::setup::JobSettings;
 use crate::setup::tests::{entries, settings};
 use crate::test_files::{host_env, install_node};
 
 const NAME: &str = "web";
 const SECRET: &str = "fake-secret-value";
+const ID_TOKEN: &str = "fake-id-token";
 /// A label that the execution mode of the tests does not allow.
 const IN_CONTAINER: &str = "ubuntu:docker://image";
 const SUMMARIES: &str = "/api/actions_pipeline/_apis/pipelines/workflows/7/jobs/9/steps";
@@ -160,6 +162,8 @@ impl Bench {
             "run_id": "7",
             "token": "fake-context-token",
             "gitea_runtime_token": service_token(),
+            "actions_id_token_request_url": self.tls.url("/id-token"),
+            "actions_id_token_request_token": ID_TOKEN,
         });
         let address = self.tls.url("").trim_end_matches('/').to_owned();
         let given = GivenTask {
@@ -479,6 +483,59 @@ async fn a_shutdown_shortens_the_time_of_a_cancelled_job() {
     let job = STOPPED.replace("echo afterwards", "exec sleep 60");
     tokio::join!(bench.run(&job), end);
     assert_eq!(bench.server.results().0, "CANCELLED");
+}
+
+/// The server of the job keeps no caches, so only a setting turns the local
+/// ones off.
+#[tokio::test(flavor = "current_thread")]
+#[cfg(unix)]
+async fn a_job_uses_the_local_cache_server_until_it_ends() {
+    let run = async {
+        for (is_on, is_used) in [(None, true), (Some(true), true), (Some(false), false)] {
+            let mut bench = Bench::new().await;
+            // No docker on this path, so the server listens on loopback.
+            let programs = bench.root.path().join("programs");
+            fs::create_dir(&programs).unwrap();
+            for name in ["bash", "sleep"] {
+                std::os::unix::fs::symlink(format!("/bin/{name}"), programs.join(name)).unwrap();
+            }
+            bench.settings.env = vec![("PATH".to_owned(), programs.display().to_string())];
+            let server = CacheServer::new(bench.root.path().join("caches"), 1000);
+            bench.settings.cache_server.server = Some(server.clone());
+            bench.settings.cache_server.is_on = is_on;
+            let started = bench.root.path().join("started");
+            let job = format!(
+                "cache-mode: read\nsteps:\n  - run: echo > '{}' && sleep 1",
+                started.display()
+            );
+            let during = async {
+                bench.until_there("started").await;
+                assert_eq!(users(&server), usize::from(is_used), "{is_on:?}");
+            };
+            tokio::join!(bench.run(&job), during);
+            bench.assert_ended("SUCCESS", &["SUCCESS"]);
+            assert_eq!(bench.server.has("Cache mode: read"), is_used);
+            assert_eq!(users(&server), 0);
+        }
+    };
+    tokio::task::LocalSet::new().run_until(run).await;
+}
+
+/// Each of them opens a service of the server for whoever reads it.
+#[tokio::test(flavor = "current_thread")]
+#[cfg(unix)]
+async fn no_token_of_a_service_is_shown_in_the_log() {
+    let bench = Bench::new().await;
+    let job = format!(
+        "steps:\n  - run: echo 'runtime {} id {ID_TOKEN} job fake-context-token'",
+        service_token()
+    );
+    bench.run(&job).await;
+    bench.assert_ended("SUCCESS", &["SUCCESS"]);
+    assert!(bench.server.has("runtime *** id *** job ***"));
+    for token in [&service_token(), ID_TOKEN, "fake-context-token"] {
+        assert!(!bench.server.has(token), "{token}");
+    }
 }
 
 /// The name and the errors of a job are shown outside its log too.

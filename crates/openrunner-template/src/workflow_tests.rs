@@ -33,6 +33,27 @@ fn refusal(result: Result<WorkflowJob, ManifestError>) -> String {
 }
 
 #[test]
+fn the_cache_mode_of_the_job_wins_over_the_one_of_the_workflow() {
+    let read = |workflow: &str, job: &str| {
+        let yaml = format!("{workflow}\njobs:\n  build:\n    runs-on: probe\n    {job}\n");
+        parse_workflow_job(&yaml)
+    };
+    let mode = |workflow, job| read(workflow, job).unwrap().cache_mode;
+    assert_eq!(mode("cache-mode: read", "").as_deref(), Some("read"));
+    let own = mode("cache-mode: read", "cache-mode: write-only");
+    assert_eq!(own.as_deref(), Some("write-only"));
+    assert_eq!(mode("name: x", ""), None);
+    for (workflow, job) in [
+        ("cache-mode: all", "cache-mode: read"),
+        ("name: x", "cache-mode: ${{ vars.MODE }}"),
+        ("name: x", "cache-mode: [read]"),
+    ] {
+        let error = refusal(read(workflow, job));
+        assert!(error.contains("cache-mode"), "{error}");
+    }
+}
+
+#[test]
 fn a_job_and_its_steps_are_read() {
     let job = job(concat!(
         "name: many (1)\n",

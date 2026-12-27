@@ -36,6 +36,7 @@ pub mod followed;
 pub mod gate;
 pub mod git_programs;
 mod gitea_actions;
+mod gitea_cache;
 pub mod gitea_contexts;
 mod gitea_git;
 pub mod gitea_job;

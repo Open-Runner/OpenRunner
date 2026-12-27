@@ -16,7 +16,7 @@ use openrunner_expr::JobStatus;
 use openrunner_protocol::gitea::{Gitea, Identity, Need, Task, TaskResult};
 use openrunner_protocol::github::Secret;
 use openrunner_protocol::guid::new_guid;
-use openrunner_protocol::job_message::{JobBody, Token, TokenValue};
+use openrunner_protocol::job_message::{JobBody, Token, TokenValue, VariableValue};
 use openrunner_protocol::run_service::Conclusion;
 use openrunner_template::{Contexts, Functions, Templates};
 use openrunner_worker::gitea_report::{GiteaSender, GiteaTask};
@@ -25,6 +25,7 @@ use openrunner_worker::timeline::Timeline;
 use tokio::sync::watch;
 
 use crate::config::LogLevel;
+use crate::gitea_cache::CacheUse;
 use crate::gitea_contexts::{self, job_of};
 use crate::gitea_job::GiteaJob;
 use crate::gitea_place::settle;
@@ -35,7 +36,7 @@ use crate::job::{
 };
 use crate::listener::Output;
 use crate::service_log::JobEvent;
-use crate::setup::{self, Failures, JobNames, Ran, Reached, SetupError};
+use crate::setup::{self, CACHE_MODE, Failures, JobNames, JobSettings, Ran, Reached, SetupError};
 
 /// The time that the steps after a cancellation have, such as those with
 /// `always()`.
@@ -66,6 +67,8 @@ pub struct GivenTask {
 struct Ready {
     body: JobBody,
     limit: Option<Limit>,
+    /// Why it does not use the local cache server although it should.
+    warning: Option<(LogLevel, String)>,
 }
 
 /// How long the job may take.
@@ -107,7 +110,8 @@ pub async fn run<O: Output>(
     given: &GivenTask,
     mut stop: watch::Receiver<Stop>,
 ) -> io::Result<()> {
-    let (display_name, ready) = prepare(&mut inputs, given).await;
+    let (display_name, mut ready) = prepare(&mut inputs, given).await;
+    let warning = ready.as_mut().ok().and_then(|ready| ready.warning.take());
     let names = JobNames {
         plan_id: new_guid().map_err(io::Error::other)?,
         job_id: new_guid().map_err(io::Error::other)?,
@@ -123,7 +127,7 @@ pub async fn run<O: Output>(
     let guard = RunningJobGuard::start(Rc::clone(&inputs.settings.metrics));
     let body = ready.as_ref().ok().map(|ready| &ready.body);
     let (recorder, kept) = job::start_history(&mut inputs, &names, body).await;
-    let mut failures = Failures::new();
+    let mut failures: Failures = warning.into_iter().collect();
     // Boxed, so the future of the job holds a pointer to it.
     let ended = Box::pin(report(
         &inputs,
@@ -134,6 +138,7 @@ pub async fn run<O: Output>(
         &mut failures,
     ));
     let ended = ended.await;
+    failures.extend(end_cache_use(&mut inputs));
     let outcome = Outcome::Completed(ended.conclusion);
     guard.finish(job::metric_result(outcome));
     started?;
@@ -186,10 +191,51 @@ async fn prepare<O>(
             let variable = gitea_contexts::literals([(CAPABILITIES, capabilities.as_str())]);
             body.environment_variables.push(variable);
         }
-        Ok(Ready { body, limit })
+        let mode = job.cache_mode.as_deref();
+        let warning = begin_cache_use(inputs, given, mode, &mut body).await;
+        Ok(Ready {
+            body,
+            limit,
+            warning,
+        })
     };
     let ready = ready.await;
     (name, ready)
+}
+
+/// Gives the job the use of the local cache server, unless a setting turns
+/// it off: its own server keeps no caches. `body` gets the mode of the
+/// caches. Returns the warning when the server cannot be used.
+async fn begin_cache_use<O>(
+    inputs: &mut JobInputs<O>,
+    given: &GivenTask,
+    mode: Option<&str>,
+    body: &mut JobBody,
+) -> Option<(LogLevel, String)> {
+    let settings = Rc::clone(&inputs.settings);
+    let server = settings.cache_server.server_for(&inputs.work_name, true)?;
+    let context = gitea_contexts::restored(&given.task.context);
+    let opened = match CacheUse::of(&given.server_url, &context, mode) {
+        Ok(caches) => {
+            let mode = VariableValue::Plain(caches.mode);
+            body.variables.push((CACHE_MODE.to_owned(), mode));
+            server.open_for(caches.access, &settings.env).await
+        }
+        Err(reason) => Err(reason),
+    };
+    setup::use_lease(inputs, opened)
+}
+
+/// Ends the use of the local cache server with the job; returns what failed
+/// there.
+fn end_cache_use<O>(inputs: &mut JobInputs<O>) -> Failures {
+    let failures = setup::cache_failures(&inputs.settings);
+    if inputs.settings.cache_server.lease.is_some() {
+        let mut settings = JobSettings::clone(&inputs.settings);
+        settings.cache_server.lease = None;
+        inputs.settings = Rc::new(settings);
+    }
+    failures
 }
 
 /// Whether `job` runs, and how long it may take.

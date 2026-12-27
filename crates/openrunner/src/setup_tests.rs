@@ -393,7 +393,7 @@ async fn a_job_has_the_local_cache_server_until_it_ends_or_a_warning_tells_why_n
         let mut settings = settings(root.path());
         let server = CacheServer::new(root.path().join("caches"), 1000);
         settings.cache_server.server = Some(server.clone());
-        settings.cache_server.is_on = true;
+        settings.cache_server.is_on = Some(true);
         let run = run_job(&tls, hosting(settings));
         let lines = tokio::task::LocalSet::new().run_until(run).await;
         assert_eq!(server.dir().is_dir(), is_used);

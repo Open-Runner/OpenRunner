@@ -29,6 +29,8 @@ pub struct GiteaJob {
     pub timeout_minutes: Option<Token>,
     pub continue_on_error: Option<Token>,
     pub strategy: Option<Token>,
+    /// What the workflow lets the job do with dependency caches.
+    pub cache_mode: Option<String>,
     /// The steps and the settings of the job, without variables, endpoints
     /// and contexts.
     pub body: JobBody,
@@ -75,6 +77,7 @@ pub fn translate(yaml: &str, server_url: &str) -> Result<GiteaJob, JobError> {
         strategy,
         timeout_minutes,
         continue_on_error,
+        cache_mode,
     } = parse_workflow_job(yaml)?;
     let defaults = defaults_run.map(|run| mapping([("run", Some(run))]));
     let steps = steps.into_iter().map(|parts| step(parts, server_url));
@@ -97,6 +100,7 @@ pub fn translate(yaml: &str, server_url: &str) -> Result<GiteaJob, JobError> {
         timeout_minutes,
         continue_on_error,
         strategy,
+        cache_mode,
         body,
     })
 }

@@ -109,7 +109,8 @@ fn dictionary(members: &Map<String, Value>) -> Pairs {
         .collect()
 }
 
-fn text<'a>(context: &'a Map<String, Value>, name: &str) -> &'a str {
+/// The text of the member `name`; empty when it is missing or no text.
+pub(crate) fn text<'a>(context: &'a Map<String, Value>, name: &str) -> &'a str {
     context
         .get(name)
         .and_then(Value::as_str)
@@ -117,7 +118,7 @@ fn text<'a>(context: &'a Map<String, Value>, name: &str) -> &'a str {
 }
 
 /// `context` with the event that started the workflow around a called one.
-fn restored(context: &Map<String, Value>) -> Map<String, Value> {
+pub(crate) fn restored(context: &Map<String, Value>) -> Map<String, Value> {
     let mut context = context.clone();
     let Some(Value::Object(call)) = context.remove(WORKFLOW_CALL) else {
         return context;

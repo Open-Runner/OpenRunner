@@ -45,7 +45,7 @@ use serde::de::{Deserializer, MapAccess, Visitor};
 use tokio::sync::watch;
 
 use crate::actions::{self, ActionStore, PreStepSpec, PrepareActionError, PreparedActions};
-use crate::cache_server::CacheServing;
+use crate::cache_server::{CacheServing, Lease};
 use crate::config::{ExecutionPolicy, KeepWorkspace, LogLevel, ResourceLimits, Variables};
 use crate::contexts::{self, JobContexts, RunnerFacts};
 use crate::display_name::StepDisplayName;
@@ -71,7 +71,7 @@ const RESULTS_ENDPOINT: &str = "system.github.results_endpoint";
 const UPLOAD_WITH_SDK: &str = "system.github.results_upload_with_sdk";
 const RUNNER_GROUP_NAME: &str = "system.runnerGroupName";
 const TOKEN_PERMISSIONS: &str = "system.github.token.permissions";
-const CACHE_MODE: &str = "actions_cache_mode";
+pub(crate) const CACHE_MODE: &str = "actions_cache_mode";
 const SEND_JOB_LEVEL_ANNOTATIONS: &str = "actions_send_job_level_annotations";
 /// Allows `entrypoint` and `command` for a service container.
 pub(crate) const SERVICE_COMMAND: &str = "actions_service_container_command";
@@ -371,11 +371,7 @@ pub async fn run_steps<O: Output>(
     .await;
     // The lease ends with the settings of the job.
     let used = std::mem::replace(&mut inputs.settings, shared);
-    if let Some(lease) = &used.cache_server.lease {
-        let told = lease.take_failures().into_iter();
-        let told = told.map(|failure| (LogLevel::Error, format!("Cache server: {failure}")));
-        failures.borrow_mut().extend(told);
-    }
+    failures.borrow_mut().extend(cache_failures(&used));
     drop(used);
     let output = &mut inputs.output;
     for (level, failure) in failures.take() {
@@ -400,23 +396,44 @@ async fn lease_cache<O>(
     failures: &RefCell<Failures>,
 ) {
     let shared = &inputs.settings;
-    let Some(server) = shared.cache_server.server_for(&inputs.work_name) else {
+    let Some(server) = shared.cache_server.server_for(&inputs.work_name, false) else {
         return;
     };
     let token = job.connection.token.expose();
     let opened = server.open(token, variable(body, CACHE_MODE), &shared.env);
-    match opened.await {
+    let opened = opened.await;
+    failures.borrow_mut().extend(use_lease(inputs, opened));
+}
+
+/// Gives the job settings of its own with the `opened` use of the local cache
+/// server; returns the warning when it cannot be used.
+pub(crate) fn use_lease<O>(
+    inputs: &mut JobInputs<O>,
+    opened: Result<Lease, String>,
+) -> Option<(LogLevel, String)> {
+    match opened {
         Ok(lease) => {
-            let mut settings = JobSettings::clone(shared);
+            let mut settings = JobSettings::clone(&inputs.settings);
             settings.host_secrets.push(lease.secret().to_owned());
             settings.cache_server.lease = Some(Rc::new(lease));
             inputs.settings = Rc::new(settings);
+            None
         }
-        Err(reason) => failures.borrow_mut().push((
+        Err(reason) => Some((
             LogLevel::Warn,
             format!("The job does not use the local cache server: {reason}"),
         )),
     }
+}
+
+/// The failures of the local cache server that no job reported yet, when the
+/// job with `settings` uses it.
+pub(crate) fn cache_failures(settings: &JobSettings) -> Failures {
+    let lease = settings.cache_server.lease.as_ref();
+    let told = lease.map_or_default(|lease| lease.take_failures());
+    let told = told.into_iter();
+    told.map(|failure| (LogLevel::Error, format!("Cache server: {failure}")))
+        .collect()
 }
 
 /// The results endpoint, when it and the access token are not empty.

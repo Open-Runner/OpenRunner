@@ -325,10 +325,10 @@ async fn the_cache_server_can_be_turned_on_without_a_restart() {
         })
         .await;
     let next = service.jobs.get();
-    assert!(next.cache_server.is_on);
+    assert_eq!(next.cache_server.is_on, Some(true));
     assert_eq!(next.cache_server.registrations.get("repo-b"), Some(&false));
     // A started job keeps the cache it began with.
-    assert!(!running.cache_server.is_on);
+    assert_eq!(running.cache_server.is_on, None);
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
@@ -337,7 +337,7 @@ async fn the_cache_server_can_be_limited_and_turned_off_without_a_restart() {
     let server = CacheServer::new(service.dir.path().join("caches"), 1000);
     let mut jobs = JobSettings::clone(&service.jobs.get());
     jobs.cache_server.server = Some(server.clone());
-    jobs.cache_server.is_on = true;
+    jobs.cache_server.is_on = Some(true);
     service.jobs.replace(jobs);
     service
         .while_running(async {
@@ -345,12 +345,12 @@ async fn the_cache_server_can_be_limited_and_turned_off_without_a_restart() {
             sleep(NOTICED).await;
             // The limit is one for all jobs, so it holds for running ones too.
             assert_eq!(limit(&server), 4096);
-            assert!(service.jobs.get().cache_server.is_on);
+            assert_eq!(service.jobs.get().cache_server.is_on, Some(true));
             service.write("cache_server = false");
             sleep(NOTICED).await;
         })
         .await;
-    assert!(!service.jobs.get().cache_server.is_on);
+    assert_eq!(service.jobs.get().cache_server.is_on, Some(false));
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]

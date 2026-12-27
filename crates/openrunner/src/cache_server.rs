@@ -89,7 +89,8 @@ const WRITE: u32 = 2;
 pub struct CacheServing {
     /// None in a process that does not own the data directory.
     pub server: Option<CacheServer>,
-    pub is_on: bool,
+    /// None while nobody set it.
+    pub is_on: Option<bool>,
     /// The registrations with a value of their own.
     pub registrations: BTreeMap<String, bool>,
     /// The use of the server by the job that has these settings.
@@ -97,11 +98,13 @@ pub struct CacheServing {
 }
 
 impl CacheServing {
-    /// The server, when the jobs of `registration` use it.
+    /// The server, when the jobs of `registration` use it; `default` tells
+    /// that while no setting does.
     #[must_use]
-    pub fn server_for(&self, registration: &str) -> Option<&CacheServer> {
+    pub fn server_for(&self, registration: &str, default: bool) -> Option<&CacheServer> {
         let own = self.registrations.get(registration).copied();
-        self.server.as_ref().filter(|_| own.unwrap_or(self.is_on))
+        let is_on = own.or(self.is_on).unwrap_or(default);
+        self.server.as_ref().filter(|_| is_on)
     }
 }
 
@@ -133,10 +136,35 @@ struct Session {
 
 /// The repository of a job and the refs whose entries it may use.
 #[derive(Debug, PartialEq, Eq)]
-struct Access {
+pub(crate) struct Access {
     repository: String,
     readable: Vec<String>,
     writable: Option<String>,
+}
+
+impl Access {
+    /// The access to the entries of `repository`, which names a directory,
+    /// as far as the cache `mode` allows it.
+    pub(crate) fn new(
+        repository: String,
+        readable: Vec<String>,
+        writable: Option<String>,
+        mode: &str,
+    ) -> Self {
+        let mode = mode.trim().to_ascii_lowercase();
+        let can_read = !matches!(mode.as_str(), "none" | "write-only");
+        let can_write = !matches!(mode.as_str(), "none" | "read");
+        Self {
+            repository,
+            readable: if can_read { readable } else { Vec::new() },
+            writable: writable.filter(|_| can_write),
+        }
+    }
+
+    #[cfg(test)]
+    pub(crate) fn repository(&self) -> &str {
+        &self.repository
+    }
 }
 
 #[derive(Deserialize)]
@@ -197,7 +225,20 @@ impl CacheServer {
         mode: Option<&str>,
         env: &[(String, String)],
     ) -> Result<Lease, String> {
-        let access = access_of(token, mode)?;
+        self.open_for(access_of(token, mode)?, env).await
+    }
+
+    /// Gives a job that has `access` the use of the server. `env` leads to
+    /// docker.
+    ///
+    /// # Errors
+    ///
+    /// Tells why the server cannot be used.
+    pub(crate) async fn open_for(
+        &self,
+        access: Access,
+        env: &[(String, String)],
+    ) -> Result<Lease, String> {
         let address = self.start(env).await?;
         let secret = token::random().map_err(|error| error.to_string())?;
         let session = Session {
@@ -333,17 +374,15 @@ fn access_of(token: &str, mode: Option<&str>) -> Result<Access, String> {
     let (_, scopes) = claim("ac").ok_or("the token of the job has no cache permissions")?;
     let scopes: Vec<Scope> = serde_json::from_str(scopes)
         .map_err(|_| "the cache permissions of the job cannot be read".to_owned())?;
-    let mode = mode.unwrap_or_default().trim().to_ascii_lowercase();
-    let can_read = !matches!(mode.as_str(), "none" | "write-only");
-    let can_write = !matches!(mode.as_str(), "none" | "read");
     let has = |scope: &&Scope, permission| scope.permission & permission != 0;
-    let writable = scopes.iter().find(|scope| can_write && has(scope, WRITE));
-    let readable = scopes.iter().filter(|scope| can_read && has(scope, READ));
-    Ok(Access {
+    let writable = scopes.iter().find(|scope| has(scope, WRITE));
+    let readable = scopes.iter().filter(|scope| has(scope, READ));
+    Ok(Access::new(
         repository,
-        writable: writable.map(|scope| scope.scope.clone()),
-        readable: readable.map(|scope| scope.scope.clone()).collect(),
-    })
+        readable.map(|scope| scope.scope.clone()).collect(),
+        writable.map(|scope| scope.scope.clone()),
+        mode.unwrap_or_default(),
+    ))
 }
 
 /// The address that the host and the containers reach; the loopback address

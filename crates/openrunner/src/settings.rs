@@ -181,7 +181,7 @@ pub const SETTINGS: [Setting; 28] = [
         "cache_server",
         Applies::NewJobs,
         Kind::Switch,
-        |config| json!(config.cache_server),
+        |config| json!(config.cache_server.unwrap_or(false)),
         |old, new| old.cache_server != new.cache_server,
     ),
     shown(

@@ -45,6 +45,9 @@ const CONTAINER_KEYS: &[&str] = &["image", "env", "ports", "volumes", "options",
 /// The further keys of a service container.
 const SERVICE_KEYS: &[&str] = &["entrypoint", "command", "cmd"];
 
+/// The values of `cache-mode`.
+pub const CACHE_MODES: [&str; 4] = ["read", "write", "write-only", "none"];
+
 /// The condition of a job or a step that names none.
 const SUCCESS: &str = "success()";
 
@@ -83,6 +86,8 @@ pub struct WorkflowJob {
     pub strategy: Option<Token>,
     pub timeout_minutes: Option<Token>,
     pub continue_on_error: Option<Token>,
+    /// What the job may do with dependency caches, one of [`CACHE_MODES`].
+    pub cache_mode: Option<String>,
 }
 
 /// One step of the job.
@@ -145,7 +150,9 @@ fn with_workflow(
 ) -> Result<WorkflowJob, ManifestError> {
     let env = [workflow.get("env"), job.get("env")];
     let env = env.into_iter().flatten().map(|env| pairs(env, "env"));
+    let cache_mode = cache_mode(workflow)?;
     Ok(WorkflowJob {
+        cache_mode: own.cache_mode.or(cache_mode),
         workflow: workflow.text("name")?,
         dispatch_inputs: dispatch_inputs(workflow.get("on"))?,
         env: env.collect::<Result<_, _>>()?,
@@ -172,10 +179,7 @@ fn own_parts(id: String, job: &Fields<'_>) -> Result<WorkflowJob, ManifestError>
         workflow: None,
         dispatch_inputs: Vec::new(),
         runs_on: Vec::new(),
-        name: match job.get("name") {
-            Some(name) => parse_string_token(name, VALUE, false, "name")?,
-            None => Token::new(TokenValue::String(id.clone())),
-        },
+        name: job_name(&id, job)?,
         id,
         condition: condition(job.get("if"))?,
         steps: steps(job.get("steps"))?,
@@ -187,7 +191,29 @@ fn own_parts(id: String, job: &Fields<'_>) -> Result<WorkflowJob, ManifestError>
         strategy: None,
         timeout_minutes: job.get("timeout-minutes").map(number).transpose()?,
         continue_on_error: job.get("continue-on-error").map(boolean).transpose()?,
+        cache_mode: cache_mode(job)?,
     })
+}
+
+/// The name of the job; without one it is called by its `id`.
+fn job_name(id: &str, job: &Fields<'_>) -> Result<Token, ManifestError> {
+    match job.get("name") {
+        Some(name) => parse_string_token(name, VALUE, false, "name"),
+        None => Ok(Token::new(TokenValue::String(id.to_owned()))),
+    }
+}
+
+/// The `cache-mode` in `fields`; an empty one is missing.
+fn cache_mode(fields: &Fields<'_>) -> Result<Option<String>, ManifestError> {
+    let mode = fields.text("cache-mode")?.filter(|mode| !mode.is_empty());
+    if let Some(mode) = &mode
+        && !CACHE_MODES.contains(&mode.as_str())
+    {
+        return Err(err(format!(
+            "cache-mode: '{mode}' is not read, write, write-only or none"
+        )));
+    }
+    Ok(mode)
 }
 
 /// The members of a mapping. A key that is written twice is refused; a
