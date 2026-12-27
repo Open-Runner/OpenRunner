@@ -167,7 +167,7 @@ impl<'q, S: Sender> Timeline<'q, S> {
             masker,
             dir: dir.to_path_buf(),
             job_id: job_id.to_owned(),
-            job_log: PagingLog::new(dir, job_id)?,
+            job_log: PagingLog::new(dir, job_id)?.live(queues.sender().reads_job_log()),
             clock,
             order: 0,
             expanded: false,
@@ -360,8 +360,7 @@ impl<'q, S: Sender> Timeline<'q, S> {
         self.append_diag(&masked, now);
         let written = step.log.write(&masked, now)?;
         self.queue_block(&step.record.id, written.block);
-        let job = self.job_log.write(&masked, now)?;
-        self.queue_block(&self.job_id, job.block);
+        self.write_job_log(&step.record.id, &masked, now)?;
         let number = i64::try_from(written.line).unwrap_or(i64::MAX);
         self.queues.queue_line(&step.record.id, &masked, number);
         Ok(written.line)
@@ -515,10 +514,24 @@ impl<'q, S: Sender> Timeline<'q, S> {
         let masked = self.masker.mask(&text);
         let now = (self.clock)();
         self.append_diag(&masked, now);
-        let written = self.job_log.write(&masked, now)?;
-        self.queue_block(&self.job_id, written.block);
-        let number = i64::try_from(written.line).unwrap_or(i64::MAX);
+        let line = self.write_job_log(&self.job_id.clone(), &masked, now)?;
+        let number = i64::try_from(line).unwrap_or(i64::MAX);
         self.queues.queue_line(&self.job_id, &masked, number);
+        Ok(line)
+    }
+
+    /// Writes a line of the record `record_id` to the job log; its number
+    /// there.
+    fn write_job_log(
+        &mut self,
+        record_id: &str,
+        masked: &str,
+        now: SystemTime,
+    ) -> Result<u64, LogError> {
+        let written = self.job_log.write(masked, now)?;
+        self.queue_block(&self.job_id, written.block);
+        let lines = written.line - 1..self.job_log.total_lines();
+        self.queues.sender().logged(record_id, lines);
         Ok(written.line)
     }
 

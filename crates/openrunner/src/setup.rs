@@ -1347,7 +1347,7 @@ type Failures = Vec<(LogLevel, String)>;
 /// A failure that a later try made good is a warning.
 fn level_of(error: &QueueError) -> LogLevel {
     match error {
-        QueueError::FeedRetried(_) => LogLevel::Warn,
+        QueueError::FeedRetried(_) | QueueError::Later(_) => LogLevel::Warn,
         _ => LogLevel::Error,
     }
 }

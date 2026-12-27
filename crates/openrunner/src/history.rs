@@ -11,6 +11,7 @@ use std::cell::{Cell, RefCell};
 use std::collections::BTreeMap;
 use std::fs::{self, OpenOptions};
 use std::io::{self, Write};
+use std::ops::Range;
 #[cfg(unix)]
 use std::os::unix::fs::OpenOptionsExt;
 use std::path::{Path, PathBuf};
@@ -24,7 +25,7 @@ use openrunner_protocol::run_service::AcquiredJob;
 use openrunner_protocol::timestamp::millisecond_utc;
 use openrunner_worker::cache::dir_size;
 use openrunner_worker::modes::remove_entry;
-use openrunner_worker::queue::{QueueError, Sender, Upload, UploadKind};
+use openrunner_worker::queue::{QueueError, Record, Sender, Upload, UploadKind};
 use serde::{Deserialize, Serialize};
 
 use crate::files::{self, FileError};
@@ -524,6 +525,18 @@ impl<S: Sender> Sender for Recorded<S> {
 
     fn failed(&self, error: &QueueError) {
         self.inner.failed(error);
+    }
+
+    fn reads_job_log(&self) -> bool {
+        self.inner.reads_job_log()
+    }
+
+    fn logged(&self, record_id: &str, lines: Range<u64>) {
+        self.inner.logged(record_id, lines);
+    }
+
+    fn recorded(&self, record: &Record) {
+        self.inner.recorded(record);
     }
 }
 

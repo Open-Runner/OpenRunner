@@ -11,6 +11,7 @@ pub mod event;
 pub mod feed;
 pub mod file_commands;
 pub mod format;
+pub mod gitea_report;
 mod line_pattern;
 pub mod log;
 pub mod mask;

@@ -16,10 +16,12 @@
 use std::cell::{Cell, RefCell};
 use std::collections::VecDeque;
 use std::io;
+use std::ops::Range;
 use std::pin::Pin;
 use std::time::{Duration, SystemTime};
 
 use openrunner_protocol::feed::FeedError;
+use openrunner_protocol::gitea::GiteaError;
 use openrunner_protocol::results::{ResultsError, Step, StepConclusion, StepStatus};
 use tokio::sync::Notify;
 
@@ -83,6 +85,14 @@ pub enum QueueError {
     FeedRetried(FeedError),
     #[error("a live feed message took longer than {0:?}")]
     FeedTimeout(Duration),
+    #[error(transparent)]
+    Gitea(Box<GiteaError>),
+    /// The server does not have the lines that it had, or takes none.
+    #[error("the server did not take the lines of the log")]
+    LogRefused,
+    /// A failure that is tried again.
+    #[error("{0}; it is tried again")]
+    Later(Box<QueueError>),
     #[error("step summary file size {size} exceeds soft size limit {limit}")]
     SummaryTooLarge { size: usize, limit: i64 },
 }
@@ -188,6 +198,19 @@ pub trait Sender {
 
     /// A failure the queue went past; it is only reported.
     fn failed(&self, error: &QueueError);
+
+    /// Whether this sender reads the job log from its block files, so that
+    /// each line has to be there at once.
+    fn reads_job_log(&self) -> bool {
+        false
+    }
+
+    /// The job log has these `lines` now, counted from 0; they belong to the
+    /// record `record_id`.
+    fn logged(&self, _record_id: &str, _lines: Range<u64>) {}
+
+    /// `record` changed.
+    fn recorded(&self, _record: &Record) {}
 }
 
 /// The live line queue, the log block queue and the timeline record queue
@@ -242,6 +265,7 @@ impl<S: Sender> Queues<S> {
 
     /// Queues a record update on the job timeline.
     pub fn queue_record(&self, record: Record) {
+        self.sender.recorded(&record);
         self.records.borrow_mut().push_back(record);
     }
 
