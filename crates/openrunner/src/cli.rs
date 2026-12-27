@@ -126,6 +126,9 @@ Config Options:
  --disableupdate        Disable self-hosted runner automatic update to the latest released version
  --ephemeral            Configure the runner to only take one job and then let the service un-configure the runner after the job finishes (default false)
  --registration string  Name of the registration directory (default: the runner name; for remove, the only registration)
+ --server-type string   Kind of server to register on: github or gitea (default github). On gitea, --labels replaces the default labels
+ --ca-file string       PEM file with the certificate authority of a Gitea server
+ --allow-http           Permit a Gitea server without https. Its tokens, secrets and logs are then not encrypted on the way
 
 Update Options:
  --check                Check whether a newer release exists without changing files
@@ -140,6 +143,8 @@ Examples:
   openrunner configure --unattended --url <url> --token <token> --replace [--name <name>]
  Configure a runner non-interactively with three extra labels:
   openrunner configure --unattended --url <url> --token <token> --labels L1,L2,L3
+ Configure a runner of a Gitea server:
+  openrunner configure --unattended --server-type gitea --url <url> --token <token>
  Change a setting for every registration, or for one of them:
   openrunner set <setting> <value>
   openrunner set <setting> <value> --registration <name>

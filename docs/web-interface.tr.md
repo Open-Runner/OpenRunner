@@ -113,13 +113,13 @@ web_url = "https://runner.example.com"
 
 Arayüzün dili tarayıcınıza, teması sisteminize göre seçilir. İkisini de menüden değiştirebilirsiniz.
 
-| Sayfa        | Yapabilecekleriniz                                                                                                                                                              |
-|--------------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **Durum**    | Her kaydın GitHub bağlantısını ve son işleri görürsünüz. Sorunlu kayıtlar en üsttedir                                                                                           |
-| **İşler**    | İşleri duruma, repoya ve kayda göre filtrelersiniz. Bir işin adımlarını, log'larını ve özetlerini açar, çalışan adımı canlı izler veya işi iptal edersiniz                      |
-| **Kayıtlar** | Repository, organization veya enterprise ekler ya da silersiniz; sunucuyu bir [GitHub App](github-app.tr.md)'e bağlarsınız                                                      |
-| **Ayarlar**  | `config.toml` ayarlarını değiştirirsiniz. Sayfa, yeniden başlatmayı veya sonraki komutu bekleyen ayarları belirtir ve bir environment variable'ın belirlediği ayarları kilitler |
-| **Sistem**   | Sürümü ve makineyi görür, yeni sürümü yükler veya servisi yeniden başlatırsınız                                                                                                 |
+| Sayfa        | Yapabilecekleriniz                                                                                                                                                                              |
+|--------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Durum**    | Her kaydın kendi sunucusuyla bağlantısını ve son işleri görürsünüz. Sorunlu kayıtlar en üsttedir                                                                                                |
+| **İşler**    | İşleri duruma, repoya ve kayda göre filtrelersiniz. Bir işin adımlarını, log'larını ve özetlerini açar, çalışan adımı canlı izler veya işi iptal edersiniz                                      |
+| **Kayıtlar** | GitHub'da veya `https` kullanan bir [Gitea sunucusunda](gitea.tr.md) repository, organization veya enterprise ekler ya da silersiniz; sunucuyu bir [GitHub App](github-app.tr.md)'e bağlarsınız |
+| **Ayarlar**  | `config.toml` ayarlarını değiştirirsiniz. Sayfa, yeniden başlatmayı veya sonraki komutu bekleyen ayarları belirtir ve bir environment variable'ın belirlediği ayarları kilitler                 |
+| **Sistem**   | Sürümü ve makineyi görür, yeni sürümü yükler veya servisi yeniden başlatırsınız                                                                                                                 |
 
 - **Oturum**: Oturum, son kullanımdan 7 gün sonra kapanır. Servis yeniden başlayınca da kapanır.
 - **Başlıyor**: Servis açıldıktan sonra temizlik yaparken kayıtlar "başlıyor" durumunda görünür. Temizlik bitene kadar iş alınmaz. Ayrıntılar: [Açılışta Crash Cleanup](observability-and-maintenance.tr.md#aclsta-crash-cleanup).

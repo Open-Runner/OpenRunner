@@ -8,6 +8,8 @@ OpenRunner controls whether jobs execute directly on the host or inside Docker c
 - **`host`**: Forces all jobs to execute directly on the host and forbids Docker container execution. Jobs defining `container:` or `services:` fail in the step `Initialize containers`, and Docker/Dockerfile actions fail with an explicit error.
 - **`container`**: Always runs jobs inside a Docker container on Linux (`x64`/`arm64`) or macOS (`arm64`). If a job omits `container:`, OpenRunner launches `default_image` (by default the `full` [job image](job-images.md)) and mounts work, workspace, temp, actions, tool cache, and externals directories into the container.
 
+For a registration on a Gitea server, the label of the job decides where it runs, and the mode limits the labels. See [Labels](gitea.md#labels).
+
 ## Decision Matrix
 
 | Job Definition                               | `execution_mode = "auto"`                                                   | `execution_mode = "host"`                                                                                                        | `execution_mode = "container"`               |

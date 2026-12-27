@@ -35,6 +35,14 @@ openrunner configure --unattended --url https://github.com/<org>/<repo> --token 
 | `--ephemeral`          | Flag   | Runner'ı tek job çalıştırıp ardından kendini kaldıracak biçimde yapılandırır                                              |
 | `--registration <ad>`  | String | `<data_dir>/registrations/` altındaki kayıt dizini adı (varsayılan: runner adı); `.` ile başlayamaz                       |
 
+Aşağıdaki seçenekler Gitea sunucusundaki kayıtlar içindir. Bu kayıtlarda `--labels` varsayılan label'ların yerine geçer. Ayrıntılar [Gitea Actions](gitea.tr.md) sayfasındadır.
+
+| Seçenek               | Tür    | Açıklama                                                                                             |
+|-----------------------|--------|------------------------------------------------------------------------------------------------------|
+| `--server-type <tür>` | String | `github` (varsayılan) veya `gitea`                                                                   |
+| `--ca-file <yol>`     | Path   | Gitea sunucusunun sertifika otoritesini içeren PEM dosyası                                           |
+| `--allow-http`        | Flag   | `http` ile başlayan adrese izin verir; token'lar, secret'lar ve log'lar bu durumda yolda şifrelenmez |
+
 ### Script Uyumluluğu Seçenekleri
 
 Resmi runner için yazılmış otomasyon script'lerinin hata vermemesi için `configure` komutu aşağıdaki seçenekleri sessizce kabul eder; OpenRunner servis kurulumunu değiştirmez:
@@ -63,6 +71,8 @@ openrunner remove --token <token> --registration <ad>
 | `--pat <token>`       | String | Removal token almak için personal access token                   |
 | `--local`             | Flag   | GitHub API çağrısı yapmadan yalnız yerel kayıt dosyalarını siler |
 | `--registration <ad>` | String | Kayıt dizini adı (yalnız tek kayıt varsa isteğe bağlıdır)        |
+
+Gitea sunucusundaki kayıt `--pat` veya `--local` ile silinir, `--token` orada çalışmaz. Ayrıntılar [Kaydı Silme ve Değiştirme](gitea.tr.md#kayd-silme-ve-degistirme) bölümündedir.
 
 ## `openrunner run`
 
@@ -118,7 +128,7 @@ Bu komuta yalnızca beklemek istemediğinizde ihtiyacınız olur. Servis, deği�
 
 ## `openrunner list`
 
-`<data_dir>/registrations/` altındaki kayıtları listeler. Her kaydın adını, GitHub adresini ve çalışma modunu (`auto`, `host` veya `container`) gösterir. Komutun seçeneği yoktur. Servis kapalıyken de çalışır ve kimlik bilgisi dosyalarını açmaz.
+`<data_dir>/registrations/` altındaki kayıtları listeler. Her kaydın adını, GitHub veya Gitea adresini ve çalışma modunu (`auto`, `host` veya `container`) gösterir. Komutun seçeneği yoktur. Servis kapalıyken de çalışır ve kimlik bilgisi dosyalarını açmaz.
 
 ```sh
 sudo -u openrunner openrunner list
@@ -148,15 +158,15 @@ sudo -u openrunner openrunner doctor
 
 Her denetim bir satır yazar. Satır `ok`, `warning`, `error` veya `skipped` ile başlar ve nedeni gösterir. En az bir satır `error` ise çıkış kodu `1`, diğer durumlarda `0` olur.
 
-| Denetim          | Neye bakar                                                                                                                                                                                                             |
-|------------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `config file`    | Ayarlar geçerlidir ve servis bu ayarlarla başlayabilir. Ayarlar okunamazsa diğer denetimler atlanır.                                                                                                                   |
-| `data directory` | Kullanıcı `data_dir` dizinini listeleyebilir ve içinde dosya oluşturabilir.                                                                                                                                            |
-| `service`        | Çalışan bir servis yanıt verir. Servis kapalıysa sonuç `warning` olur.                                                                                                                                                 |
-| `docker`         | Docker engine yanıt verir ve sürümü yeterlidir. Sorun varsa sonuç, `container` modunu kullanan bir kayıt olduğunda `error`, `auto` modunda `warning` olur. `host` modunda, macOS'ta ve Windows'ta bu denetim atlanır.  |
-| `selinux`        | `bin_link` ile gösterilen binary'nin tipi `bin_t` olur. SELinux enforcing değilse bu denetim atlanır.                                                                                                                  |
-| `connection`     | GitHub, job'ların kullandığı her adreste yanıt verir. Yanıt GitHub'dan değil, örneğin bir proxy'den gelirse sonuç `error` olur.                                                                                        |
-| `registration`   | GitHub her kaydın kimlik bilgilerini kabul eder. Komut bir access token ister, bu token'ı göstermez ve saklamaz. GitHub'da silinmiş kayıt `error`, yarıda kalan bir `configure` komutundan kalan dizin `warning` olur. |
+| Denetim          | Neye bakar                                                                                                                                                                                                                                               |
+|------------------|----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| `config file`    | Ayarlar geçerlidir ve servis bu ayarlarla başlayabilir. Ayarlar okunamazsa diğer denetimler atlanır.                                                                                                                                                     |
+| `data directory` | Kullanıcı `data_dir` dizinini listeleyebilir ve içinde dosya oluşturabilir.                                                                                                                                                                              |
+| `service`        | Çalışan bir servis yanıt verir. Servis kapalıysa sonuç `warning` olur.                                                                                                                                                                                   |
+| `docker`         | Docker engine yanıt verir ve sürümü yeterlidir. Sorun varsa sonuç, `container` modunu kullanan bir kayıt olduğunda `error`, `auto` modunda `warning` olur. `host` modunda, macOS'ta ve Windows'ta bu denetim atlanır.                                    |
+| `selinux`        | `bin_link` ile gösterilen binary'nin tipi `bin_t` olur. SELinux enforcing değilse bu denetim atlanır.                                                                                                                                                    |
+| `connection`     | GitHub, job'ların kullandığı her adreste yanıt verir. Yanıt GitHub'dan değil, örneğin bir proxy'den gelirse sonuç `error` olur. Bütün kayıtlar Gitea'daysa hata yalnızca `warning` olur.                                                                 |
+| `registration`   | GitHub veya Gitea sunucusu her kaydın kimlik bilgilerini kabul eder. Komut GitHub için bir access token ister, bu token'ı göstermez ve saklamaz. Sunucusunda silinmiş kayıt `error`, yarıda kalan bir `configure` komutundan kalan dizin `warning` olur. |
 
 İstekler, komutu çalıştırdığınız ortamın proxy değişkenlerini ve sertifikalarını kullanır. Proxy yalnızca servis için tanımlıysa aynı değişkenleri komut için de tanımlayın.
 
