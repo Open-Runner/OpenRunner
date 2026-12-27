@@ -158,6 +158,7 @@ impl Bench {
             "job": "build",
             "repository": "example-user/example-repo",
             "run_id": "7",
+            "token": "fake-context-token",
             "gitea_runtime_token": service_token(),
         });
         let address = self.tls.url("").trim_end_matches('/').to_owned();
@@ -455,6 +456,31 @@ async fn a_shutdown_cuts_off_the_steps_that_take_too_long() {
     let job = STOPPED.replace("echo afterwards", "exec sleep 60");
     tokio::join!(bench.run(&job), end);
     assert_eq!(bench.server.results().0, "CANCELLED");
+}
+
+/// The name and the errors of a job are shown outside its log too.
+#[tokio::test(flavor = "current_thread")]
+async fn no_secret_leaves_with_the_name_or_the_errors_of_a_job() {
+    let mut bench = Bench::new().await;
+    let dir = bench.root.path().join("history");
+    bench.settings.history = History::new(dir.clone(), Limits::default(), true);
+    let hostile = format!(
+        "name: x-${{{{ secrets.KEY }}}}-${{{{ github.token }}}}
+timeout-minutes: ${{{{ format('{{0}}', '{SECRET}') }}}}
+steps:
+  - run: echo ran"
+    );
+    bench.run(&hostile).await;
+    assert_eq!(bench.server.results().0, "FAILURE");
+    let job = entries(&dir).unwrap().remove(0).join("job.json");
+    let kept = fs::read_to_string(job).unwrap();
+    let log = bench.server.with(|reported| reported.log.join("\n"));
+    assert!(kept.contains("***"), "{kept}");
+    for secret in [SECRET, "fake-context-token"] {
+        assert!(!kept.contains(secret), "{kept}");
+        assert!(!log.contains(secret), "{log}");
+        assert!(!bench.lines.has(secret));
+    }
 }
 
 /// The stage after the job belongs to the step of the action, and the server

@@ -308,7 +308,9 @@ async fn report<O: Output>(
             }
             Err(refusal) => refusal,
         };
-        write_refusal(inputs, given, names, place, refusal.reason.as_deref()).await
+        let errors = write_refusal(inputs, given, names, place, refusal.reason.as_deref());
+        ran.borrow_mut().job_errors = errors.await?;
+        Ok(())
     };
     let written = tokio::select! {
         biased;
@@ -338,8 +340,7 @@ async fn report<O: Output>(
             .push((LogLevel::Error, error.to_string()));
     }
     if let Some(recorder) = recorder {
-        let refused = ready.err().and_then(|refusal| refusal.reason);
-        recorder.set_errors(ran.job_errors.into_iter().chain(refused).collect());
+        recorder.set_errors(ran.job_errors);
     }
     failures.append(&mut noted.borrow_mut());
     Ended {
@@ -400,15 +401,16 @@ async fn watch_over(
 }
 
 /// Writes the log of a job that does not start: its reason, or nothing.
+/// Returns the errors in it, without the secrets of the task.
 async fn write_refusal<O>(
     inputs: &JobInputs<O>,
     given: &GivenTask,
     names: &JobNames,
     (queues, dir): (&Queues<Recorded<GiteaSender>>, &Path),
     reason: Option<&str>,
-) -> Result<(), SetupError> {
+) -> Result<Vec<String>, SetupError> {
     let Some(reason) = reason else {
-        return Ok(());
+        return Ok(Vec::new());
     };
     let settings = &inputs.settings;
     let secrets = given.task.secrets.values().map(Secret::expose);
@@ -421,8 +423,8 @@ async fn write_refusal<O>(
         timeline.job_error(reason)?;
         timeline.end()
     });
-    written.await?;
-    Ok(())
+    let annotations = written.await?.job_annotations.into_iter();
+    Ok(annotations.map(|annotation| annotation.message).collect())
 }
 
 /// The conclusion of a job that ran as far as `ran`. A stop that came after
