@@ -10,6 +10,7 @@ use openrunner_protocol::github::Secret;
 use openrunner_protocol::job_message::JobBody;
 use openrunner_protocol::launch::{ActionDownloadInfo, ActionReference};
 use openrunner_worker::archive::{ArchiveError, DEFAULT_MAX_EXTRACT_BYTES, extract_tar_gz};
+use openrunner_worker::artifact_gate;
 use openrunner_worker::blocking::off_thread;
 use openrunner_worker::cache::{ActionCacheKey, CacheLease, KnownArchive};
 use reqwest::Url;
@@ -277,6 +278,9 @@ async fn store(
     let unpacked = off_thread(move || {
         let (archive, unpacked) = (&staging.archive, &staging.unpacked);
         let comment = extract_tar_gz(archive, unpacked, has_top, DEFAULT_MAX_EXTRACT_BYTES)?;
+        // Only these jobs use the entry, so the actions of others stay as
+        // they are.
+        artifact_gate::open(unpacked)?;
         Ok::<_, ArchiveError>((staging, comment))
     });
     let (staging, comment) = unpacked.await.map_err(|error| error.to_string())?;
@@ -306,6 +310,8 @@ fn commit_of(reference: &ActionReference, comment: Option<String>) -> Result<Str
 }
 
 /// The name of the action in the cache, which the jobs of every server share.
+/// It needs another start when [`artifact_gate`] changes, because an entry is
+/// opened only once.
 fn cache_name(server: &Url, reference: &ActionReference) -> String {
     let server = server_directory(server.as_str());
     format!("gitea.{}/{}", &server[1..], reference.name_with_owner)

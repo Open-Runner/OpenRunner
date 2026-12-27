@@ -162,6 +162,25 @@ async fn an_action_is_cached_under_the_name_of_its_server() {
     assert_eq!(fixture.cached("a/b", ONE), None);
 }
 
+/// The manifest of an action in a directory can name a script outside it.
+#[tokio::test(flavor = "current_thread")]
+async fn the_artifact_client_of_an_action_works_with_the_server() {
+    let gate = "x.endsWith('.GHE.COM')||x.endsWith('.LOCALHOST')||throw GHESNotSupportedError";
+    let files = [
+        (
+            "top/merge/action.yml",
+            "runs: {using: node24, main: ../dist/index.js}",
+        ),
+        ("top/dist/index.js", gate),
+    ];
+    let (own, mut fixture) = one().await;
+    serve(&own, "v1", archive(Some(ONE), &files), "\"e\"").await;
+    let info = fixture.resolve(None, "v1").await.unwrap();
+    let dir = fixture.cached(&info.resolved_name_with_owner, ONE).unwrap();
+    let script = std::fs::read_to_string(dir.join("dist/index.js")).unwrap();
+    assert_eq!(script, gate.replace(".LOCALHOST", ""));
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn an_unchanged_archive_is_not_sent_again() {
     let (own, mut fixture) = one().await;
