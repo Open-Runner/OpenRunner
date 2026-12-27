@@ -144,9 +144,12 @@ class Server:
         base = self.base
         new = ["openssl", "req", "-newkey", "rsa:2048", "-nodes"]
         run(*new, "-x509", "-days", "2", "-keyout", f"{base}/ca.key", "-out", str(self.authority),
-            "-subj", "/CN=example test authority", "-addext", "basicConstraints=critical,CA:TRUE")  # fmt: skip
+            "-subj", "/CN=example test authority", "-addext", "basicConstraints=critical,CA:TRUE",
+            "-addext", "keyUsage=critical,keyCertSign")  # fmt: skip
         run(*new, "-keyout", f"{base}/leaf.key", "-out", f"{base}/leaf.csr", "-subj", "/CN=localhost")
-        (base / "names").write_text("subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\n")
+        (base / "names").write_text(
+            "subjectAltName=DNS:localhost\nextendedKeyUsage=serverAuth\nauthorityKeyIdentifier=keyid\n"
+        )
         run("openssl", "x509", "-req", "-in", f"{base}/leaf.csr", "-CA", str(self.authority), "-CAkey",
             f"{base}/ca.key", "-CAcreateserial", "-days", "2", "-extfile", f"{base}/names",
             "-out", f"{base}/leaf.pem")  # fmt: skip
