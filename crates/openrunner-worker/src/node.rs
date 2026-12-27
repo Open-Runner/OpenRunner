@@ -321,23 +321,39 @@ pub enum NodeError {
     },
     #[error("I/O error preparing Node.js runtime: {0}")]
     Io(#[from] io::Error),
+    #[error("The operation was canceled.")]
+    Canceled,
+}
+
+/// What every download of a runtime needs.
+struct Downloads<'a, 'c> {
+    client: &'a Client,
+    pause: fn(Duration) -> Duration,
+    cancel: &'a mut Cancel<'c>,
 }
 
 /// Ensures `{externals_dir}/{spec.dir_name}` holds the runtime of `spec` and
 /// returns the host path of its program. Another version there is replaced.
+/// `cancel` ends a download, and the wait for one of another job.
 ///
 /// # Errors
 ///
-/// Fails on HTTP download errors, SHA-256 mismatch, archive extraction errors, or a missing program.
+/// Fails on HTTP download errors, SHA-256 mismatch, archive extraction errors, a missing program, or
+/// when `cancel` fired before the runtime was there.
 pub async fn ensure_node(
     externals_dir: &Path,
     spec: &NodeBundleSpec,
     client: &Client,
     locks: &NodeLocks,
     pause: fn(Duration) -> Duration,
+    cancel: &mut Cancel<'_>,
 ) -> Result<PathBuf, NodeError> {
     let guard = locks.lock_for(spec.dir_name).await;
-    let _locked = guard.lock().await;
+    let _locked = tokio::select! {
+        biased;
+        locked = guard.lock() => locked,
+        () = cancel.wait() => return Err(NodeError::Canceled),
+    };
     let target = externals_dir.join(spec.dir_name);
     let bin = spec.program(&target);
     if spec.is_installed(&target) {
@@ -351,10 +367,14 @@ pub async fn ensure_node(
     let apk_path = tmp_root.join(format!("{}-{id}.apk", spec.dir_name));
     let staging = tmp_root.join(format!("{}-{id}", spec.dir_name));
 
-    let res = install_from_archive(
-        spec,
+    let mut downloads = Downloads {
         client,
         pause,
+        cancel,
+    };
+    let res = install_from_archive(
+        spec,
+        &mut downloads,
         (&archive_path, &apk_path),
         &staging,
         &target,
@@ -369,8 +389,7 @@ pub async fn ensure_node(
 
 async fn install_from_archive(
     spec: &NodeBundleSpec,
-    client: &Client,
-    pause: fn(Duration) -> Duration,
+    downloads: &mut Downloads<'_, '_>,
     (archive_path, apk_path): (&Path, &Path),
     staging: &Path,
     target: &Path,
@@ -383,13 +402,13 @@ async fn install_from_archive(
     };
     if let Some(lib) = spec.import_lib {
         let program = spec.program(staging);
-        install_program(main, lib, client, pause, &program, staging).await?;
+        install_program(main, lib, downloads, &program, staging).await?;
     } else {
-        main.download(client, pause, archive_path).await?;
+        main.download(downloads, archive_path).await?;
         unpack(spec, archive_path, staging).await?;
     }
     if let Some(extra) = spec.extra_lib {
-        install_extra_shared_lib(spec.dir_name, &extra, client, pause, apk_path, staging).await?;
+        install_extra_shared_lib(spec.dir_name, &extra, downloads, apk_path, staging).await?;
     }
     fs::write(staging.join(MARKER), spec.marker())?;
     replace_dir(staging, target)?;
@@ -400,19 +419,18 @@ async fn install_from_archive(
 async fn install_program(
     main: Pinned<'_>,
     lib: ImportLib,
-    client: &Client,
-    pause: fn(Duration) -> Duration,
+    downloads: &mut Downloads<'_, '_>,
     program: &Path,
     staging: &Path,
 ) -> Result<(), NodeError> {
     create_dir_0755(&staging.join("bin"))?;
-    main.download(client, pause, program).await?;
+    main.download(downloads, program).await?;
     let lib = Pinned {
         url: lib.url,
         sha256: lib.sha256,
         ..main
     };
-    lib.download(client, pause, &staging.join(IMPORT_LIB)).await
+    lib.download(downloads, &staging.join(IMPORT_LIB)).await
 }
 
 /// One file of a runtime.
@@ -427,20 +445,24 @@ impl Pinned<'_> {
     /// Downloads the file to `dest` and refuses one with another SHA-256.
     async fn download(
         &self,
-        client: &Client,
-        pause: fn(Duration) -> Duration,
+        downloads: &mut Downloads<'_, '_>,
         dest: &Path,
     ) -> Result<(), NodeError> {
         let auth = DownloadAuth {
             token: None,
             use_bearer_for_codeload: false,
         };
-        download_tarball(client, self.url, auth, dest, self.max_bytes, pause)
-            .await
-            .map_err(|source| NodeError::Download {
-                url: self.url.to_owned(),
-                source,
-            })?;
+        let (client, pause) = (downloads.client, downloads.pause);
+        let download = download_tarball(client, self.url, auth, dest, self.max_bytes, pause);
+        let downloaded = tokio::select! {
+            biased;
+            () = downloads.cancel.wait() => return Err(NodeError::Canceled),
+            downloaded = download => downloaded,
+        };
+        downloaded.map_err(|source| NodeError::Download {
+            url: self.url.to_owned(),
+            source,
+        })?;
         let file = dest.to_path_buf();
         let actual = off_thread(move || sha256_file(&file)).await?;
         if actual.eq_ignore_ascii_case(self.sha256) {
@@ -482,8 +504,7 @@ async fn unpack(
 async fn install_extra_shared_lib(
     dir_name: &str,
     extra: &ExtraSharedLib,
-    client: &Client,
-    pause: fn(Duration) -> Duration,
+    downloads: &mut Downloads<'_, '_>,
     apk_path: &Path,
     staging: &Path,
 ) -> Result<(), NodeError> {
@@ -493,7 +514,7 @@ async fn install_extra_shared_lib(
         sha256: extra.sha256,
         max_bytes: MAX_EXTRA_LIB_ARCHIVE_BYTES,
     };
-    apk.download(client, pause, apk_path).await?;
+    apk.download(downloads, apk_path).await?;
     extract_apk_member(apk_path, staging, extra, dir_name)
 }
 

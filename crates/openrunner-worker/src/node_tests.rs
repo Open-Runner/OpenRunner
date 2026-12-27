@@ -14,6 +14,68 @@ use wiremock::{Mock, ResponseTemplate};
 use super::*;
 use crate::archive::sha256_file;
 
+/// [`super::ensure_node`] in a job that nobody cancels.
+async fn ensure_node(
+    externals: &Path,
+    spec: &NodeBundleSpec,
+    client: &Client,
+    locks: &NodeLocks,
+    pause: fn(Duration) -> Duration,
+) -> Result<PathBuf, NodeError> {
+    let mut never = std::pin::pin!(std::future::pending());
+    let mut cancel = Cancel::new(never.as_mut());
+    super::ensure_node(externals, spec, client, locks, pause, &mut cancel).await
+}
+
+/// A cancel ends the download itself, and also the wait of a second job for it.
+#[tokio::test(flavor = "current_thread")]
+async fn a_cancel_ends_a_download_that_does_not() {
+    let work = tempdir().unwrap();
+    let tls = TlsMock::start().await;
+    let stalled = ResponseTemplate::new(200).set_delay(Duration::from_secs(600));
+    Mock::given(method("GET"))
+        .respond_with(stalled)
+        .mount(tls.server())
+        .await;
+    let spec = NodeBundleSpec {
+        url: Box::leak(tls.url("/node.tar.gz").into_boxed_str()),
+        extra_lib: None,
+        ..*bundle_spec(NodeArch::Arm64, ContainerLibc::Glibc)
+    };
+    let client = build_tls_client(&tls);
+    let externals = work.path().join("externals");
+    let locks = NodeLocks::default();
+    let asked = async {
+        while tls.server().received_requests().await.unwrap().is_empty() {
+            tokio::time::sleep(Duration::from_millis(5)).await;
+        }
+    };
+    let (told, _) = tokio::sync::watch::channel(false);
+    let install = || async {
+        let mut heard = told.subscribe();
+        let mut signal = std::pin::pin!(async move {
+            heard.wait_for(|told| *told).await.unwrap();
+        });
+        let mut cancel = Cancel::new(signal.as_mut());
+        let pause = |_| Duration::ZERO;
+        super::ensure_node(&externals, &spec, &client, &locks, pause, &mut cancel).await
+    };
+    let stop = async {
+        asked.await;
+        told.send_replace(true);
+    };
+    let both = async { tokio::join!(install(), install(), stop) };
+
+    let ended = tokio::time::timeout(Duration::from_secs(20), both).await;
+    let (first, second, ()) = ended.expect("the cancel did not end the download");
+    for result in [first, second] {
+        assert!(matches!(result, Err(NodeError::Canceled)), "{result:?}");
+    }
+    assert!(!externals.join("node24").exists());
+    let left = fs::read_dir(externals.join(".tmp")).unwrap().count();
+    assert_eq!(left, 0, "a file is left");
+}
+
 fn make_node_tarball(dir: &Path, top_dir: Option<&str>, content: &[u8]) -> (Vec<u8>, String) {
     let tar_path = dir.join("node.tar.gz");
     let Ok(file) = File::create(&tar_path) else {

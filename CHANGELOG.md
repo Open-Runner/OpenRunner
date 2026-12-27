@@ -10,6 +10,9 @@
 ### Changed
 - The **Settings** page of the web interface shows `cache_server` as a list: on, off, or the default, which is on only for registrations on Gitea and Forgejo. While the setting is not in `config.toml`, the MCP tool `get_settings` gives `null` for it instead of `false`.
 
+### Fixed
+- A canceled job and a stop of the service no longer wait until the download of Node.js ends. Only the first JavaScript action on a machine downloads it, and on a slow connection the job went on for minutes after the cancel. The time limit of the step now ends the download too.
+
 ## [1.6.1] - 2026-12-26
 
 ### Added

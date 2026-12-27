@@ -30,7 +30,7 @@ use openrunner_worker::file_commands::{
 };
 use openrunner_worker::mask;
 use openrunner_worker::matcher::{IssueMatchersConfig, MatchContext, MatcherSet};
-use openrunner_worker::node::{self, NodeArch, NodeLocks};
+use openrunner_worker::node::{self, NodeArch, NodeError, NodeLocks};
 use openrunner_worker::output::file_text;
 use openrunner_worker::process::{self, Cancel, Command, Ended, Stream, Waits};
 use openrunner_worker::script::{self as text, Exec, Shell};
@@ -160,7 +160,7 @@ async fn run_hook_inner(
     }
     write_event(host.directories, contexts)?;
     job.command_state.set_echo(contexts.step_debug());
-    let shell = resolve_hook_shell(host, &job.prepend_path, script_path).await?;
+    let shell = resolve_hook_shell(host, &job.prepend_path, script_path, cancel).await?;
     log.output(&format!("##[group]Run '{script_path}'"));
     log.output(&format!(
         "shell: {} {}",
@@ -280,6 +280,7 @@ async fn resolve_hook_shell(
     host: &HookHost<'_>,
     prepend_path: &[String],
     script_path: &str,
+    cancel: &mut Cancel<'_>,
 ) -> Result<HookShell, Outcome> {
     let host_path = lookup_env(host.env, EnvNames::HOST.path());
     let effective = prepended(prepend_path, host_path.as_deref()).or(host_path);
@@ -296,7 +297,7 @@ async fn resolve_hook_shell(
                 is_node: false,
             })
         }
-        Some("js") => resolve_js_hook(host).await,
+        Some("js") => resolve_js_hook(host, cancel).await,
         _ => Err(error(&format!(
             "{script_path} is not a valid path to a script. Make sure it ends in '.sh', '.ps1' or '.js'."
         ))),
@@ -304,7 +305,10 @@ async fn resolve_hook_shell(
 }
 
 /// The Node.js runtime of this machine, downloaded first when it is missing.
-async fn resolve_js_hook(host: &HookHost<'_>) -> Result<HookShell, Outcome> {
+async fn resolve_js_hook(
+    host: &HookHost<'_>,
+    cancel: &mut Cancel<'_>,
+) -> Result<HookShell, Outcome> {
     let spec = NodeArch::host()
         .and_then(|arch| node::host_bundle_spec(arch, node::host_libc()))
         .map_err(|failure| error(&failure))?;
@@ -314,15 +318,24 @@ async fn resolve_js_hook(host: &HookHost<'_>) -> Result<HookShell, Outcome> {
         host.http_client,
         host.node_locks,
         host.pause,
+        cancel,
     )
     .await
-    .map_err(|failure| error(&failure))?;
+    .map_err(|failure| no_runtime(&failure))?;
     Ok(HookShell {
         program: program.to_string_lossy().into_owned(),
         details_format: "{0}",
         exec_format: "{0}",
         is_node: true,
     })
+}
+
+/// How a step ends that did not get its Node.js runtime.
+pub(crate) fn no_runtime(failure: &NodeError) -> Outcome {
+    match failure {
+        NodeError::Canceled => Outcome::Canceled,
+        failure => error(failure),
+    }
 }
 
 fn resolve_sh_hook(host: &HookHost<'_>, path_ref: Option<&str>) -> Result<HookShell, Outcome> {

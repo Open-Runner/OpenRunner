@@ -2492,6 +2492,45 @@ async fn run_hook_js_gets_the_runtime_like_an_action_does() {
     assert_eq!(fs::read(&node).unwrap(), before);
 }
 
+/// The step says that it was canceled, not that the download failed.
+#[tokio::test]
+async fn a_canceled_hook_does_not_wait_for_its_runtime() {
+    let fixture = fixture();
+    let body = body(|_| {});
+    let mut contexts = fixture.contexts(&body);
+    let mut job_state = job(&body);
+    let root = fixture.directories.work.parent().unwrap().to_path_buf();
+    let js_hook = root.join("hook.js");
+    fs::write(&js_hook, "echo ran\n").unwrap();
+    let env = vec![("PATH".to_owned(), shell_path())];
+    let host = HookHost {
+        directories: &fixture.directories,
+        cwd: &root.to_string_lossy(),
+        env: &env,
+        waits: WAITS,
+        node_locks: &NodeLocks::default(),
+        http_client: &offline_client(),
+        pause: |_| Duration::ZERO,
+    };
+    let spec = HookSpec {
+        stage: HookStage::Pre,
+        path: &js_hook.to_string_lossy(),
+        step_id: "88888888-8888-8888-8888-888888888888",
+    };
+    let fired = pin!(async {});
+    let mut cancel = Cancel::new(fired);
+    let mut sink = DebugLines::default();
+    let ran = run_hook(
+        &host,
+        &mut job_state,
+        spec,
+        &mut contexts,
+        &mut cancel,
+        &mut sink,
+    );
+    assert_eq!(ran.await.outcome, Outcome::Canceled, "{:?}", sink.lines);
+}
+
 #[tokio::test]
 async fn run_hook_failing_script_still_processes_env_file() {
     let fixture = fixture();

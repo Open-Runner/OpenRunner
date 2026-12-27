@@ -25,7 +25,7 @@ use crate::job::Stop;
 use crate::own_server::trust_own_server;
 use crate::script::{
     ContainerExecSpec, FileRunner, Host as ScriptHost, Job as ScriptJob, Outcome, Ran as ScriptRan,
-    Sink as ScriptSink, env_context, error, github_text, id_token, initialize_files,
+    Sink as ScriptSink, env_context, error, github_text, id_token, initialize_files, no_runtime,
     orchestration_id, run_container_command, set, system_connection, warn_of_long_value,
     write_event,
 };
@@ -608,11 +608,12 @@ async fn execute_node_stage(
         host.http_client,
         host.node_locks,
         host.pause,
+        cancel,
     )
     .await
     {
         Ok(path) => path,
-        Err(err) => return Outcome::Error(err.to_string()),
+        Err(err) => return no_runtime(&err),
     };
 
     let programs = (node_bin.as_path(), host_script.as_path());
