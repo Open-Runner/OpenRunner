@@ -127,17 +127,15 @@ impl Served {
         self.registration.as_ref().ok()?.url()
     }
 
-    /// The kind of server it is on. One that cannot be read is told by its
-    /// files.
+    /// The kind of server it is on. One that cannot be read is told by the
+    /// name of its file, which Gitea and Forgejo share.
     #[must_use]
     pub fn server(&self) -> ServerKind {
-        let is_on_gitea = if let Ok(registration) = &self.registration {
-            registration.on_github().is_none()
-        } else {
-            let dir = self.store.dir();
-            dir.is_some_and(|dir| matches!(gitea_registration::is_in(dir), Ok(true)))
-        };
-        if is_on_gitea {
+        if let Ok(registration) = &self.registration {
+            return registration.server();
+        }
+        let dir = self.store.dir();
+        if dir.is_some_and(|dir| matches!(gitea_registration::is_in(dir), Ok(true))) {
             ServerKind::Gitea
         } else {
             ServerKind::GitHub

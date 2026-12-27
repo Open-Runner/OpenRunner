@@ -530,6 +530,34 @@ async fn a_failed_addition_on_gitea_tells_why_and_leaves_nothing() {
     }
 }
 
+#[tokio::test(flavor = "current_thread")]
+async fn a_runner_that_was_made_on_forgejo_is_added() {
+    let tls = on_gitea::forgejo().await;
+    on_gitea::declares(&tls).await;
+    let machine = Machine::new(&tls, "");
+    let kind = json!({ "server_type": "forgejo", "registration": "f", "uuid": "example-uuid" });
+    let started = machine.operations.add(gitea_addition(&tls, &kind));
+    let ended = machine.carried_out(started).await;
+    assert_eq!(ended, done(1, Kind::Add, "f"));
+    let saved = gitea_registration::load(&machine.registration("f")).unwrap();
+    assert_eq!(saved.server_type, ServerType::Forgejo);
+    assert_eq!(saved.identity.uuid, "example-uuid");
+    assert_eq!(saved.access, Access::default());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_failed_addition_on_forgejo_tells_why_and_leaves_nothing() {
+    let tls = on_gitea::forgejo().await;
+    let forgejo = json!({ "server_type": "forgejo" });
+    fails_on_gitea(&tls, "no_uuid", forgejo).await;
+    fails_on_gitea(&tls, "other_server", json!({})).await;
+    let refusal = json!({ "code": "unauthenticated", "message": "unregistered runner" });
+    let refusal = ResponseTemplate::new(401).set_body_json(refusal);
+    adding::mount(&tls, "POST", on_gitea::DECLARE, refusal).await;
+    let wrong = json!({ "server_type": "forgejo", "uuid": "example-uuid" });
+    fails_on_gitea(&tls, "token_refused", wrong).await;
+}
+
 /// Nobody reads what the command writes, so the operation tells it.
 #[tokio::test(flavor = "current_thread")]
 async fn a_replaced_registration_that_stays_on_gitea_is_told() {

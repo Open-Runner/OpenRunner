@@ -1,10 +1,10 @@
-//! `.gitea`: the one file of a registration on a Gitea server.
+//! `.gitea`: the one file of a registration on a Gitea or Forgejo server.
 //!
 //! It holds the token of the registration, so no error quotes what is in it.
 
 use std::path::Path;
 
-use openrunner_protocol::gitea::{Gitea, GiteaError, Identity};
+use openrunner_protocol::gitea::{Gitea, GiteaError, Identity, ServerType};
 use openrunner_protocol::gitea_access::{Access, Roots, RootsError};
 use openrunner_protocol::gitea_admin::{Site, is_scope};
 use openrunner_protocol::github::Secret;
@@ -17,14 +17,7 @@ use crate::registration::{RUNNER_FILE, RegistrationError, invalid, json_error};
 
 pub const GITEA_FILE: &str = ".gitea";
 
-/// The kind of server that the registration is on.
-#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum ServerType {
-    Gitea,
-}
-
-/// A registration on a Gitea server.
+/// A registration on a Gitea or Forgejo server.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct GiteaRegistration {
     pub server_type: ServerType,

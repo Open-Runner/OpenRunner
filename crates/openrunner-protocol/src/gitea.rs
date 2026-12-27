@@ -121,8 +121,25 @@ impl GiteaError {
     }
 }
 
+/// The kind of a server with this runner service.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum ServerType {
+    Gitea,
+    Forgejo,
+}
+
+impl Display for ServerType {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        f.write_str(match self {
+            Self::Gitea => "Gitea",
+            Self::Forgejo => "Forgejo",
+        })
+    }
+}
+
 /// The identity of a registration, sent with every call but
-/// [`Gitea::ping`] and [`Gitea::register`].
+/// [`Gitea::ping`], [`Gitea::server_type`] and [`Gitea::register`].
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub struct Identity {
     pub uuid: String,
@@ -147,6 +164,17 @@ pub struct Registered {
     pub name: String,
     pub identity: Identity,
     /// False from a server that does not support it.
+    pub ephemeral: bool,
+}
+
+/// What a server answers to a declaration.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Declared {
+    /// What the server can do, as it lists it.
+    pub capabilities: Option<String>,
+    /// The number, the name and the kind of the registration there.
+    pub id: i64,
+    pub name: String,
     pub ephemeral: bool,
 }
 
@@ -367,19 +395,16 @@ struct PingAnswer {
     data: String,
 }
 
-/// An answer of which nothing is used.
+/// The answer to a registration and to a declaration.
 #[derive(Deserialize)]
-struct Ignored {}
-
-#[derive(Deserialize)]
-struct RegisterAnswer {
+struct RegistrationAnswer {
     runner: Option<RunnerAnswer>,
 }
 
 /// A member that is missing or null has its zero value.
 #[derive(Default, Deserialize)]
 #[serde(default)]
-struct RunnerAnswer {
+pub(crate) struct RunnerAnswer {
     #[serde(deserialize_with = "read_int64")]
     id: i64,
     #[serde(deserialize_with = "or_default")]
@@ -390,6 +415,22 @@ struct RunnerAnswer {
     name: String,
     #[serde(deserialize_with = "or_default")]
     ephemeral: bool,
+}
+
+impl RunnerAnswer {
+    /// The registration; none without a UUID or a token.
+    pub(crate) fn registered(self) -> Option<Registered> {
+        let is_whole = !self.uuid.is_empty() && !self.token.is_empty();
+        is_whole.then(|| Registered {
+            id: self.id,
+            name: self.name,
+            identity: Identity {
+                uuid: self.uuid,
+                token: Secret::new(self.token),
+            },
+            ephemeral: self.ephemeral,
+        })
+    }
 }
 
 #[derive(Default, Deserialize)]
@@ -466,6 +507,16 @@ impl Call {
         }
     }
 }
+
+/// The answer to one call.
+struct Answer {
+    status: StatusCode,
+    headers: HeaderMap,
+    body: Vec<u8>,
+}
+
+/// Why an answer that should hold a new registration is refused.
+pub(crate) const NO_IDENTITY: &str = "it has no registration with a UUID and a token";
 
 /// The runner service of one Gitea server.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -549,24 +600,35 @@ impl Gitea {
             ephemeral: new.ephemeral,
             capabilities: CAPABILITIES,
         };
-        let (answer, _): (RegisterAnswer, _) = self.call(client, &call, None, &request).await?;
-        let runner = answer
-            .runner
-            .filter(|runner| !runner.uuid.is_empty() && !runner.token.is_empty())
-            .ok_or_else(|| self.invalid(&call, "it has no registration with a UUID and a token"))?;
-        Ok(Registered {
-            id: runner.id,
-            name: runner.name,
-            identity: Identity {
-                uuid: runner.uuid,
-                token: Secret::new(runner.token),
-            },
-            ephemeral: runner.ephemeral,
-        })
+        let (answer, _): (RegistrationAnswer, _) = self.call(client, &call, None, &request).await?;
+        let registered = answer.runner.and_then(RunnerAnswer::registered);
+        registered.ok_or_else(|| self.invalid(&call, NO_IDENTITY))
+    }
+
+    /// The kind of the server, told by a call that only one kind has: that
+    /// one refuses it for the missing identity, the other one does not know
+    /// it.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the server cannot be reached and when its answer is
+    /// neither of the two.
+    pub async fn server_type(&self, client: &Client) -> Result<ServerType, GiteaError> {
+        let call = Call::new(RUNNER, "FetchSingleTask");
+        let request = FetchTaskRequest { tasks_version: 0 };
+        let answer = self.send(client, &call, None, &request).await?;
+        let refusal = serde_json::from_slice::<ErrorAnswer>(&answer.body);
+        match (answer.status, refusal) {
+            (StatusCode::UNAUTHORIZED, Ok(refusal)) if refusal.code == "unauthenticated" => {
+                Ok(ServerType::Forgejo)
+            }
+            (StatusCode::NOT_FOUND, _) => Ok(ServerType::Gitea),
+            _ => Err(self.invalid(&call, "it does not tell the kind of the server")),
+        }
     }
 
     /// Tells the server the version and the labels of the registration, and
-    /// returns what the server can do, as it lists it.
+    /// returns what the server knows of it.
     ///
     /// # Errors
     ///
@@ -577,19 +639,27 @@ impl Gitea {
         identity: &Identity,
         version: &str,
         labels: &[String],
-    ) -> Result<Option<String>, GiteaError> {
+    ) -> Result<Declared, GiteaError> {
         let call = Call::new(RUNNER, "Declare");
         let request = DeclareRequest {
             version,
             labels,
             capabilities: CAPABILITIES,
         };
-        let (_, headers): (Ignored, _) = self.call(client, &call, Some(identity), &request).await?;
-        Ok(headers
+        let (answer, headers): (RegistrationAnswer, _) =
+            self.call(client, &call, Some(identity), &request).await?;
+        let capabilities = headers
             .get(CAPABILITIES_HEADER)
             .and_then(|value| value.to_str().ok())
             .map(|value| value.trim().to_owned())
-            .filter(|value| !value.is_empty()))
+            .filter(|value| !value.is_empty());
+        let runner = answer.runner.unwrap_or_default();
+        Ok(Declared {
+            capabilities,
+            id: runner.id,
+            name: runner.name,
+            ephemeral: runner.ephemeral,
+        })
     }
 
     /// Asks for a task. The server gives it to the registration with this
@@ -734,6 +804,32 @@ impl Gitea {
         request: &impl Serialize,
     ) -> Result<(A, HeaderMap), GiteaError> {
         let url = self.url(call);
+        let Answer {
+            status,
+            headers,
+            body,
+        } = self.send(client, call, identity, request).await?;
+        if status != StatusCode::OK {
+            return Err(refusal(url, status, &body));
+        }
+        let answer = serde_json::from_slice(&body).map_err(|error| GiteaError::Body {
+            url,
+            line: error.line(),
+            column: error.column(),
+        })?;
+        Ok((answer, headers))
+    }
+
+    /// Sends one call and returns its answer, whatever its status is. A
+    /// redirect is refused.
+    async fn send(
+        &self,
+        client: &Client,
+        call: &Call,
+        identity: Option<&Identity>,
+        request: &impl Serialize,
+    ) -> Result<Answer, GiteaError> {
+        let url = self.url(call);
         let body =
             serde_json::to_string(request).map_err(|_| GiteaError::Request { url: url.clone() })?;
         let identity = identity.map(identity_headers).transpose()?;
@@ -754,15 +850,11 @@ impl Gitea {
         let headers = response.headers().clone();
         refuse_redirect(&url, status, &headers)?;
         let body = http::body_within(response, &url, call.limit).await?;
-        if status != StatusCode::OK {
-            return Err(refusal(url, status, &body));
-        }
-        let answer = serde_json::from_slice(&body).map_err(|error| GiteaError::Body {
-            url,
-            line: error.line(),
-            column: error.column(),
-        })?;
-        Ok((answer, headers))
+        Ok(Answer {
+            status,
+            headers,
+            body,
+        })
     }
 }
 

@@ -8,6 +8,7 @@ use std::fs::File;
 use std::io::{self, Read as _};
 
 use openrunner_expr::ordinal_upper;
+use openrunner_protocol::gitea::ServerType;
 use openrunner_protocol::gitea_access::{Access, Roots, RootsError};
 use serde::{Deserialize, Serialize};
 
@@ -124,17 +125,42 @@ pub enum ServerKind {
     #[default]
     GitHub,
     Gitea,
+    Forgejo,
+}
+
+impl ServerKind {
+    /// The kind among the servers with a runner service of their own; none
+    /// for GitHub.
+    #[must_use]
+    pub fn own_service(self) -> Option<ServerType> {
+        match self {
+            Self::GitHub => None,
+            Self::Gitea => Some(ServerType::Gitea),
+            Self::Forgejo => Some(ServerType::Forgejo),
+        }
+    }
+}
+
+impl From<ServerType> for ServerKind {
+    fn from(server: ServerType) -> Self {
+        match server {
+            ServerType::Gitea => Self::Gitea,
+            ServerType::Forgejo => Self::Forgejo,
+        }
+    }
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
-#[error("--server-type is {0:?}, but it must be github or gitea")]
+#[error("--server-type is {0:?}, but it must be github, gitea or forgejo")]
 pub struct UnknownServer(pub String);
 
-/// Why what `--allow-http` and `--ca-file` ask for is refused.
+/// Why an option that only some kinds of servers take is refused.
 #[derive(Debug, thiserror::Error)]
 pub enum AccessError {
-    #[error("--allow-http and --ca-file need --server-type gitea")]
-    NotGitea,
+    #[error("--allow-http and --ca-file need --server-type gitea or forgejo")]
+    OnGitHub,
+    #[error("--uuid needs --server-type forgejo")]
+    NotForgejo,
     #[error("--ca-file needs the path of a PEM file")]
     NoPath,
     #[error("cannot read the file of --ca-file {path}: {source}")]
@@ -144,6 +170,8 @@ pub enum AccessError {
     #[error("the file of --ca-file {path} cannot be used: {source}")]
     Roots { path: String, source: RootsError },
 }
+
+const UUID: &str = "uuid";
 
 /// The most bytes that are read from the file of `--ca-file`.
 const MAX_ROOTS_BYTES: u64 = 1024 * 1024;
@@ -287,6 +315,41 @@ impl<T: Terminal> CommandSettings<T> {
         self.arg("pat").filter(|pat| !pat.is_empty())
     }
 
+    /// `--uuid`: the registration that was made on the server; without a
+    /// personal access token, which makes a new one, it is asked for.
+    ///
+    /// # Errors
+    ///
+    /// Like [`CommandSettings::get_url`].
+    pub fn get_runner_uuid(&mut self) -> Result<Option<String>, PromptError> {
+        if self.arg(UUID).is_none() && self.get_pat().is_some() {
+            return Ok(None);
+        }
+        let uuid = self.arg_or_prompt(&Prompt {
+            name: UUID,
+            description: "What is the UUID of the runner that you created on the server?",
+            default: "",
+            validator: is_not_empty,
+            optional: false,
+        })?;
+        Ok(Some(uuid.trim().to_owned()))
+    }
+
+    /// The token that the server gave with the UUID of a registration.
+    ///
+    /// # Errors
+    ///
+    /// Like [`CommandSettings::get_url`].
+    pub fn get_runner_token(&mut self) -> Result<String, PromptError> {
+        self.arg_or_prompt(&Prompt {
+            name: "token",
+            description: "What is the token of this runner?",
+            default: "",
+            validator: is_not_empty,
+            optional: false,
+        })
+    }
+
     /// The registration token.
     ///
     /// # Errors
@@ -416,24 +479,30 @@ impl<T: Terminal> CommandSettings<T> {
         match value.to_ascii_lowercase().as_str() {
             "github" => Ok(ServerKind::GitHub),
             "gitea" => Ok(ServerKind::Gitea),
+            "forgejo" => Ok(ServerKind::Forgejo),
             _ => Err(UnknownServer(value)),
         }
     }
 
     /// `--allow-http` and `--ca-file`: what is permitted for the way to a
-    /// Gitea server; never asked. The file is read here and not later.
+    /// server other than GitHub; never asked. The file is read here and not
+    /// later.
     ///
     /// # Errors
     ///
     /// Fails when the file is not given, cannot be read or holds no
-    /// certificate, and for a server of another `kind`, which takes neither.
+    /// certificate, and when `kind` does not take an option that is given;
+    /// `--uuid` is one of them.
     pub fn access(&self, kind: ServerKind) -> Result<Access, AccessError> {
         const FILE: &str = "ca-file";
+        let is_given = |name| self.flag(name) || self.arg(name).is_some();
+        if kind != ServerKind::Forgejo && is_given(UUID) {
+            return Err(AccessError::NotForgejo);
+        }
         let allow_http = self.flag("allow-http");
         let path = self.arg(FILE);
-        let is_asked = allow_http || path.is_some() || self.flag(FILE);
-        if is_asked && kind != ServerKind::Gitea {
-            return Err(AccessError::NotGitea);
+        if kind == ServerKind::GitHub && (allow_http || is_given(FILE)) {
+            return Err(AccessError::OnGitHub);
         }
         let roots = match path {
             None if self.flag(FILE) => return Err(AccessError::NoPath),

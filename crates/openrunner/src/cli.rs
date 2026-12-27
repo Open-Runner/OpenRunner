@@ -32,8 +32,9 @@ const GENERIC_OPTIONS: [&str; 2] = ["help", "version"];
 /// The flags and arguments of `configure`, and `registration`, the
 /// `OpenRunner` directory name. The Windows and service options are taken
 /// and not read, so scripts that pass them still run.
-const CONFIGURE_OPTIONS: [&str; 23] = [
+const CONFIGURE_OPTIONS: [&str; 24] = [
     "server-type",
+    "uuid",
     "allow-http",
     "ca-file",
     "disableupdate",
@@ -126,9 +127,10 @@ Config Options:
  --disableupdate        Disable self-hosted runner automatic update to the latest released version
  --ephemeral            Configure the runner to only take one job and then let the service un-configure the runner after the job finishes (default false)
  --registration string  Name of the registration directory (default: the runner name; for remove, the only registration)
- --server-type string   Kind of server to register on: github or gitea (default github). On gitea, --labels replaces the default labels
- --ca-file string       PEM file with the certificate authority of a Gitea server
- --allow-http           Permit a Gitea server without https. Its tokens, secrets and logs are then not encrypted on the way
+ --server-type string   Kind of server to register on: github, gitea or forgejo (default github). On gitea and forgejo, --labels replaces the default labels
+ --uuid string          UUID of a runner that you created on a Forgejo server. --token is then the token that the server showed with it, and the runner keeps its name
+ --ca-file string       PEM file with the certificate authority of a Gitea or Forgejo server
+ --allow-http           Permit a Gitea or Forgejo server without https. Its tokens, secrets and logs are then not encrypted on the way
 
 Update Options:
  --check                Check whether a newer release exists without changing files
@@ -145,6 +147,8 @@ Examples:
   openrunner configure --unattended --url <url> --token <token> --labels L1,L2,L3
  Configure a runner of a Gitea server:
   openrunner configure --unattended --server-type gitea --url <url> --token <token>
+ Configure a runner that you created on a Forgejo server:
+  openrunner configure --unattended --server-type forgejo --url <url> --uuid <uuid> --token <token>
  Change a setting for every registration, or for one of them:
   openrunner set <setting> <value>
   openrunner set <setting> <value> --registration <name>

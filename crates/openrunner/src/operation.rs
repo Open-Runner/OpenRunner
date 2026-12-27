@@ -9,7 +9,7 @@ use std::io;
 use std::rc::Rc;
 use std::time::Duration;
 
-use openrunner_protocol::gitea::GiteaError;
+use openrunner_protocol::gitea::{GiteaError, ServerType};
 use openrunner_protocol::gitea_access::{Access, Connector};
 use openrunner_protocol::github::{Api, RequestError, Secret};
 use openrunner_protocol::http::HttpError;
@@ -77,6 +77,8 @@ pub struct Addition {
     #[serde(default)]
     server_type: ServerKind,
     url: String,
+    /// The registration on a Forgejo server that `token` belongs to.
+    uuid: Option<String>,
     token: Option<String>,
     pat: Option<String>,
     /// The name on the server; the name of the machine without one.
@@ -356,6 +358,7 @@ impl Operations {
             .unwrap_or_else(|| self.default_name.clone());
         let args = [
             ("url", given(Some(addition.url))),
+            ("uuid", given(addition.uuid)),
             ("name", name),
             ("runnergroup", given(addition.runner_group)),
             ("labels", labels),
@@ -629,10 +632,10 @@ impl Worker {
     pub async fn run<T: Terminal>(mut self, terminal: &Rc<RefCell<T>>) -> io::Result<()> {
         while let Some(mut task) = self.tasks.recv().await {
             let ended = match task.kind {
-                Kind::Add if task.server == ServerKind::Gitea => {
-                    Box::pin(self.add_on_gitea(&task)).await
-                }
-                Kind::Add => Box::pin(self.add(&task)).await,
+                Kind::Add => match task.server.own_service() {
+                    Some(server) => Box::pin(self.add_on_gitea(&task, server)).await,
+                    None => Box::pin(self.add(&task)).await,
+                },
                 Kind::Remove => Box::pin(self.remove(&task)).await,
                 Kind::Update => Box::pin(self.update(&task)).await,
                 Kind::Connect => Box::pin(self.connect(&task)).await,
@@ -686,15 +689,17 @@ impl Worker {
         }
     }
 
-    /// Adds a registration on a Gitea server. Nothing here can permit `http`
-    /// or an authority of its own, so only a command on this machine can.
-    async fn add_on_gitea(&self, task: &Task) -> Ended {
+    /// Adds a registration on a Gitea or Forgejo server. Nothing here can
+    /// permit `http` or an authority of its own, so only a command on this
+    /// machine can.
+    async fn add_on_gitea(&self, task: &Task, server: ServerType) -> Ended {
         let image = match self.settings.current() {
             Ok(config) => config.default_image,
             Err(error) => return Ended::failed("internal", &error),
         };
         let configure = ConfigureGitea {
             command: task.command(),
+            server,
             client: self.github.client.clone(),
             connector: self.github.connector.clone(),
             access: Access::default(),
@@ -848,6 +853,10 @@ fn not_added_on_gitea(error: &ConfigureGiteaError) -> Ended {
 fn gitea_addition_code(error: &ConfigureGiteaError) -> &'static str {
     match error {
         ConfigureGiteaError::Prompt(PromptError::Unattended("url")) => "wrong_gitea_url",
+        ConfigureGiteaError::Prompt(PromptError::Unattended("uuid")) => "no_uuid",
+        ConfigureGiteaError::Prompt(PromptError::Unattended("token")) => "no_runner_token",
+        ConfigureGiteaError::OtherServer { .. } => "other_server",
+        ConfigureGiteaError::NotEphemeral(_) => "not_ephemeral",
         ConfigureGiteaError::Server(error) => gitea_code(error),
         ConfigureGiteaError::Store(error) => store_code(error),
         ConfigureGiteaError::Label { .. } | ConfigureGiteaError::NoContainers(_) => "wrong_label",
@@ -864,7 +873,7 @@ fn gitea_code(error: &GiteaError) -> &'static str {
     match error {
         GiteaError::Address(_) | GiteaError::Moved { .. } => "wrong_gitea_url",
         GiteaError::Refused { message, .. } if message.contains("token") => "token_refused",
-        GiteaError::Header(_) => "token_refused",
+        GiteaError::Header(_) | GiteaError::Unregistered { .. } => "token_refused",
         GiteaError::Http(error) => match http_code(error) {
             "github_unreachable" => "gitea_unreachable",
             "github_failed" => "gitea_failed",

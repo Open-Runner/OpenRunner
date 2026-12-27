@@ -13,6 +13,7 @@ use std::io;
 use std::os::unix::fs::DirBuilderExt;
 use std::path::{Path, PathBuf};
 
+use crate::command::ServerKind;
 use crate::files;
 use crate::gitea_registration::{self, GiteaRegistration};
 use crate::registration::{Registration, RegistrationDir, RegistrationError};
@@ -58,6 +59,15 @@ impl AnyRegistration {
         match self {
             Self::GitHub(registration) => Some(registration),
             Self::Gitea(_) => None,
+        }
+    }
+
+    /// The kind of server it is on.
+    #[must_use]
+    pub fn server(&self) -> ServerKind {
+        match self {
+            Self::GitHub(_) => ServerKind::GitHub,
+            Self::Gitea(registration) => registration.server_type.into(),
         }
     }
 

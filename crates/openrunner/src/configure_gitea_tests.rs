@@ -17,10 +17,14 @@ use crate::gitea_registration::tests::gitea_registration;
 
 pub(crate) const PING: &str = "/api/actions/ping.v1.PingService/Ping";
 pub(crate) const REGISTER: &str = "/api/actions/runner.v1.RunnerService/Register";
+pub(crate) const DECLARE: &str = "/api/actions/runner.v1.RunnerService/Declare";
+/// The call that tells the kind of the server.
+const KIND: &str = "/api/actions/runner.v1.RunnerService/FetchSingleTask";
 pub(crate) const RUNNERS: &str = "/api/v1/repos/example/web/actions/runners";
 const TOKEN: &str = "fake-registration-token";
 const PAT: &str = "fake-access-token";
 const RUNNER_TOKEN: &str = "fake-runner-token";
+const UUID: &str = "00000000-0000-4000-8000-000000000008";
 
 /// What the command wrote; nobody answers its questions.
 #[derive(Clone, Default)]
@@ -81,27 +85,33 @@ async fn configure_where(
     flags: &[&str],
     containers: bool,
 ) -> (Result<PathBuf, ConfigureGiteaError>, String) {
-    let way = Way {
+    configure_on(gitea_at(tls), data, args, flags, containers).await
+}
+
+fn gitea_at(tls: &TlsMock) -> Reach {
+    Reach {
+        server: ServerType::Gitea,
         url: tls.url("/example/web"),
         client: tls.trusting_client(),
         access: Access::default(),
-    };
-    configure_on(way, data, args, flags, containers).await
+    }
 }
 
 /// How a configure reaches its server.
-struct Way {
+struct Reach {
+    server: ServerType,
     url: String,
     client: Client,
     access: Access,
 }
 
 async fn configure_on(
-    Way {
+    Reach {
+        server,
         url,
         client,
         access,
-    }: Way,
+    }: Reach,
     data: &Path,
     args: &[(&str, &str)],
     flags: &[&str],
@@ -117,6 +127,7 @@ async fn configure_on(
     let flags = flags.map(|flag| (*flag).to_owned());
     let configure = ConfigureGitea {
         command: CommandSettings::new(args, flags, Vec::new(), console.clone()),
+        server,
         client,
         connector: Connector::default(),
         access,
@@ -192,7 +203,8 @@ async fn a_server_is_reached_as_the_user_permits_and_that_is_kept() {
         (tls.url("/example/web"), true, Some(roots), false),
     ] {
         let is_plain = roots.is_none();
-        let way = Way {
+        let way = Reach {
+            server: ServerType::Gitea,
             url,
             client: http::client(&Proxies::default(), &http::Settings::default()).unwrap(),
             access: Access {
@@ -215,10 +227,10 @@ async fn a_server_is_reached_as_the_user_permits_and_that_is_kept() {
 #[tokio::test(flavor = "current_thread")]
 async fn a_server_without_encryption_is_refused_with_the_option_that_permits_it() {
     let (tls, data) = (gitea().await, tempfile::tempdir().unwrap());
-    let way = Way {
+    let way = Reach {
         url: format!("{}/example/web", tls.server().uri()),
         client: Client::new(),
-        access: Access::default(),
+        ..gitea_at(&tls)
     };
     let args = [("token", TOKEN)];
     let (result, _) = configure_on(way, data.path(), &args, &[], true).await;
@@ -313,7 +325,10 @@ async fn an_existing_registration_without_replace_stops_before_the_registration(
         result,
         Err(ConfigureGiteaError::Store(StoreError::Exists { .. }))
     ));
-    assert_eq!(calls(&tls).await, [format!("POST {PING}")]);
+    assert_eq!(
+        calls(&tls).await,
+        [format!("POST {PING}"), format!("POST {KIND}")]
+    );
     let dir = data.path().join("registrations/example-runner");
     assert_eq!(
         gitea_registration::load(&dir).unwrap(),
@@ -348,6 +363,170 @@ async fn labels_that_cannot_run_stop_before_the_registration() {
         assert!(result.is_err(), "{args:?}");
     }
     assert!(!calls(&tls).await.contains(&format!("POST {REGISTER}")));
+    assert_eq!(registrations(data.path()), Vec::<String>::new());
+}
+
+/// A Forgejo server that has the runner 8, `made-there`, and makes it for an
+/// access token too.
+pub(crate) async fn forgejo() -> TlsMock {
+    let tls = TlsMock::start().await;
+    mount(&tls, "POST", PING, answer(json!({ "data": "Hello, x!" }))).await;
+    let refusal = json!({ "code": "unauthenticated", "message": "unregistered runner" });
+    let refusal = ResponseTemplate::new(401).set_body_json(refusal);
+    mount(&tls, "POST", KIND, refusal).await;
+    let runner = json!({ "id": 8, "uuid": UUID, "token": RUNNER_TOKEN });
+    let made = ResponseTemplate::new(201).set_body_json(runner);
+    mount(&tls, "POST", RUNNERS, made).await;
+    tls
+}
+
+/// The answer of [`forgejo`] to a declaration.
+pub(crate) async fn declares(tls: &TlsMock) {
+    let runner = json!({ "id": "8", "uuid": UUID, "name": "made-there", "version": "1" });
+    mount(tls, "POST", DECLARE, answer(json!({ "runner": runner }))).await;
+}
+
+async fn configure_forgejo(
+    tls: &TlsMock,
+    data: &Path,
+    args: &[(&str, &str)],
+    flags: &[&str],
+) -> (Result<PathBuf, ConfigureGiteaError>, String) {
+    let reach = Reach {
+        server: ServerType::Forgejo,
+        ..gitea_at(tls)
+    };
+    configure_on(reach, data, args, flags, true).await
+}
+
+/// The registration of `example/web` on [`forgejo`] that is saved as `name`.
+fn on_forgejo(tls: &TlsMock, name: &str) -> GiteaRegistration {
+    GiteaRegistration {
+        server_type: ServerType::Forgejo,
+        server_url: server_url(tls),
+        scope: Some("example/web".to_owned()),
+        id: 8,
+        name: name.to_owned(),
+        identity: Identity {
+            uuid: UUID.to_owned(),
+            token: Secret::new(RUNNER_TOKEN.to_owned()),
+        },
+        labels: vec!["linux:host".to_owned()],
+        ephemeral: false,
+        access: Access::default(),
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_runner_that_was_made_on_forgejo_is_taken_with_its_own_name() {
+    let (tls, data) = (forgejo().await, tempfile::tempdir().unwrap());
+    declares(&tls).await;
+    let args = [
+        ("uuid", UUID),
+        ("token", RUNNER_TOKEN),
+        ("labels", "linux:host"),
+    ];
+    let (result, output) = configure_forgejo(&tls, data.path(), &args, &[]).await;
+    let dir = result.unwrap();
+    assert_eq!(dir, data.path().join("registrations/made-there"));
+    assert_eq!(
+        gitea_registration::load(&dir).unwrap(),
+        on_forgejo(&tls, "made-there")
+    );
+    assert!(!output.contains(RUNNER_TOKEN));
+    let requests = requests(&tls).await;
+    let declared = requests.iter().find(|call| call.url.path() == DECLARE);
+    let declared = declared.unwrap();
+    assert_eq!(declared.headers["x-runner-uuid"], UUID);
+    assert_eq!(declared.headers["x-runner-token"], RUNNER_TOKEN);
+    let body: Value = declared.body_json().unwrap();
+    assert_eq!(body["labels"], json!(["linux"]));
+
+    // It is taken again, and must not be deleted as the one it replaces.
+    let args = [&args[..], &[("pat", PAT)]].concat();
+    let (result, output) = configure_forgejo(&tls, data.path(), &args, &["replace"]).await;
+    assert_eq!(gitea_registration::load(&result.unwrap()).unwrap().id, 8);
+    assert!(!output.contains("stays on"), "{output}");
+    let calls = calls(&tls).await;
+    let others = [format!("POST {REGISTER}"), format!("POST {RUNNERS}")];
+    let is_change = |call: &String| call.starts_with("DELETE") || others.contains(call);
+    assert!(!calls.iter().any(is_change), "{calls:?}");
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn an_access_token_makes_the_runner_on_forgejo() {
+    let (tls, data) = (forgejo().await, tempfile::tempdir().unwrap());
+    declares(&tls).await;
+    let args = [("pat", PAT), ("labels", "linux:host")];
+    let (result, output) = configure_forgejo(&tls, data.path(), &args, &["ephemeral"]).await;
+    let expected = GiteaRegistration {
+        ephemeral: true,
+        ..on_forgejo(&tls, "example-runner")
+    };
+    assert_eq!(
+        gitea_registration::load(&result.unwrap()).unwrap(),
+        expected
+    );
+    let made = json!({ "name": "example-runner", "ephemeral": true });
+    assert_eq!(sent(&tls, RUNNERS).await, made);
+    assert_eq!(sent(&tls, DECLARE).await["labels"], json!(["linux"]));
+    assert!(!output.contains(PAT) && !output.contains(RUNNER_TOKEN));
+}
+
+/// Nobody knows of the runner then, so it would stay on the server.
+#[tokio::test(flavor = "current_thread")]
+async fn a_runner_that_was_made_but_cannot_be_used_is_deleted_or_named() {
+    for (deleted, is_named) in [(204, false), (500, true)] {
+        let (tls, data) = (forgejo().await, tempfile::tempdir().unwrap());
+        let fault = json!({ "code": "internal", "message": "database is locked" });
+        let fault = ResponseTemplate::new(500).set_body_json(fault);
+        mount(&tls, "POST", DECLARE, fault).await;
+        let at = format!("{RUNNERS}/8");
+        mount(&tls, "DELETE", &at, ResponseTemplate::new(deleted)).await;
+        let (result, _) = configure_forgejo(&tls, data.path(), &[("pat", PAT)], &[]).await;
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains("database is locked"), "{error}");
+        assert_eq!(error.contains("example-runner (id 8)"), is_named, "{error}");
+        assert!(calls(&tls).await.contains(&format!("DELETE {at}")));
+        assert_eq!(registrations(data.path()), Vec::<String>::new());
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn forgejo_takes_no_registration_token_and_no_other_kind_of_runner() {
+    let (tls, data) = (forgejo().await, tempfile::tempdir().unwrap());
+    declares(&tls).await;
+    let whole = [("uuid", UUID), ("token", RUNNER_TOKEN)];
+    for (args, flags) in [
+        (&whole[1..], &[][..]),
+        (&whole[..1], &[]),
+        (&[][..], &[]),
+        // The server says that the runner stays for more than one job.
+        (&whole[..], &["ephemeral"]),
+    ] {
+        let (result, _) = configure_forgejo(&tls, data.path(), args, flags).await;
+        assert!(result.is_err(), "{args:?} {flags:?}");
+    }
+    assert!(!calls(&tls).await.contains(&format!("POST {REGISTER}")));
+    assert_eq!(registrations(data.path()), Vec::<String>::new());
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_server_of_the_other_kind_gets_no_token() {
+    let data = tempfile::tempdir().unwrap();
+    let (gitea, forgejo) = (gitea().await, forgejo().await);
+    let args = [("token", TOKEN), ("pat", PAT)];
+    let (on_forgejo, _) = configure(&forgejo, data.path(), &args, &[]).await;
+    let (on_gitea, _) = configure_forgejo(&gitea, data.path(), &args, &[]).await;
+    for (tls, result, option) in [
+        (&forgejo, on_forgejo, "--server-type forgejo"),
+        (&gitea, on_gitea, "--server-type gitea"),
+    ] {
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains(option), "{error}");
+        let expected = [format!("POST {PING}"), format!("POST {KIND}")];
+        assert_eq!(calls(tls).await, expected);
+    }
     assert_eq!(registrations(data.path()), Vec::<String>::new());
 }
 

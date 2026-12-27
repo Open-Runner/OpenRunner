@@ -344,8 +344,10 @@ fn a_server_type_that_is_not_known_stops_the_configure_before_any_prompt() {
 #[test]
 fn the_server_type_leads_to_the_configure_of_its_kind() {
     let words = |kind| ["configure", "--unattended", "--server-type", kind];
-    let (result, _) = run_with(&words("Gitea"), Vec::new());
-    assert!(matches!(result, Err(AppError::ConfigureGitea(_))));
+    for kind in ["Gitea", "forgejo"] {
+        let (result, _) = run_with(&words(kind), Vec::new());
+        assert!(matches!(result, Err(AppError::ConfigureGitea(_))), "{kind}");
+    }
     let (result, _) = run_with(&words("github"), Vec::new());
     assert!(matches!(result, Err(AppError::Configure(_))));
 }
@@ -366,6 +368,9 @@ fn a_permission_that_cannot_be_used_stops_the_configure_before_any_prompt() {
     let large = place("large", &format!("{certificate}{notes}{certificate}"));
     let gitea = ["configure", "--server-type", "gitea"];
     for (server, more) in [
+        (&gitea[..1], &["--uuid", "example-uuid"][..]),
+        (&gitea[..], &["--uuid", "example-uuid"]),
+        (&gitea[..], &["--uuid"]),
         (&gitea[..1], &["--allow-http"][..]),
         (&gitea[..1], &["--ca-file", &text]),
         (&gitea[..], &["--ca-file"]),

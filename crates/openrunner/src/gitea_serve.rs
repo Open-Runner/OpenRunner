@@ -60,7 +60,8 @@ pub async fn declare(
     let server = registration.server()?;
     let labels = gitea_labels::names(&registration.labels);
     let identity = &registration.identity;
-    server.declare(client, identity, VERSION, &labels).await
+    let declared = server.declare(client, identity, VERSION, &labels).await?;
+    Ok(declared.capabilities)
 }
 
 /// Why the serving failed.

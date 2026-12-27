@@ -254,7 +254,39 @@ async fn a_declaration_returns_what_the_server_can_do() {
         .declare(&tls.trusting_client(), &identity(), "1.2.3", &labels())
         .await
         .unwrap();
-    assert_eq!(can.as_deref(), Some("job-summary"));
+    let expected = Declared {
+        capabilities: Some("job-summary".to_owned()),
+        id: 1,
+        name: "example-runner".to_owned(),
+        ephemeral: false,
+    };
+    assert_eq!(can, expected);
+}
+
+async fn kind_answering(status: u16, body: &str) -> Result<ServerType, GiteaError> {
+    let tls = answering(status, body).await;
+    service(&tls).server_type(&tls.trusting_client()).await
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_call_without_an_identity_tells_the_kind_of_the_server() {
+    let refusal = r#"{"code":"unauthenticated","message":"unregistered runner"}"#;
+    let kind = kind_answering(401, refusal).await.unwrap();
+    assert_eq!(kind, ServerType::Forgejo);
+    let kind = kind_answering(404, "404 page not found\n").await.unwrap();
+    assert_eq!(kind, ServerType::Gitea);
+    // A proxy in front of the server, a broken server and a server that has
+    // the call but refuses it in another way.
+    for (status, body) in [
+        (401, "login needed"),
+        (403, refusal),
+        (502, "bad gateway"),
+        (500, r#"{"code":"unknown","message":"unregistered runner"}"#),
+        (200, "{}"),
+    ] {
+        let kind = kind_answering(status, body).await;
+        assert!(matches!(kind, Err(GiteaError::Invalid { .. })), "{kind:?}");
+    }
 }
 
 #[tokio::test(flavor = "current_thread")]

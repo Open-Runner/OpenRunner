@@ -32,7 +32,7 @@ use crate::app_sync::{AppSync, Live, Marks, Pace, Source};
 use crate::auto_update::AutoUpdate;
 use crate::cache_server::{CacheServer, CacheServing};
 use crate::cli::{self, CommandLine, NotText};
-use crate::command::{AccessError, CommandSettings, ServerKind, Terminal, UnknownServer};
+use crate::command::{AccessError, CommandSettings, Terminal, UnknownServer};
 use crate::config::{Config, ConfigError, LogFormat, LogLevel};
 use crate::configure::{Configure, ConfigureError};
 use crate::configure_gitea::{ConfigureGitea, ConfigureGiteaError};
@@ -466,9 +466,10 @@ fn configure<T: Terminal>(
     let command = CommandSettings::new(line.args, line.flags, env, terminal);
     let kind = command.server_type()?;
     let access = command.access(kind)?;
-    if kind == ServerKind::Gitea {
+    if let Some(server) = kind.own_service() {
         let configure = ConfigureGitea {
             command,
+            server,
             client,
             connector,
             access,

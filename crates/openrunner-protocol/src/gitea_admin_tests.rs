@@ -4,6 +4,7 @@ use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, ResponseTemplate};
 
 use super::*;
+use crate::gitea::Identity;
 
 const PAT: &str = "fake-access-token";
 
@@ -206,6 +207,53 @@ async fn a_refusal_and_a_broken_answer_do_not_quote_the_token() {
             .await
             .unwrap_err();
         assert!(!format!("{error} {error:?}").contains(PAT), "{status}");
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn an_access_token_makes_a_registration() {
+    let tls = TlsMock::start().await;
+    let at = "/api/v1/repos/owner/repo/actions/runners";
+    let made = json!({ "id": 7, "uuid": "example-uuid", "token": "fake-runner-token" });
+    answers_pat(&tls, "POST", at, 201, made).await;
+    let registered = site(&tls, Some("owner/repo"))
+        .create_runner(&tls.trusting_client(), &pat(), "example-runner", true)
+        .await
+        .unwrap();
+    let identity = Identity {
+        uuid: "example-uuid".to_owned(),
+        token: Secret::new("fake-runner-token".to_owned()),
+    };
+    let expected = Registered {
+        id: 7,
+        name: "example-runner".to_owned(),
+        identity,
+        ephemeral: true,
+    };
+    assert_eq!(registered, expected);
+    let requests = tls.server().received_requests().await.unwrap();
+    let sent: Value = requests[0].body_json().unwrap();
+    assert_eq!(sent, json!({ "name": "example-runner", "ephemeral": true }));
+}
+
+/// Without its number nobody could delete it later.
+#[tokio::test(flavor = "current_thread")]
+async fn a_made_registration_that_lacks_a_value_is_refused() {
+    for body in [
+        json!({ "uuid": "u", "token": PAT }),
+        json!({ "id": -1, "uuid": "u", "token": PAT }),
+        json!({ "id": 7, "token": PAT }),
+        json!({ "id": 7, "uuid": "u" }),
+        json!({ "id": 7, "uuid": [PAT], "token": "t" }),
+    ] {
+        let tls = TlsMock::start().await;
+        let at = "/api/v1/admin/actions/runners";
+        answers(&tls, "POST", at, 201, body.clone()).await;
+        let error = site(&tls, None)
+            .create_runner(&tls.trusting_client(), &pat(), "x", false)
+            .await
+            .unwrap_err();
+        assert!(!format!("{error} {error:?}").contains(PAT), "{body}");
     }
 }
 
