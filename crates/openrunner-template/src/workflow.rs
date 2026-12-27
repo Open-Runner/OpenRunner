@@ -18,8 +18,8 @@ use crate::yaml::{ManifestError, Reading, parse_yaml_as};
 /// The contexts of a workflow; one that has no value where it is read fails
 /// there.
 const CONTEXTS: &[&str] = &[
-    "github", "gitea", "needs", "strategy", "matrix", "secrets", "vars", "inputs", "steps", "job",
-    "runner", "env",
+    "github", "gitea", "forgejo", "forge", "needs", "strategy", "matrix", "secrets", "vars",
+    "inputs", "steps", "job", "runner", "env",
 ];
 /// A status function is read everywhere. Outside a condition it fails the part
 /// that uses it, not the whole job.

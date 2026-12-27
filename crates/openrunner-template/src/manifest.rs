@@ -39,41 +39,87 @@ const NO_EXPR: ExprRule = ExprRule {
     functions: &[],
     allow_insert: false,
 };
-const INPUT_DEFAULT_EXPR: ExprRule = ExprRule {
-    contexts: INPUT_DEFAULT_CONTEXTS,
-    functions: HASH_FILES_ONLY,
-    allow_insert: false,
-};
 const CONTAINER_EXPR: ExprRule = ExprRule {
     contexts: INPUTS_ONLY,
     functions: &[],
     allow_insert: false,
-};
-const OUTPUT_EXPR: ExprRule = ExprRule {
-    contexts: OUTPUT_VALUE_CONTEXTS,
-    functions: &[],
-    allow_insert: false,
-};
-const STEPS_EXPR: ExprRule = ExprRule {
-    contexts: ALL_STEP_CONTEXTS,
-    functions: HASH_FILES_ONLY,
-    allow_insert: false,
-};
-const STEPS_IF_EXPR: ExprRule = ExprRule {
-    contexts: ALL_STEP_CONTEXTS,
-    functions: STEP_IF_FUNCS,
-    allow_insert: false,
-};
-const MAP_EXPR: ExprRule = ExprRule {
-    contexts: ALL_STEP_CONTEXTS,
-    functions: HASH_FILES_ONLY,
-    allow_insert: true,
 };
 const CONTAINER_MAP_EXPR: ExprRule = ExprRule {
     contexts: INPUTS_ONLY,
     functions: &[],
     allow_insert: true,
 };
+
+/// What the manifests for the jobs of one kind of server may hold.
+struct Rules {
+    /// Whether the runtime [`GO`] is known.
+    has_go: bool,
+    input_default: ExprRule,
+    output: ExprRule,
+    steps: ExprRule,
+    steps_if: ExprRule,
+    map: ExprRule,
+}
+
+impl Rules {
+    const fn new(
+        has_go: bool,
+        input_default: &'static [&'static str],
+        output: &'static [&'static str],
+        steps: &'static [&'static str],
+    ) -> Self {
+        Self {
+            has_go,
+            input_default: ExprRule {
+                contexts: input_default,
+                functions: HASH_FILES_ONLY,
+                allow_insert: false,
+            },
+            output: ExprRule {
+                contexts: output,
+                functions: &[],
+                allow_insert: false,
+            },
+            steps: ExprRule {
+                contexts: steps,
+                functions: HASH_FILES_ONLY,
+                allow_insert: false,
+            },
+            steps_if: ExprRule {
+                contexts: steps,
+                functions: STEP_IF_FUNCS,
+                allow_insert: false,
+            },
+            map: ExprRule {
+                contexts: steps,
+                functions: HASH_FILES_ONLY,
+                allow_insert: true,
+            },
+        }
+    }
+}
+
+const RULES: Rules = Rules::new(
+    false,
+    INPUT_DEFAULT_CONTEXTS,
+    OUTPUT_VALUE_CONTEXTS,
+    ALL_STEP_CONTEXTS,
+);
+
+/// The rules for a server that gives `github` a second name. A name that the
+/// server of the job does not have fails where it is read.
+const RENAMED_RULES: Rules = Rules::new(
+    true,
+    &[
+        "github", "gitea", "forgejo", "forge", "strategy", "matrix", "job", "runner",
+    ],
+    RENAMED_STEP_CONTEXTS,
+    RENAMED_STEP_CONTEXTS,
+);
+const RENAMED_STEP_CONTEXTS: &[&str] = &[
+    "github", "gitea", "forgejo", "forge", "inputs", "strategy", "matrix", "steps", "job",
+    "runner", "env",
+];
 
 /// Metadata and default expression for a single declared action input.
 #[derive(Clone, Debug, PartialEq)]
@@ -171,12 +217,13 @@ fn apply_root_field<'a>(
     root: &mut RootBuilder<'a>,
     key: &str,
     value: &'a Token,
+    rules: &Rules,
 ) -> Result<(), ManifestError> {
     match key {
         "name" => root.name = parse_string(value, NO_EXPR, false, "name")?,
         "description" => root.description = parse_string(value, NO_EXPR, false, "description")?,
-        "inputs" => root.inputs = parse_inputs(value)?,
-        "outputs" => root.outputs = Some(parse_outputs(value)?),
+        "inputs" => root.inputs = parse_inputs(value, rules)?,
+        "outputs" => root.outputs = Some(parse_outputs(value, rules)?),
         "runs" => root.runs = Some(value),
         _ => check_any(value)?,
     }
@@ -193,11 +240,11 @@ pub fn parse_action_manifest(
     yaml: &str,
     file_id: Option<i32>,
 ) -> Result<ActionManifest, ManifestError> {
-    parse_manifest(yaml, file_id, false)
+    parse_manifest(yaml, file_id, &RULES)
 }
 
-/// Parses the manifest of an action for a job of a Gitea server, which can
-/// also have the runtime [`GO`].
+/// Parses the manifest of an action for a job of a Gitea or Forgejo server,
+/// which can also have the runtime [`GO`] and the second names of `github`.
 ///
 /// # Errors
 ///
@@ -206,13 +253,13 @@ pub fn parse_gitea_action_manifest(
     yaml: &str,
     file_id: Option<i32>,
 ) -> Result<ActionManifest, ManifestError> {
-    parse_manifest(yaml, file_id, true)
+    parse_manifest(yaml, file_id, &RENAMED_RULES)
 }
 
 fn parse_manifest(
     yaml: &str,
     file_id: Option<i32>,
-    has_go: bool,
+    rules: &Rules,
 ) -> Result<ActionManifest, ManifestError> {
     let raw = parse_yaml(yaml, file_id)?;
     let pairs = expect_mapping(&raw, "action manifest root")?;
@@ -225,7 +272,7 @@ fn parse_manifest(
     };
 
     for (key, value) in check_unique_keys(pairs, NO_EXPR, "action.yml key")? {
-        apply_root_field(&mut root, &key, value)?;
+        apply_root_field(&mut root, &key, value, rules)?;
     }
 
     let Some(runs_tok) = root.runs else {
@@ -236,7 +283,7 @@ fn parse_manifest(
         description: root.description,
         inputs: root.inputs,
         outputs: root.outputs,
-        runs: parse_runs(runs_tok, has_go)?,
+        runs: parse_runs(runs_tok, rules)?,
     })
 }
 
@@ -349,17 +396,24 @@ pub(crate) fn coerce_literal_to_string(
     }
 }
 
-fn parse_inputs(token: &Token) -> Result<Vec<(String, ActionInputDef)>, ManifestError> {
+fn parse_inputs(
+    token: &Token,
+    rules: &Rules,
+) -> Result<Vec<(String, ActionInputDef)>, ManifestError> {
     let pairs = expect_mapping(token, "inputs")?;
     let mut inputs = Vec::with_capacity(pairs.len());
     for (name, val) in check_unique_keys(pairs, NO_EXPR, "inputs")? {
-        let def = parse_single_input(&name, val)?;
+        let def = parse_single_input(&name, val, rules)?;
         inputs.push((name, def));
     }
     Ok(inputs)
 }
 
-fn parse_single_input(name: &str, val: &Token) -> Result<ActionInputDef, ManifestError> {
+fn parse_single_input(
+    name: &str,
+    val: &Token,
+    rules: &Rules,
+) -> Result<ActionInputDef, ManifestError> {
     let meta = expect_mapping(val, &format!("inputs.{name}"))?;
     let mut def = ActionInputDef {
         default: None,
@@ -371,7 +425,7 @@ fn parse_single_input(name: &str, val: &Token) -> Result<ActionInputDef, Manifes
             "default" => {
                 def.default = Some(parse_string_token(
                     v,
-                    INPUT_DEFAULT_EXPR,
+                    rules.input_default,
                     false,
                     &format!("inputs.{name}.default"),
                 )?);
@@ -395,7 +449,7 @@ fn parse_single_input(name: &str, val: &Token) -> Result<ActionInputDef, Manifes
     Ok(def)
 }
 
-fn parse_outputs(token: &Token) -> Result<Token, ManifestError> {
+fn parse_outputs(token: &Token, rules: &Rules) -> Result<Token, ManifestError> {
     let pairs = expect_mapping(token, "outputs")?;
     let mut out_pairs = Vec::with_capacity(pairs.len());
     for (name, val) in check_unique_keys(pairs, NO_EXPR, "outputs")? {
@@ -404,7 +458,7 @@ fn parse_outputs(token: &Token) -> Result<Token, ManifestError> {
         for (fk, fv) in check_unique_keys(fields, NO_EXPR, "output definition")? {
             let parsed = match fk.as_str() {
                 "description" => parse_string_token(fv, NO_EXPR, false, "outputs.description")?,
-                "value" => parse_string_token(fv, OUTPUT_EXPR, false, "outputs.value")?,
+                "value" => parse_string_token(fv, rules.output, false, "outputs.value")?,
                 other => return Err(err(format!("unexpected output property '{other}'"))),
             };
             out_fields.push((Token::new(TokenValue::String(fk)), parsed));
@@ -423,7 +477,7 @@ fn parse_outputs(token: &Token) -> Result<Token, ManifestError> {
     })
 }
 
-fn parse_runs(token: &Token, has_go: bool) -> Result<ActionRuns, ManifestError> {
+fn parse_runs(token: &Token, rules: &Rules) -> Result<ActionRuns, ManifestError> {
     let pairs = expect_mapping(token, "runs")?;
     let entries = check_unique_keys(pairs, NO_EXPR, "runs")?;
     let using = entries
@@ -436,9 +490,9 @@ fn parse_runs(token: &Token, has_go: bool) -> Result<ActionRuns, ManifestError> 
             return parse_docker_runs(&entries).map(ActionRuns::Docker);
         }
         if using.eq_ignore_ascii_case("composite") {
-            return parse_composite_runs(&entries).map(ActionRuns::Composite);
+            return parse_composite_runs(&entries, rules).map(ActionRuns::Composite);
         }
-        if is_script_runtime(&using, has_go) {
+        if is_script_runtime(&using, rules.has_go) {
             return parse_node_runs(using, &entries).map(ActionRuns::Node);
         }
         return Err(err(format!(
@@ -532,7 +586,10 @@ fn apply_docker_field(out: &mut DockerRuns, k: &str, v: &Token) -> Result<(), Ma
     Ok(())
 }
 
-fn parse_composite_runs(entries: &[(String, &Token)]) -> Result<CompositeRuns, ManifestError> {
+fn parse_composite_runs(
+    entries: &[(String, &Token)],
+    rules: &Rules,
+) -> Result<CompositeRuns, ManifestError> {
     let mut steps_tok = None;
     for (k, v) in entries {
         match k.as_str() {
@@ -554,7 +611,7 @@ fn parse_composite_runs(entries: &[(String, &Token)]) -> Result<CompositeRuns, M
     let mut steps = Vec::with_capacity(items.len());
     let mut used_ids = HashSet::new();
     for item in items {
-        steps.push(parse_composite_step(item, &mut used_ids)?);
+        steps.push(parse_composite_step(item, &mut used_ids, rules)?);
     }
     assign_default_step_ids(&mut steps, &mut used_ids);
     Ok(CompositeRuns { steps })
@@ -576,6 +633,7 @@ struct StepBuilder {
 fn parse_composite_step(
     token: &Token,
     used_ids: &mut HashSet<String>,
+    rules: &Rules,
 ) -> Result<CompositeStep, ManifestError> {
     let pairs = expect_mapping(token, "runs.steps item")?;
     let mut b = StepBuilder {
@@ -591,7 +649,7 @@ fn parse_composite_step(
         with: None,
     };
     for (k, v) in check_unique_keys(pairs, NO_EXPR, "composite step")? {
-        apply_composite_step_field(&mut b, &k, v)?;
+        apply_composite_step_field(&mut b, &k, v, rules)?;
     }
     if let Some(ref id) = b.id
         && (id.starts_with("__") || !used_ids.insert(id.to_ascii_lowercase()))
@@ -601,7 +659,7 @@ fn parse_composite_step(
         )));
     }
     let kind = build_step_kind(&b)?;
-    let if_condition = build_step_if(b.if_tok.as_ref(), token.position)?;
+    let if_condition = build_step_if(b.if_tok.as_ref(), token.position, rules.steps_if)?;
     Ok(CompositeStep {
         id: b.id.unwrap_or_default(),
         name: b.name,
@@ -617,30 +675,36 @@ fn apply_composite_step_field(
     b: &mut StepBuilder,
     k: &str,
     v: &Token,
+    rules: &Rules,
 ) -> Result<(), ManifestError> {
     match k {
         "name" | "working-directory" | "shell" | "run" => {
-            return apply_step_string_token(b, k, v);
+            return apply_step_string_token(b, k, v, rules);
         }
         "id" => b.id = Some(parse_string(v, NO_EXPR, true, "step.id")?),
-        "if" => b.if_tok = Some(parse_scalar(v, STEPS_IF_EXPR)?),
-        "env" => b.env = Some(parse_string_mapping(v, MAP_EXPR, "step.env")?),
+        "if" => b.if_tok = Some(parse_scalar(v, rules.steps_if)?),
+        "env" => b.env = Some(parse_string_mapping(v, rules.map, "step.env")?),
         "continue-on-error" => {
             b.continue_on_error = Some(parse_boolean_token(
                 v,
-                STEPS_EXPR,
+                rules.steps,
                 "step.continue-on-error",
             )?);
         }
         "uses" => b.uses = Some(parse_string(v, NO_EXPR, true, "step.uses")?),
-        "with" => b.with = Some(parse_string_mapping(v, MAP_EXPR, "step.with")?),
+        "with" => b.with = Some(parse_string_mapping(v, rules.map, "step.with")?),
         other => return Err(err(format!("unexpected composite step property '{other}'"))),
     }
     Ok(())
 }
 
-fn apply_step_string_token(b: &mut StepBuilder, k: &str, v: &Token) -> Result<(), ManifestError> {
-    let parsed = parse_string_token(v, STEPS_EXPR, false, &format!("step.{k}"))?;
+fn apply_step_string_token(
+    b: &mut StepBuilder,
+    k: &str,
+    v: &Token,
+    rules: &Rules,
+) -> Result<(), ManifestError> {
+    let parsed = parse_string_token(v, rules.steps, false, &format!("step.{k}"))?;
     match k {
         "name" => b.name = Some(parsed),
         "working-directory" => b.working_directory = Some(parsed),
@@ -687,6 +751,7 @@ fn build_step_kind(b: &StepBuilder) -> Result<CompositeStepKind, ManifestError> 
 fn build_step_if(
     if_tok: Option<&Token>,
     fallback_pos: openrunner_protocol::job_message::Position,
+    rule: ExprRule,
 ) -> Result<Token, ManifestError> {
     let expr = match if_tok {
         None => "success()".to_owned(),
@@ -697,7 +762,7 @@ fn build_step_if(
                 if text.trim().is_empty() {
                     "success()".to_owned()
                 } else {
-                    parse_expr(&text, ALL_STEP_CONTEXTS, STEP_IF_FUNCS)
+                    parse_expr(&text, rule.contexts, rule.functions)
                         .map_err(|e| err(format!("invalid 'if' expression: {e}")))?;
                     text
                 }

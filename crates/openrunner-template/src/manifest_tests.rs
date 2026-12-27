@@ -299,3 +299,37 @@ runs:
     };
     assert!(cond);
 }
+
+/// Actions of a server that gives `github` a second name read it by that name.
+#[test]
+fn only_a_server_with_a_second_name_for_github_reads_actions_that_use_it() {
+    for name in ["gitea", "forgejo", "forge"] {
+        for (part, yaml) in [
+            (
+                "an input default",
+                "inputs: {a: {default: '${{ NAME.actor }}'}}\nruns: {using: node24, main: a.js}",
+            ),
+            (
+                "an output",
+                "outputs: {a: {value: '${{ NAME.actor }}'}}\nruns: {using: composite, steps: []}",
+            ),
+            (
+                "a script",
+                "runs: {using: composite, steps: [{shell: sh, run: 'echo ${{ NAME.actor }}'}]}",
+            ),
+            (
+                "a condition",
+                "runs: {using: composite, steps: [{shell: sh, run: a, if: NAME.actor == 'a'}]}",
+            ),
+            (
+                "a variable",
+                "runs: {using: composite, steps: [{shell: sh, run: a, env: {A: '${{ NAME.actor }}'}}]}",
+            ),
+        ] {
+            let yaml = format!("name: A\n{}", yaml.replace("NAME", name));
+            let read = parse_gitea_action_manifest(&yaml, None);
+            assert!(read.is_ok(), "{name} in {part}: {read:?}");
+            assert!(parse_err(&yaml).contains(name), "{name} in {part}");
+        }
+    }
+}
