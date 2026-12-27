@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [1.7.0] - 2026-12-27
 
 ### Added
 - OpenRunner runs the jobs of Gitea servers, version 1.27.0 or later, and of Forgejo servers, version 15 or later, next to the ones of GitHub in the same service. Add a registration with `openrunner configure --server-type gitea` or `--server-type forgejo`, on the **Registrations** page of the web interface or with the MCP tool `add_registration`. The new guide "Gitea and Forgejo Actions" describes the labels, the certificates and what differs from GitHub.
