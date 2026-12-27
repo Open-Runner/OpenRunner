@@ -383,7 +383,7 @@ where
     P: FnMut(Duration) -> Duration + Copy,
 {
     // A job that is not acknowledged stays in the queue and comes again.
-    if !has_place(listener, dispatcher)? {
+    if !has_place(listener, dispatcher).await? {
         return Ok(Next::Listen);
     }
     let Some(job) = job_ref(listener, body)? else {
@@ -399,8 +399,12 @@ where
 }
 
 /// Whether the registration may take one more job and the process has a place
-/// for it, which `dispatcher` then holds.
-fn has_place<O, P>(listener: &mut Listener<O, P>, dispatcher: &mut Dispatcher) -> io::Result<bool>
+/// for it, which `dispatcher` then holds. The next poll would bring the job
+/// again at once, so the end of a reservation is waited for here.
+async fn has_place<O, P>(
+    listener: &mut Listener<O, P>,
+    dispatcher: &mut Dispatcher,
+) -> io::Result<bool>
 where
     O: Output,
     P: FnMut(Duration) -> Duration + Copy,
@@ -410,14 +414,15 @@ where
         return Ok(false);
     }
     let gate = listener.gate();
-    if dispatcher.claim(&gate) {
-        return Ok(true);
+    while !dispatcher.claim(&gate) {
+        if let Some(hold) = gate.hold() {
+            let line = format!("A job request was not taken: {hold}.");
+            listener.output().log(LogLevel::Debug, &line)?;
+            return Ok(false);
+        }
+        gate.released().await;
     }
-    if let Some(hold) = gate.hold() {
-        let line = format!("A job request was not taken: {hold}.");
-        listener.output().log(LogLevel::Debug, &line)?;
-    }
-    Ok(false)
+    Ok(true)
 }
 
 /// Runs the acquired job, which here means closing it, until it ends or

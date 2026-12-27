@@ -250,6 +250,47 @@ async fn a_job_without_a_place_is_neither_acknowledged_nor_acquired() {
     assert_eq!(run.lines.details("A job request was not taken: "), 1);
 }
 
+/// The server offers a job that was not taken again at once, so leaving it
+/// would poll in a loop until the reservation ends.
+#[tokio::test(flavor = "current_thread")]
+async fn a_job_waits_for_the_end_of_a_reservation_that_has_the_last_place() {
+    let tls = TlsMock::start().await;
+    session_and_token(&tls).await;
+    mount(&tls, "POST", "/acknowledge", ResponseTemplate::new(200), 1).await;
+    run_service(&tls, "basic").await;
+    let gate = limited_to(1);
+    let reserved = gate.reserve().unwrap();
+    let host = hosting(crate::setup::JobSettings {
+        gate: Rc::clone(&gate),
+        ..no_results()
+    });
+    let registration = registration(&tls, false);
+    let policy = vss::CONNECTION;
+    let job = job_request(&tls);
+    let mut throttle = AcquireThrottle::default();
+    let ((), run) = with_host(
+        &tls,
+        &registration,
+        no_files(),
+        policy,
+        host,
+        async |listener| {
+            listener.open().await.unwrap();
+            let end = async {
+                tokio::time::sleep(Duration::from_millis(100)).await;
+                assert_eq!(requests(&tls, "POST", "/acknowledge").await.len(), 0);
+                drop(reserved);
+            };
+            let handled = handle_and_run(listener, &job, &mut throttle);
+            let (next, ()) = tokio::join!(handled, end);
+            assert_eq!(next.unwrap(), Next::Listen);
+        },
+    )
+    .await;
+    assert_eq!(requests(&tls, "POST", "/run/acquirejob").await.len(), 1);
+    assert_eq!(run.lines.details("A job request was not taken: "), 0);
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn acquire_sends_host_identity_os_in_runner_os() {
     let tls = TlsMock::start().await;

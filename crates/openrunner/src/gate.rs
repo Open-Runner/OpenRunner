@@ -11,7 +11,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use serde::Serialize;
-use tokio::sync::watch;
+use tokio::sync::{Notify, watch};
 use tokio::time::Instant;
 
 use crate::command::Terminal;
@@ -85,6 +85,8 @@ pub struct Gate {
     running: Cell<u32>,
     /// The places of jobs that are asked for now.
     reserved: Cell<u32>,
+    /// Tells the end of each reservation.
+    released: Notify,
     /// A directory on each disk that jobs fill.
     disks: RefCell<Vec<PathBuf>>,
     free: fn(&Path) -> io::Result<u64>,
@@ -124,6 +126,7 @@ impl Drop for Reservation {
     fn drop(&mut self) {
         let reserved = &self.0.reserved;
         reserved.set(reserved.get().saturating_sub(1));
+        self.0.released.notify_waiters();
     }
 }
 
@@ -139,6 +142,7 @@ impl Gate {
             limits: watch::Sender::new(limits),
             running: Cell::new(0),
             reserved: Cell::new(0),
+            released: Notify::new(),
             disks: RefCell::new(vec![data_dir.to_path_buf()]),
             free,
             short: RefCell::new(None),
@@ -182,6 +186,12 @@ impl Gate {
         }
         self.reserved.set(self.reserved.get().saturating_add(1));
         Some(Reservation(Rc::clone(self)))
+    }
+
+    /// Waits for the end of a reservation. When there is no place although
+    /// [`Self::hold`] names no reason, one has it for a moment.
+    pub async fn released(&self) {
+        self.released.notified().await;
     }
 
     /// Waits until a new job can be taken.
