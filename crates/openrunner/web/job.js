@@ -12,10 +12,12 @@ const WAIT = 2000;
 
 /** The address of the run; none unless its parts have their right form. */
 export function runAddress(record) {
+  const server = record.server_url ?? "https://github.com";
+  const isWeb = /^https?:\/\//.test(server) && URL.canParse(server);
   const repository = /^[\w.-]+\/[\w.-]+$/.test(record.repository);
   const run = /^\d+$/.test(record.run_id);
-  return repository && run
-    ? `https://github.com/${record.repository}/actions/runs/${record.run_id}`
+  return isWeb && repository && run
+    ? `${server}/${record.repository}/actions/runs/${record.run_id}`
     : null;
 }
 
@@ -188,7 +190,11 @@ function head(job) {
       { class: "job-about muted" },
       el("span", {}, t(`state.${state}`)),
       address &&
-        el("a", { href: address, target: "_blank", rel: "noopener noreferrer" }, t("job.github")),
+        el(
+          "a",
+          { href: address, target: "_blank", rel: "noopener noreferrer" },
+          t("job.open", { server: job.record.server_url ? "Gitea" : "GitHub" }),
+        ),
     ),
     about(job),
     errors.length > 0 &&

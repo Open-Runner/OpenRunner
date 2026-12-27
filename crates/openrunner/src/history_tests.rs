@@ -141,7 +141,12 @@ async fn a_log_that_was_not_uploaded_is_in_the_history_too() {
     let root = TempDir::new().unwrap();
     run_job(&tls, hosting(recording(root.path()))).await;
     let job = only_job(root.path());
-    let step = record(&job)["steps"][0]["id"].as_str().unwrap().to_owned();
+    let record = record(&job);
+    // A record without a server is one of github.com, as the older ones are.
+    assert_eq!(record.get("server_url"), None);
+    let read: JobRecord = serde_json::from_value(record.clone()).unwrap();
+    assert_eq!(read.server_url, None);
+    let step = record["steps"][0]["id"].as_str().unwrap().to_owned();
     let kept = fs::read(job.join(format!("{step}.1"))).unwrap();
     assert_eq!(block_lines(&kept), SETUP_LINES);
 }
@@ -330,6 +335,7 @@ pub(crate) fn empty_record() -> JobRecord {
         registration: String::new(),
         job_id: String::new(),
         name: String::new(),
+        server_url: None,
         repository: String::new(),
         workflow: String::new(),
         run_id: String::new(),

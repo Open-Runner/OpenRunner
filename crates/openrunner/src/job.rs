@@ -668,12 +668,16 @@ pub(crate) async fn start_history<O: Output>(
     inputs: &mut JobInputs<O>,
     job: &JobNames,
     body: Option<&JobBody>,
+    server_url: Option<&str>,
 ) -> (Option<Rc<Recorder>>, io::Result<()>) {
     let settings = &inputs.settings;
     if !settings.history.is_on() {
         return (None, Ok(()));
     }
-    let record = JobRecord::new(&inputs.work_name, job, body, (settings.clock)());
+    let record = JobRecord {
+        server_url: server_url.map(str::to_owned),
+        ..JobRecord::new(&inputs.work_name, job, body, (settings.clock)())
+    };
     let canceller = inputs.canceller.clone();
     match settings.history.start(record, canceller).await {
         Ok(recorder) => (Some(recorder), Ok(())),
@@ -740,7 +744,7 @@ async fn close<O: Output>(
     };
     let guard = RunningJobGuard::start(Rc::clone(&inputs.settings.metrics));
     let body = job.body.as_ref().ok();
-    let (recorder, reported) = start_history(inputs, &JobNames::from(job), body).await;
+    let (recorder, reported) = start_history(inputs, &JobNames::from(job), body, None).await;
     // The setup step is sent to its end, so its queues drain and its log
     // directory is removed. The work reads the job's stop from `stop`, which
     // holds the first of `cancel` and a lost lock. The work is boxed, so the

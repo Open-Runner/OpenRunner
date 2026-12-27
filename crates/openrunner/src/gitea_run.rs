@@ -126,7 +126,8 @@ pub async fn run<O: Output>(
     let started = inputs.output.log_job(LogLevel::Info, event(None), &line);
     let guard = RunningJobGuard::start(Rc::clone(&inputs.settings.metrics));
     let body = ready.as_ref().ok().map(|ready| &ready.body);
-    let (recorder, kept) = job::start_history(&mut inputs, &names, body).await;
+    let server_url = Some(given.server_url.as_str());
+    let (recorder, kept) = job::start_history(&mut inputs, &names, body, server_url).await;
     let mut failures: Failures = warning.into_iter().collect();
     // Boxed, so the future of the job holds a pointer to it.
     let ended = Box::pin(report(

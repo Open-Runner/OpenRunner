@@ -4,7 +4,7 @@ import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { aboutApp, aboutRead, answerOf, giveAnswer } from "../github_app.js";
-import { summaryReader } from "../job.js";
+import { runAddress, summaryReader } from "../job.js";
 import { LineReader, Outline, styled } from "../log_lines.js";
 import { markdown } from "../markdown.js";
 import { latest, told } from "../operation.js";
@@ -596,6 +596,22 @@ test("a new registration is sent with one token and without what is empty", () =
   const pat = requestOf(new Map([...values, ["kind", "pat"]]));
   assert.deepEqual([pat.pat, "token" in pat, "kind" in pat], ["t", false, false]);
   assert.deepEqual(requestOf(new Map()), {});
+});
+
+// A job of github.com has no address of a server in its record. Everything
+// in the record can come from a job, so only the address of a page is a link.
+test("a job leads to its run on the server that gave it", () => {
+  const record = { repository: "octo-org/repo", run_id: "7" };
+  const run = "octo-org/repo/actions/runs/7";
+  assert.equal(runAddress(record), `https://github.com/${run}`);
+  for (const server_url of ["https://gitea.example.com/git", "http://192.0.2.7:3000"]) {
+    assert.equal(runAddress({ ...record, server_url }), `${server_url}/${run}`);
+  }
+  for (const server_url of ["javascript:alert(1)//", "data:text/html,x", "//evil.example", ""]) {
+    assert.equal(runAddress({ ...record, server_url }), null, server_url);
+  }
+  assert.equal(runAddress({ ...record, repository: "../x" + "/y" }), null);
+  assert.equal(runAddress({ ...record, run_id: "7/../8" }), null);
 });
 
 /** What the reader is told in English about an operation of the server. */

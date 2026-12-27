@@ -159,6 +159,7 @@ impl Bench {
             "job": "build",
             "repository": "example-user/example-repo",
             "run_id": "7",
+            "server_url": "https://elsewhere.example.com",
             "token": "fake-context-token",
             "gitea_runtime_token": service_token(),
             "actions_id_token_request_url": self.tls.url("/id-token"),
@@ -617,6 +618,11 @@ async fn a_job_is_in_the_history_with_its_result_and_its_errors() {
     assert_eq!(jobs[0]["conclusion"], "success");
     assert_eq!(jobs[0]["repository"], "example-user/example-repo");
     assert_eq!(jobs[0]["workflow"], "Build");
+    // The address of the registration, not the one that the task names.
+    assert_eq!(
+        jobs[0]["server_url"],
+        bench.tls.url("").trim_end_matches('/')
+    );
     assert_eq!(jobs[1]["conclusion"], "failure");
     let errors = jobs[1]["errors"].as_array().unwrap();
     assert_eq!(errors.len(), 1, "{errors:?}");

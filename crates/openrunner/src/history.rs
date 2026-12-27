@@ -118,6 +118,10 @@ pub struct JobRecord {
     pub registration: String,
     pub job_id: String,
     pub name: String,
+    /// The address of the server that gave the job, without a `/` at its
+    /// end; none for a job of github.com.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub server_url: Option<String>,
     pub repository: String,
     pub workflow: String,
     pub run_id: String,
@@ -154,6 +158,7 @@ impl JobRecord {
             registration: registration.to_owned(),
             job_id: job.job_id.clone(),
             name: job.display_name.clone(),
+            server_url: None,
             repository: github("repository"),
             workflow: github("workflow"),
             run_id: github("run_id"),
