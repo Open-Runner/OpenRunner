@@ -111,7 +111,7 @@ pub async fn run<O: Output>(
     given: &GivenTask,
     mut stop: watch::Receiver<Stop>,
 ) -> io::Result<()> {
-    let (display_name, mut ready) = prepare(&mut inputs, given).await;
+    let (display_name, steps, mut ready) = prepare(&mut inputs, given).await;
     let warning = ready.as_mut().ok().and_then(|ready| ready.warning.take());
     let names = JobNames {
         plan_id: new_guid().map_err(io::Error::other)?,
@@ -134,7 +134,7 @@ pub async fn run<O: Output>(
     let ended = Box::pin(report(
         &inputs,
         given,
-        (&names, ready),
+        (&names, &steps, ready),
         &mut stop,
         recorder.as_ref(),
         &mut failures,
@@ -161,18 +161,18 @@ pub async fn run<O: Output>(
     inputs.output.log_job(LogLevel::Info, event, &line)
 }
 
-/// The name of the job, and what it starts with. The settings of `inputs`
-/// become those of the place where it runs.
+/// The name of the job, the records of its steps, and what it starts with. The
+/// settings of `inputs` become those of the place where it runs.
 async fn prepare<O>(
     inputs: &mut JobInputs<O>,
     given: &GivenTask,
-) -> (String, Result<Ready, Refusal>) {
+) -> (String, Vec<String>, Result<Ready, Refusal>) {
     let job = match job_of(&given.task, given.server_type, &given.server_url) {
         Ok(job) => job,
         Err(error) => {
             let id = given.task.context.get("job");
             let id = id.and_then(|id| id.as_str()).unwrap_or_default();
-            return (id.to_owned(), Err(Refusal::failed(&error)));
+            return (id.to_owned(), Vec::new(), Err(Refusal::failed(&error)));
         }
     };
     let contexts = job.body.context_data.iter();
@@ -202,7 +202,8 @@ async fn prepare<O>(
         })
     };
     let ready = ready.await;
-    (name, ready)
+    let steps = job.body.steps.iter().map(|step| step.id.clone());
+    (name, steps.collect(), ready)
 }
 
 /// Gives the job the use of the local cache server, unless a setting turns
@@ -285,7 +286,7 @@ fn status_of(needs: &BTreeMap<String, Need>) -> JobStatus {
 async fn report<O: Output>(
     inputs: &JobInputs<O>,
     given: &GivenTask,
-    (names, ready): (&JobNames, Result<Ready, Refusal>),
+    (names, steps, ready): (&JobNames, &[String], Result<Ready, Refusal>),
     stop: &mut watch::Receiver<Stop>,
     recorder: Option<&Rc<Recorder>>,
     failures: &mut Failures,
@@ -303,7 +304,6 @@ async fn report<O: Output>(
     let canceller = Canceller::new(settings.cancel_timeout);
     let told = canceller.subscribe();
     let ended = Rc::new(Cell::new(TaskResult::Unspecified));
-    let steps = ready.as_ref().map_or(&[][..], |ready| &ready.body.steps);
     let sender = GiteaSender::new(GiteaTask {
         client: settings.own_client(&inputs.client).clone(),
         gitea: given.gitea.clone(),
@@ -311,7 +311,7 @@ async fn report<O: Output>(
         id: given.task.id,
         dir: dir.clone(),
         job_id: names.job_id.clone(),
-        steps: steps.iter().map(|step| step.id.clone()).collect(),
+        steps: steps.to_vec(),
         summaries: gitea_contexts::summary_place(
             &given.task,
             given.server_type,
@@ -449,8 +449,8 @@ async fn watch_over(
     }
 }
 
-/// Writes the log of a job that does not start: its reason, or nothing.
-/// Returns the errors in it, without the secrets of the task.
+/// Writes the log of a job that does not start: its reason, or that its `if` is
+/// false. Returns the errors in it, without the secrets of the task.
 async fn write_refusal<O>(
     inputs: &JobInputs<O>,
     given: &GivenTask,
@@ -458,9 +458,6 @@ async fn write_refusal<O>(
     (queues, dir): (&Queues<Recorded<GiteaSender>>, &Path),
     reason: Option<&str>,
 ) -> Result<Vec<String>, SetupError> {
-    let Some(reason) = reason else {
-        return Ok(Vec::new());
-    };
     let settings = &inputs.settings;
     let secrets = given.task.secrets.values().map(Secret::expose);
     let secrets = secrets.filter(|secret| !secret.is_empty());
@@ -469,7 +466,12 @@ async fn write_refusal<O>(
     let masker = setup::masker(&JobBody::default(), &hidden).await?;
     let written = queues.serve(async {
         let mut timeline = Timeline::new(queues, masker, dir, &names.job_id, settings.clock)?;
-        timeline.job_error(reason)?;
+        if let Some(reason) = reason {
+            timeline.job_error(reason)?;
+        } else {
+            let name = &names.display_name;
+            timeline.job_output(&format!("Skipping job '{name}': its 'if' is false."))?;
+        }
         timeline.end()
     });
     let annotations = written.await?.job_annotations.into_iter();

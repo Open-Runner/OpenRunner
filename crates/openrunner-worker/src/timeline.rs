@@ -519,6 +519,15 @@ impl<'q, S: Sender> Timeline<'q, S> {
         Ok(Some(line))
     }
 
+    /// Writes a line of the job that belongs to no step.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the job log cannot be written.
+    pub fn job_output(&mut self, message: &str) -> Result<u64, LogError> {
+        self.write_job("", message)
+    }
+
     fn write_job(&mut self, tag: &str, message: &str) -> Result<u64, LogError> {
         let text = format!("{tag}{message}");
         let masked = self.masker.mask(&text);

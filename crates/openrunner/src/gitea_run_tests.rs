@@ -344,39 +344,45 @@ async fn a_job_that_cannot_start_reports_why() {
     let steps = "steps:\n  - run: echo ran";
     let on_host = "ubuntu:host";
     for (label, lines, result, reason) in [
-        (on_host, "if: false\n", "SKIPPED", None),
+        (on_host, "if: false\n", "SKIPPED", "Skipping job 'build'"),
         (
             on_host,
             "if: fromJSON('{')\n",
             "SKIPPED",
-            Some("evaluating 'if' for job 'build'"),
+            "evaluating 'if' for job 'build'",
         ),
         (
             on_host,
             "timeout-minutes: ${{ github.event_name }}\n",
             "FAILURE",
-            Some("evaluating 'timeout-minutes' for job 'build'"),
+            "evaluating 'timeout-minutes' for job 'build'",
         ),
         (
             IN_CONTAINER,
             "",
             "FAILURE",
-            Some("execution_mode of this registration is 'host'"),
+            "execution_mode of this registration is 'host'",
         ),
         (
             on_host,
             "strategy: {matrix: {n: [1, 2]}}\n",
             "FAILURE",
-            Some("the matrix of the job is not one combination"),
+            "the matrix of the job is not one combination",
         ),
     ] {
+        // A matrix that cannot be read leaves no steps to report.
+        let of_steps: &[&str] = match result {
+            "SKIPPED" => &["SKIPPED"],
+            _ if lines.starts_with("strategy") => &[],
+            _ => &["CANCELLED"],
+        };
         let mut bench = Bench::new().await;
         bench.label = label;
         bench.run(&format!("{lines}{steps}")).await;
-        bench.assert_ended(result, &[]);
+        bench.assert_ended(result, of_steps);
         let log = bench.server.with(|reported| reported.log.clone());
-        assert_eq!(log.len(), usize::from(reason.is_some()), "{log:?}");
-        let reason = reason.unwrap_or_default();
+        // The page of a job without a line in its log cannot be opened.
+        assert_eq!(log.len(), 1, "{log:?}");
         assert!(log.iter().all(|line| line.contains(reason)), "{log:?}");
     }
 }
