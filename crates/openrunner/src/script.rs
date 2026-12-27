@@ -1375,7 +1375,7 @@ impl FileRunner<'_, '_> {
         let src = PathBuf::from(&path);
         let dst = PathBuf::from(format!("{path}-scrubbed"));
         let mask = |line: &str| self.log.mask(line);
-        let scrubbed = if self.job.body.gitea {
+        let scrubbed = if self.job.body.server.is_some() {
             scrub_summary_start(&src, &dst, mask)
         } else {
             scrub_summary_file(&src, &dst, mask)

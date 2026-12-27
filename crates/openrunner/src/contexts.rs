@@ -7,6 +7,7 @@
 //! replaces the earlier one and keeps its place and first spelling.
 
 use openrunner_expr::{JobStatus, eq_ignore_case, ordinal_upper};
+use openrunner_protocol::gitea::ServerType;
 use openrunner_protocol::job_message::{ContextData, JobBody, JobMessageError, VariableValue};
 use openrunner_template::Contexts;
 use openrunner_worker::env_names::EnvNames;
@@ -108,8 +109,9 @@ impl StepResult {
 #[derive(Clone)]
 pub struct JobContexts {
     values: Pairs,
-    /// `github` is also there as `gitea`.
-    gitea: bool,
+    /// The kind of the server that sent the job, which gives `github` and its
+    /// variables further names.
+    server: Option<ServerType>,
     /// How the names of `env` compare.
     names: EnvNames,
     /// The names of the `env` values that come from the step itself.
@@ -155,7 +157,7 @@ impl JobContexts {
         set_pair(&mut values, "env", Some(empty_env(names)), false);
         let mut contexts = Self {
             values,
-            gitea: body.gitea,
+            server: body.server,
             names,
             step_env: Vec::new(),
         };
@@ -377,8 +379,9 @@ impl JobContexts {
     pub fn contexts(&self) -> Contexts<'_> {
         let own = self.values.iter();
         let own = own.map(|(name, value)| (name.as_str(), value.as_ref()));
-        let second = self.gitea.then(|| ("gitea", self.get("github")));
-        Contexts::new(own.chain(second))
+        let names = self.server.map_or_default(ServerType::context_names);
+        let further = names.iter().map(|name| (*name, self.get("github")));
+        Contexts::new(own.chain(further))
     }
 
     /// The value of the context `name`.
@@ -409,8 +412,8 @@ impl JobContexts {
             };
             if eq_ignore_case(name, "github") {
                 variables.extend(pairs.iter().filter_map(github_variable));
-                if self.gitea {
-                    variables.extend(gitea_variables(&variables));
+                if let Some(server) = self.server {
+                    variables.extend(renamed(&variables, server.prefix()));
                 }
             } else if eq_ignore_case(name, "runner") {
                 variables.extend(pairs.iter().filter_map(runner_variable));
@@ -746,13 +749,13 @@ fn github_variable((key, value): &(String, Option<ContextData>)) -> Option<(Stri
     Some((format!("GITHUB_{}", upper_invariant(key)), text))
 }
 
-/// `GITEA_<KEY>` for each `GITHUB_<KEY>` of `variables`.
-fn gitea_variables(variables: &[(String, String)]) -> Vec<(String, String)> {
-    let second = |(name, value): &(String, String)| {
+/// `<prefix>_<KEY>` for each `GITHUB_<KEY>` of `variables`.
+fn renamed(variables: &[(String, String)], prefix: &str) -> Vec<(String, String)> {
+    let renamed = |(name, value): &(String, String)| {
         let key = name.strip_prefix("GITHUB_")?;
-        Some((format!("GITEA_{key}"), value.clone()))
+        Some((format!("{prefix}_{key}"), value.clone()))
     };
-    variables.iter().filter_map(second).collect()
+    variables.iter().filter_map(renamed).collect()
 }
 
 /// `RUNNER_<KEY>` for a string value.

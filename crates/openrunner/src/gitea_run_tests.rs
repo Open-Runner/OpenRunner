@@ -171,6 +171,7 @@ impl Bench {
         let address = self.tls.url("").trim_end_matches('/').to_owned();
         let given = GivenTask {
             gitea: Gitea::new(&address).unwrap(),
+            server_type: ServerType::Gitea,
             server_url: address,
             identity: Identity {
                 uuid: "uuid".to_owned(),

@@ -13,7 +13,7 @@ use std::rc::Rc;
 use std::time::Duration;
 
 use openrunner_expr::JobStatus;
-use openrunner_protocol::gitea::{Gitea, Identity, Need, Task, TaskResult};
+use openrunner_protocol::gitea::{Gitea, Identity, Need, ServerType, Task, TaskResult};
 use openrunner_protocol::github::Secret;
 use openrunner_protocol::guid::new_guid;
 use openrunner_protocol::job_message::{JobBody, Token, TokenValue, VariableValue};
@@ -53,6 +53,7 @@ const CAPABILITIES: &str = "GITEA_ACTIONS_CAPABILITIES";
 /// A task and the registration that it was given to.
 pub struct GivenTask {
     pub gitea: Gitea,
+    pub server_type: ServerType,
     /// The address of the server.
     pub server_url: String,
     pub identity: Identity,
@@ -166,7 +167,7 @@ async fn prepare<O>(
     inputs: &mut JobInputs<O>,
     given: &GivenTask,
 ) -> (String, Result<Ready, Refusal>) {
-    let job = match job_of(&given.task, &given.server_url) {
+    let job = match job_of(&given.task, given.server_type, &given.server_url) {
         Ok(job) => job,
         Err(error) => {
             let id = given.task.context.get("job");
@@ -311,7 +312,11 @@ async fn report<O: Output>(
         dir: dir.clone(),
         job_id: names.job_id.clone(),
         steps: steps.iter().map(|step| step.id.clone()).collect(),
-        summaries: gitea_contexts::summary_place(&given.task, given.capabilities.as_deref()),
+        summaries: gitea_contexts::summary_place(
+            &given.task,
+            given.server_type,
+            given.capabilities.as_deref(),
+        ),
         keep_step_logs: recorder.is_some(),
         pause: settings.pause,
         report: note_in(&noted),

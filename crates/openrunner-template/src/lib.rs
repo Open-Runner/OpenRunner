@@ -33,7 +33,7 @@ pub use manifest::{
     DockerRuns, GO, NodeRuns, parse_action_manifest, parse_gitea_action_manifest,
 };
 pub use workflow::{
-    DispatchInput, WorkflowJob, WorkflowStep, WorkflowStepKind, parse_workflow_job,
+    InputType, WorkflowInput, WorkflowJob, WorkflowStep, WorkflowStepKind, parse_workflow_job,
 };
 pub use yaml::ManifestError;
 

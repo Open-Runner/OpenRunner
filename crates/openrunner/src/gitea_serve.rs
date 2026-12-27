@@ -348,6 +348,7 @@ where
         };
         let given = GivenTask {
             gitea: gitea.clone(),
+            server_type: self.registration.server_type,
             server_url: self.registration.server_url.clone(),
             identity: self.registration.identity.clone(),
             labels: self.registration.labels.clone(),

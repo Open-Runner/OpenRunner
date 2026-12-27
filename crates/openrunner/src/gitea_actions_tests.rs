@@ -5,6 +5,7 @@ use std::path::PathBuf;
 
 use flate2::Compression;
 use flate2::write::GzEncoder;
+use openrunner_protocol::gitea::ServerType;
 use openrunner_protocol::http;
 use openrunner_protocol::job_message::{Endpoint, VariableValue};
 use openrunner_testkit::TlsMock;
@@ -64,7 +65,7 @@ pub(crate) fn archive(commit: Option<&str>, files: &[(&str, &str)]) -> Vec<u8> {
 fn body(own: &str, default: &str) -> JobBody {
     let plain = |value: &str| VariableValue::Plain(value.to_owned());
     JobBody {
-        gitea: true,
+        server: Some(ServerType::Gitea),
         variables: vec![
             (DEFAULT_SERVER.to_owned(), plain(default)),
             (contexts::GITHUB_TOKEN.to_owned(), plain("t0k")),

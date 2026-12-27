@@ -6,7 +6,7 @@ use std::str::Chars;
 use openrunner_protocol::guid::{RandomError, new_guid};
 use openrunner_protocol::job_message::{JobBody, Step, StepReference, Token, TokenValue};
 use openrunner_template::{
-    DispatchInput, ManifestError, WorkflowJob, WorkflowStep, WorkflowStepKind, parse_workflow_job,
+    ManifestError, WorkflowInput, WorkflowJob, WorkflowStep, WorkflowStepKind, parse_workflow_job,
 };
 use openrunner_worker::containers::escape;
 
@@ -18,7 +18,8 @@ use crate::self_repository;
 pub struct GiteaJob {
     /// The name of the workflow, if it has one.
     pub workflow: Option<String>,
-    pub dispatch_inputs: Vec<DispatchInput>,
+    pub dispatch_inputs: Vec<WorkflowInput>,
+    pub call_inputs: Vec<WorkflowInput>,
     /// The names in `runs-on`.
     pub runs_on: Vec<String>,
     /// The key of the job in its workflow.
@@ -64,6 +65,7 @@ pub fn translate(yaml: &str, server_url: &str) -> Result<GiteaJob, JobError> {
     let WorkflowJob {
         workflow,
         dispatch_inputs,
+        call_inputs,
         runs_on,
         id,
         name,
@@ -93,6 +95,7 @@ pub fn translate(yaml: &str, server_url: &str) -> Result<GiteaJob, JobError> {
     Ok(GiteaJob {
         workflow,
         dispatch_inputs,
+        call_inputs,
         runs_on,
         id,
         name,

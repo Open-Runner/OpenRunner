@@ -51,13 +51,22 @@ pub const CACHE_MODES: [&str; 4] = ["read", "write", "write-only", "none"];
 /// The condition of a job or a step that names none.
 const SUCCESS: &str = "success()";
 
-/// An input that a person gives when they start the workflow by hand.
+/// An input that the workflow declares for one of its triggers.
 #[derive(Clone, Debug, PartialEq, Eq)]
-pub struct DispatchInput {
+pub struct WorkflowInput {
     pub name: String,
-    pub is_boolean: bool,
-    /// The default as it is written; empty when there is none.
-    pub default: String,
+    pub input_type: InputType,
+    /// The default as it is written, if there is one.
+    pub default: Option<String>,
+}
+
+/// What the value of an input is.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum InputType {
+    Boolean,
+    Number,
+    /// A text, or one of the types whose value is one.
+    Text,
 }
 
 /// The job of a workflow.
@@ -65,7 +74,10 @@ pub struct DispatchInput {
 pub struct WorkflowJob {
     /// The name of the workflow, if it has one.
     pub workflow: Option<String>,
-    pub dispatch_inputs: Vec<DispatchInput>,
+    /// The inputs that a person gives when they start the workflow by hand.
+    pub dispatch_inputs: Vec<WorkflowInput>,
+    /// The inputs that a workflow which calls this one gives.
+    pub call_inputs: Vec<WorkflowInput>,
     /// The names in `runs-on`: the labels, then the group.
     pub runs_on: Vec<String>,
     /// The key of the job below `jobs`.
@@ -154,7 +166,8 @@ fn with_workflow(
     Ok(WorkflowJob {
         cache_mode: own.cache_mode.or(cache_mode),
         workflow: workflow.text("name")?,
-        dispatch_inputs: dispatch_inputs(workflow.get("on"))?,
+        dispatch_inputs: inputs(workflow.get("on"), "workflow_dispatch")?,
+        call_inputs: inputs(workflow.get("on"), "workflow_call")?,
         env: env.collect::<Result<_, _>>()?,
         defaults_run: defaults_run(workflow.get("defaults"), job.get("defaults"))?,
         ..own
@@ -178,6 +191,7 @@ fn own_parts(id: String, job: &Fields<'_>) -> Result<WorkflowJob, ManifestError>
     Ok(WorkflowJob {
         workflow: None,
         dispatch_inputs: Vec::new(),
+        call_inputs: Vec::new(),
         runs_on: Vec::new(),
         name: job_name(&id, job)?,
         id,
@@ -274,32 +288,36 @@ fn name(token: &Token) -> Option<String> {
     coerce_literal_to_string(&token.value, "runs-on").ok()
 }
 
-/// The inputs of `workflow_dispatch` in the triggers `on`.
-fn dispatch_inputs(on: Option<&Token>) -> Result<Vec<DispatchInput>, ManifestError> {
+/// The inputs of `trigger` in the triggers `on`.
+fn inputs(on: Option<&Token>, trigger: &str) -> Result<Vec<WorkflowInput>, ManifestError> {
     let member = |token: Option<&Token>, name: &str| match token {
         Some(token) if matches!(token.value, TokenValue::Mapping(_)) => {
             Ok(Fields::of(token, name)?.get(name).cloned())
         }
         _ => Ok::<_, ManifestError>(None),
     };
-    let dispatch = member(on, "workflow_dispatch")?;
-    let Some(inputs) = member(dispatch.as_ref(), "inputs")? else {
+    let trigger = member(on, trigger)?;
+    let Some(inputs) = member(trigger.as_ref(), "inputs")? else {
         return Ok(Vec::new());
     };
     let inputs = Fields::of(&inputs, "inputs")?.0;
-    let read = |(name, input)| dispatch_input(name, input);
+    let read = |(name, input)| workflow_input(name, input);
     inputs.into_iter().map(read).collect()
 }
 
-fn dispatch_input(name: String, input: &Token) -> Result<DispatchInput, ManifestError> {
+fn workflow_input(name: String, input: &Token) -> Result<WorkflowInput, ManifestError> {
     let fields = match input.value {
         TokenValue::Null => Fields(Vec::new()),
         _ => Fields::of(input, &name)?,
     };
-    Ok(DispatchInput {
+    Ok(WorkflowInput {
         name,
-        is_boolean: fields.text("type")?.as_deref() == Some("boolean"),
-        default: fields.text("default")?.unwrap_or_default(),
+        input_type: match fields.text("type")?.as_deref() {
+            Some("boolean") => InputType::Boolean,
+            Some("number") => InputType::Number,
+            _ => InputType::Text,
+        },
+        default: fields.text("default")?,
     })
 }
 

@@ -3,6 +3,7 @@ use std::path::Path;
 
 use flate2::Compression;
 use flate2::write::GzEncoder;
+use openrunner_protocol::gitea::ServerType;
 use openrunner_protocol::http;
 use openrunner_protocol::job_message::{self, JobBody, StepReference};
 use openrunner_protocol::results::Step as ResultsStep;
@@ -608,7 +609,7 @@ pub(crate) fn serve_gitea(store: &mut ActionStore, url: &str) {
     let github = [("repository", "own/flow"), ("sha", "c0")]
         .map(|(name, value)| (name.to_owned(), Some(ContextData::String(value.to_owned()))));
     let body = JobBody {
-        gitea: true,
+        server: Some(ServerType::Gitea),
         context_data: vec![(
             "github".to_owned(),
             Some(ContextData::Dictionary(github.into())),
@@ -663,7 +664,7 @@ async fn a_gitea_job_gets_its_actions_without_a_launch_service() {
     let mut h = new_harness(root.path(), &tls, "org/outer", "v1");
     let builder = other.trusting(tls.trusting(http::client_builder()));
     h.client = builder.build().unwrap();
-    h.body.gitea = true;
+    h.body.server = Some(ServerType::Gitea);
     h.body.variables.clear();
     h.body.endpoints[0].url = Some(tls.url(""));
 

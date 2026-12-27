@@ -50,7 +50,22 @@ fn with_strategy(strategy: &str) -> Task {
 }
 
 fn body(task: &Task) -> JobBody {
-    job_of(task, SERVER).unwrap().body
+    job_of(task, ServerType::Gitea, SERVER).unwrap().body
+}
+
+/// The job that a Forgejo server sends as `task`.
+fn forgejo(task: &Task) -> JobBody {
+    let job = job_of(task, ServerType::Forgejo, SERVER);
+    job.unwrap().body
+}
+
+/// Whether a step can read `expression`.
+fn is_known(body: &JobBody, expression: &str) -> bool {
+    let contexts = JobContexts::from_message(body).unwrap();
+    let values = contexts.contexts();
+    let token = Token::new(TokenValue::Expression(expression.to_owned()));
+    let templates = Templates::new(&[], &values, Functions::Step);
+    templates.default_input(Some(&token)).is_ok()
 }
 
 /// The text of `expression` in a step of the job.
@@ -107,7 +122,7 @@ fn a_recorded_task_gives_the_values_of_its_job() {
     task.secrets = secrets
         .map(|(name, value)| (name.clone(), secret(value)))
         .collect();
-    let job = job_of(&task, SERVER).unwrap();
+    let job = job_of(&task, ServerType::Gitea, SERVER).unwrap();
     assert_eq!(job.id, "many");
     let secrets: Value = serde_json::from_str(&read(&job.body, "toJSON(secrets)")).unwrap();
     assert_eq!(secrets, sent["secrets"]);
@@ -150,7 +165,7 @@ fn a_step_gets_each_github_variable_as_a_gitea_one() {
             "{name}"
         );
     }
-    body.gitea = false;
+    body.server = None;
     assert_eq!(has(&body, "GITHUB_SHA").as_deref(), Some("0123"));
     assert_eq!(has(&body, "GITEA_SHA"), None);
     let contexts = JobContexts::from_message(&body).unwrap();
@@ -283,7 +298,11 @@ fn a_matrix_that_is_not_one_combination_is_refused() {
         "'${{ fromJSON(vars.N) }}'",
         "[1]",
     ] {
-        let result = job_of(&with_strategy(&format!("{{matrix: {matrix}}}")), SERVER);
+        let result = job_of(
+            &with_strategy(&format!("{{matrix: {matrix}}}")),
+            ServerType::Gitea,
+            SERVER,
+        );
         assert!(
             matches!(result, Err(JobError::Matrix)),
             "{matrix}: {result:?}"
@@ -345,4 +364,92 @@ fn a_called_workflow_has_its_inputs_and_the_event_around_it() {
         .unwrap()
         .remove("original_event_inputs");
     assert_eq!(read(&body_of(&task), "github.event.inputs"), "");
+}
+
+/// Its members are those that a server of this kind sends.
+#[test]
+fn a_job_of_a_forgejo_server_has_the_names_of_that_server() {
+    let context = json!({
+        "actor": "example-user",
+        "event_name": "push",
+        "forgejo_default_actions_url": "https://actions.example.com",
+        "forgejo_runtime_token": "fake-runtime-token",
+        "forgejo_server_version": "17.0.5",
+        "run_id": "8",
+        "sha": "0123",
+    });
+    let task = task("jobs: {a: {steps: []}}", context);
+    let of_forgejo = forgejo(&task);
+    let of_gitea = body(&task);
+    for (name, here, there) in [
+        ("github", true, true),
+        ("forgejo", true, false),
+        ("forge", true, false),
+        ("gitea", false, true),
+    ] {
+        let sha = format!("{name}.sha");
+        assert_eq!(is_known(&of_forgejo, &sha), here, "{name}");
+        assert_eq!(is_known(&of_gitea, &sha), there, "{name}");
+        if here {
+            assert_eq!(read(&of_forgejo, &sha), "0123", "{name}");
+        }
+    }
+
+    let mut contexts = JobContexts::from_message(&of_forgejo).unwrap();
+    let mut variables = crate::setup::evaluate_job_env(&of_forgejo, &mut contexts, None).unwrap();
+    variables.extend(contexts.step_variables());
+    for (name, value) in [
+        ("ACT", "true"),
+        ("FORGEJO_ACTIONS", "true"),
+        ("FORGEJO_ACTOR", "example-user"),
+        ("FORGEJO_RUN_ID", "8"),
+        ("FORGEJO_SHA", "0123"),
+        ("GITHUB_SHA", "0123"),
+    ] {
+        assert!(
+            variables.contains(&(name.to_owned(), value.to_owned())),
+            "{name}"
+        );
+    }
+    let of_others = variables
+        .iter()
+        .find(|(name, _)| name.starts_with("GITEA_"));
+    assert_eq!(of_others, None);
+
+    let places = of_forgejo.variables.iter();
+    let place = places.clone().find(|(name, _)| name == DEFAULT_SERVER);
+    let expected = VariableValue::Plain("https://actions.example.com".to_owned());
+    assert_eq!(place.map(|(_, value)| value), Some(&expected));
+    let runtime = &of_forgejo.endpoints[0].parameters[0].1;
+    assert_eq!(runtime.expose(), "fake-runtime-token");
+    assert!(!read(&of_forgejo, "toJSON(github)").contains("fake-runtime-token"));
+}
+
+/// The server writes what the caller gives as the default of the input.
+#[test]
+fn a_workflow_that_a_forgejo_server_calls_has_typed_inputs() {
+    let workflow = concat!(
+        "on:\n",
+        "  workflow_call:\n",
+        "    inputs:\n",
+        "      word: {default: from-caller, type: string}\n",
+        "      digits: {default: '1.10', type: string}\n",
+        "      empty: {default: '', type: string}\n",
+        "      flag: {default: true, type: boolean}\n",
+        "      number: {default: 7, type: number}\n",
+        "      nothing: {default: null, type: string}\n",
+        "      noflag: {default: null, type: boolean}\n",
+        "      nonumber: {default: null, type: number}\n",
+        "jobs: {a: {steps: []}}\n",
+    );
+    let context = json!({"event_name": "workflow_call", "event": {}});
+    let task = task(workflow, context);
+    let body = forgejo(&task);
+    let inputs: Value = serde_json::from_str(&read(&body, "toJSON(inputs)")).unwrap();
+    let expected = json!({
+        "word": "from-caller", "digits": "1.10", "empty": "", "flag": true, "number": 7,
+        "nothing": null, "noflag": false, "nonumber": null,
+    });
+    assert_eq!(inputs, expected);
+    assert_eq!(read(&body, "github.event_name"), "workflow_call");
 }

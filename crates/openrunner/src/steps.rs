@@ -596,7 +596,7 @@ fn evaluate_job_outputs<S: Sender>(
     match evaluated {
         Ok(outputs) => {
             for (key, value) in outputs {
-                let refusal = body.gitea.then(|| too_long(&key, &value)).flatten();
+                let refusal = body.server.and_then(|_| too_long(&key, &value));
                 record_one_output(timeline, complete, job_outputs, (key, value), refusal)?;
             }
         }

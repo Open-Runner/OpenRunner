@@ -3,10 +3,10 @@
 
 use std::collections::BTreeMap;
 
-use openrunner_protocol::gitea::{Need, SummaryPlace, Task, TaskResult};
+use openrunner_protocol::gitea::{Need, ServerType, SummaryPlace, Task, TaskResult};
 use openrunner_protocol::github::Secret;
 use openrunner_protocol::job_message::{ContextData, Endpoint, Token, TokenValue, VariableValue};
-use openrunner_template::DispatchInput;
+use openrunner_template::{InputType, WorkflowInput};
 use serde_json::{Map, Value};
 
 use crate::action_exec::{PIPELINES_URL, RESULTS_URL};
@@ -53,22 +53,32 @@ const WORKFLOW_CALL: &str = "gitea_workflow_call";
 
 type Pairs = Vec<(String, Option<ContextData>)>;
 
-/// The job of `task`, which the server at `server_url` sent.
+/// The job of `task`, which the server of the kind `server_type` at
+/// `server_url` sent.
 ///
 /// # Errors
 ///
 /// Fails when the workflow of the task cannot be read, or when its matrix is
 /// not the one combination of this job.
-pub fn job_of(task: &Task, server_url: &str) -> Result<GiteaJob, JobError> {
+pub fn job_of(
+    task: &Task,
+    server_type: ServerType,
+    server_url: &str,
+) -> Result<GiteaJob, JobError> {
     let mut job = gitea_job::translate(&task.workflow, server_url)?;
     let matrix = matrix(job.strategy.as_ref())?;
     let context = restored(&task.context);
     let github = github(&context, job.workflow.as_deref(), server_url);
-    let inputs = inputs(&task.context, &context, &job.dispatch_inputs);
+    let inputs = match server_type {
+        ServerType::Forgejo if text(&context, "event_name") == "workflow_call" => {
+            job.call_inputs.iter().map(call_input).collect()
+        }
+        _ => inputs(&task.context, &context, &job.dispatch_inputs),
+    };
     let strategy = strategy(job.strategy.as_ref(), !matrix.is_empty());
     let vars = task.vars.iter().map(|(name, value)| pair(name, value));
     let body = &mut job.body;
-    body.gitea = true;
+    body.server = Some(server_type);
     body.context_data = [
         ("github", github),
         ("inputs", inputs),
@@ -80,9 +90,10 @@ pub fn job_of(task: &Task, server_url: &str) -> Result<GiteaJob, JobError> {
     ]
     .map(|(name, pairs)| (name.to_owned(), Some(ContextData::Dictionary(pairs))))
     .into();
-    body.variables = variables(task);
-    body.endpoints = vec![connection(task, server_url)];
-    body.environment_variables.push(marks(&task.context));
+    body.variables = variables(task, server_type);
+    body.endpoints = vec![connection(task, server_type, server_url)];
+    body.environment_variables
+        .push(marks(&task.context, server_type));
     Ok(job)
 }
 
@@ -155,7 +166,7 @@ fn github(context: &Map<String, Value>, workflow: Option<&str>, server_url: &str
 fn inputs(
     task: &Map<String, Value>,
     context: &Map<String, Value>,
-    declared: &[DispatchInput],
+    declared: &[WorkflowInput],
 ) -> Pairs {
     if let Some(call) = task.get(WORKFLOW_CALL) {
         let inputs = call.get("inputs").and_then(Value::as_object);
@@ -165,24 +176,41 @@ fn inputs(
         return Pairs::new();
     }
     let given = context.get("event").and_then(|event| event.get("inputs"));
-    let read = |input: &DispatchInput| {
+    let read = |input: &WorkflowInput| {
         let given = given.and_then(|given| given.get(&input.name));
         (input.name.clone(), dispatch_input(input, given))
     };
     declared.iter().map(read).collect()
 }
 
-fn dispatch_input(input: &DispatchInput, given: Option<&Value>) -> Option<ContextData> {
+fn dispatch_input(input: &WorkflowInput, given: Option<&Value>) -> Option<ContextData> {
     let value = given.and_then(data);
-    if !input.is_boolean {
-        return value.or_else(|| Some(ContextData::String(input.default.clone())));
+    let default = input.default.as_deref().unwrap_or_default();
+    if input.input_type != InputType::Boolean {
+        return value.or_else(|| Some(ContextData::String(default.to_owned())));
     }
     match value {
         Some(ContextData::String(text)) if text == "true" => Some(ContextData::Boolean(true)),
         Some(ContextData::String(text)) if text == "false" => Some(ContextData::Boolean(false)),
-        None => boolean(&input.default).map(ContextData::Boolean),
+        None => boolean(default).map(ContextData::Boolean),
         value => value,
     }
+}
+
+/// The value that the server wrote as the default of an input of a called
+/// workflow. A text that is no value of the type stays a text.
+fn call_input(input: &WorkflowInput) -> (String, Option<ContextData>) {
+    let text = input.default.as_deref();
+    let value = match input.input_type {
+        InputType::Boolean => boolean(text.unwrap_or_default()).map(ContextData::Boolean),
+        InputType::Number => {
+            let number = text.and_then(|text| text.parse().ok());
+            number.map(ContextData::Number)
+        }
+        InputType::Text => None,
+    };
+    let value = value.or_else(|| text.map(|text| ContextData::String(text.to_owned())));
+    (input.name.clone(), value)
 }
 
 /// The boolean that a default is written as; an empty one is false.
@@ -312,7 +340,14 @@ fn job_token(task: &Task) -> &str {
     given.unwrap_or_else(|| text(&task.context, "token"))
 }
 
-fn variables(task: &Task) -> Vec<(String, VariableValue)> {
+/// The member `name` of the task context that begins with the name of the
+/// server.
+fn own<'a>(task: &'a Task, server_type: ServerType, name: &str) -> &'a str {
+    let server = server_type.prefix().to_ascii_lowercase();
+    text(&task.context, &format!("{server}_{name}"))
+}
+
+fn variables(task: &Task, server_type: ServerType) -> Vec<(String, VariableValue)> {
     let plain = |name: &str, value: &str| {
         let value = VariableValue::Plain(value.to_owned());
         (name.to_owned(), value)
@@ -326,7 +361,7 @@ fn variables(task: &Task) -> Vec<(String, VariableValue)> {
         plain(SERVICE_COMMAND, "true"),
         plain(
             DEFAULT_SERVER,
-            text(&task.context, "gitea_default_actions_url"),
+            own(task, server_type, "default_actions_url"),
         ),
         (GITHUB_TOKEN.to_owned(), token),
     ];
@@ -334,8 +369,8 @@ fn variables(task: &Task) -> Vec<(String, VariableValue)> {
 }
 
 /// The services that the actions of the job call, with their tokens.
-fn connection(task: &Task, server_url: &str) -> Endpoint {
-    let runtime = runtime_token(task);
+fn connection(task: &Task, server_type: ServerType, server_url: &str) -> Endpoint {
+    let runtime = runtime_token(task, server_type);
     let mut parameters = vec![(ACCESS_TOKEN.to_owned(), Secret::new(runtime.to_owned()))];
     let mut data = vec![
         (
@@ -361,14 +396,16 @@ fn connection(task: &Task, server_url: &str) -> Endpoint {
 
 /// The variables by which a workflow finds out where it runs; they win over
 /// the `env` of the workflow.
-fn marks(context: &Map<String, Value>) -> Token {
+fn marks(context: &Map<String, Value>, server_type: ServerType) -> Token {
+    let own = |name: &str| format!("{}_{name}", server_type.prefix());
     let marks = [
-        ("ACT", "true"),
-        ("GITEA_ACTIONS", "true"),
-        ("GITEA_ACTIONS_RUNNER_VERSION", env!("CARGO_PKG_VERSION")),
-        ("GITEA_RUN_ID", text(context, "run_id")),
+        ("ACT".to_owned(), "true"),
+        (own("ACTIONS"), "true"),
+        (own("ACTIONS_RUNNER_VERSION"), env!("CARGO_PKG_VERSION")),
+        (own("RUN_ID"), text(context, "run_id")),
     ];
-    literals(marks.into_iter().filter(|(_, value)| !value.is_empty()))
+    let marks = marks.iter().map(|(name, value)| (name.as_str(), *value));
+    literals(marks.filter(|(_, value)| !value.is_empty()))
 }
 
 /// Environment variables without expressions.
@@ -382,14 +419,18 @@ pub fn literals<'a>(variables: impl IntoIterator<Item = (&'a str, &'a str)>) -> 
 /// Where the summaries of the steps of `task` go on a server with
 /// `capabilities`; none for one that takes no summaries.
 #[must_use]
-pub fn summary_place(task: &Task, capabilities: Option<&str>) -> Option<SummaryPlace> {
-    let token = Secret::new(runtime_token(task).to_owned());
+pub fn summary_place(
+    task: &Task,
+    server_type: ServerType,
+    capabilities: Option<&str>,
+) -> Option<SummaryPlace> {
+    let token = Secret::new(runtime_token(task, server_type).to_owned());
     SummaryPlace::of(capabilities, text(&task.context, "run_id"), &token)
 }
 
 /// The token for the services that the actions of the job call.
-fn runtime_token(task: &Task) -> &str {
-    match text(&task.context, "gitea_runtime_token") {
+fn runtime_token(task: &Task, server_type: ServerType) -> &str {
+    match own(task, server_type, "runtime_token") {
         "" => job_token(task),
         token => token,
     }

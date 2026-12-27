@@ -495,7 +495,7 @@ impl<'a> Resolver<'a> {
         settings: &JobSettings,
         job: (&'a str, &'a str),
     ) -> Result<Self, PrepareActionError> {
-        if body.gitea {
+        if body.server.is_some() {
             return Ok(Self {
                 way: Way::Gitea(GiteaActions::of(body).map_err(PrepareActionError::Step)?),
                 access: ArchiveAccess {

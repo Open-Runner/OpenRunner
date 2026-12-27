@@ -129,6 +129,26 @@ pub enum ServerType {
     Forgejo,
 }
 
+impl ServerType {
+    /// The further names of the `github` context in a job of the server.
+    #[must_use]
+    pub fn context_names(self) -> &'static [&'static str] {
+        match self {
+            Self::Gitea => &["gitea"],
+            Self::Forgejo => &["forgejo", "forge"],
+        }
+    }
+
+    /// How the variables of the server start.
+    #[must_use]
+    pub fn prefix(self) -> &'static str {
+        match self {
+            Self::Gitea => "GITEA",
+            Self::Forgejo => "FORGEJO",
+        }
+    }
+}
+
 impl Display for ServerType {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(match self {

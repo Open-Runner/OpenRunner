@@ -11,6 +11,7 @@
 
 use serde_json::Number;
 
+use crate::gitea::ServerType;
 use crate::github::Secret;
 use crate::guid::Guid;
 use crate::json_tree::{self, Fields, Node};
@@ -152,9 +153,9 @@ pub struct Endpoint {
 /// The parts of the job message a job run reads.
 #[derive(Clone, Debug, Default, PartialEq)]
 pub struct JobBody {
-    /// The job comes from a Gitea server: the `github` context has the
-    /// second name `gitea`, and each `GITHUB_` variable of it a `GITEA_` one.
-    pub gitea: bool,
+    /// The kind of the server that sent the job as a task; none for a job of
+    /// github.com.
+    pub server: Option<ServerType>,
     pub steps: Vec<Step>,
     pub variables: Vec<(String, VariableValue)>,
     pub mask: Vec<MaskHint>,

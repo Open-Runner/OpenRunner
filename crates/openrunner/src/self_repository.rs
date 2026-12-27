@@ -29,7 +29,7 @@ pub(crate) struct SelfRepository {
 
 impl SelfRepository {
     pub(crate) fn of(body: &JobBody) -> Self {
-        if body.gitea {
+        if body.server.is_some() {
             return Self::of_gitea(body);
         }
         Self {
