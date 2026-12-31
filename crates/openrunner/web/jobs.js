@@ -1,102 +1,70 @@
-/** The status page and the list of the jobs. */
+/** The list of the jobs and the rows of jobs and registrations. */
 
 import { get, repeat } from "./api.js";
 import { el, icon, loading, refresh, show } from "./dom.js";
-import { ago, dateTime, duration, t } from "./texts.js";
+import { details, known, smallLine, stateIcon, stateOf, took } from "./steps.js";
+import { ago, dateTime, t } from "./texts.js";
 
 const WAIT = 3000;
 
 /** A filter makes the server read the record of each job. */
 const WAIT_FILTERED = 10000;
 
-/** The jobs that the status page shows. */
-const RECENT = 8;
-
-/** The registrations that the status page shows, and more only when they need a look. */
-const SHOWN = 10;
-
-/** The milliseconds that the icon of a running job takes for one turn. */
-const TURN = 1200;
-
-const STATE_ICONS = {
-  success: "check",
-  failure: "cross",
-  abandoned: "cross",
-  cancelled: "dash",
-  skipped: "dash",
-  running: "ring",
-  pending: "ring",
-  cut: "mark",
-  unreadable: "mark",
-};
-
-/** How a job ended, or what it does. */
-export function stateOf(job) {
-  if (job.record?.conclusion) {
-    return job.record.conclusion;
-  }
-  if (job.running) {
-    return "running";
-  }
-  return job.record ? "cut" : "unreadable";
-}
-
-/** The icon of a state; its name is there for screen readers and on hover. */
-export function stateIcon(state) {
-  const name = t(`state.${state}`);
-  const shape = icon(STATE_ICONS[state]);
-  if (state === "running") {
-    // A new icon turns on from where the one before it was.
-    shape.style.animationDelay = `-${Date.now() % TURN}ms`;
-  }
+/** The name of a repository, with its owner in the background. */
+export function repositoryName(repository) {
+  const [owner, ...rest] = repository.split("/");
+  const name = rest.join("/");
   return el(
     "span",
-    { class: `state state-${state}`, role: "img", "aria-label": name, title: name },
-    shape,
+    { class: "repository", title: repository },
+    name && el("span", { class: "owner" }, `${owner}/`),
+    name || owner,
   );
 }
 
-/** The time a record took until its end, or until now while it runs. */
-export function took(record, running) {
-  const end = record.finished_at ?? (running ? new Date() : null);
-  return record.started_at && end ? duration(record.started_at, end) : null;
-}
-
-function jobRow(job) {
-  const record = job.record;
-  const run = record && [record.workflow, record.run_number && `#${record.run_number}`];
-  const about = record
-    ? [record.repository, run.filter(Boolean).join(" "), record.event, record.registration]
-    : [t("job.unreadable")];
-  return el(
-    "li",
-    { class: "job-row" },
-    stateIcon(stateOf(job)),
-    el(
-      "div",
-      { class: "job-main" },
-      el("a", { href: `#/jobs/${job.id}` }, record?.name || job.id),
-      el("p", { class: "job-about muted" }, ...about.filter(Boolean).map((one) => el("span", {}, one))),
-    ),
-    record &&
+function jobRow(job, detail) {
+  const { id, record, running } = job;
+  const state = stateOf(job);
+  if (!record) {
+    return el(
+      "li",
+      { class: "row" },
+      stateIcon(state),
       el(
         "div",
-        { class: "job-time muted" },
-        el(
-          "time",
-          { datetime: record.started_at, title: dateTime(record.started_at) },
-          ago(record.started_at),
-        ),
-        el("span", {}, took(record, job.running)),
+        { class: "row-main" },
+        el("a", { href: `#/jobs/${id}` }, id),
+        el("p", { class: "muted" }, t("job.unreadable")),
       ),
+      icon("chevron"),
+    );
+  }
+  return el(
+    "li",
+    { class: "row" },
+    stateIcon(state),
+    el(
+      "p",
+      { class: "row-main row-name" },
+      el("a", { href: `#/jobs/${id}` }, repositoryName(record.repository || record.name)),
+      el("span", { class: "muted" }, record.name),
+    ),
+    smallLine(detail),
+    el("span", { class: "row-took muted" }, took(record, running)),
+    el(
+      "time",
+      { class: "muted", datetime: record.started_at, title: dateTime(record.started_at) },
+      ago(record.finished_at ?? record.started_at),
+    ),
     icon("chevron"),
   );
 }
 
-function jobList(jobs) {
+/** The rows of `jobs`; `known` has the jobs with their steps by their ids. */
+export function jobList(jobs, known) {
   return jobs.length === 0
     ? el("p", { class: "empty" }, t("jobs.none"))
-    : el("ul", { class: "rows" }, ...jobs.map(jobRow));
+    : el("ul", { class: "rows" }, ...jobs.map((job) => jobRow(job, known.get(job.id))));
 }
 
 /**
@@ -117,34 +85,37 @@ export function placeOf(url) {
   return { text: [host, path].filter(Boolean).join("/") || address.host, href: address.href };
 }
 
-function placeLink(url) {
+/** The address or the name of a registration, and its name beside an address. */
+export function registrationName({ name, url }) {
   const place = placeOf(url);
-  return place && el(place.href ? "a" : "span", { href: place.href, rel: "noreferrer" }, place.text);
+  return [
+    place ? repositoryName(place.text) : el("span", { class: "repository" }, name),
+    place && el("span", { class: "muted" }, name),
+  ];
 }
 
-/** A registration and what it does, with `actions` at the end. */
-export function registrationRow(registration, ...actions) {
-  const job = registration.job
-    ? el("a", { href: `#/jobs/${registration.job}` }, t("status.job"))
-    : t(registration.busy ? "status.job" : "status.idle");
+/** What a registration does now. */
+export function doing({ link, busy }) {
+  return t(link === "connected" ? (busy ? "status.job" : "status.idle") : `link.${link}`);
+}
+
+/** A registration as a row that leads to its page. */
+export function registrationRow(registration) {
+  const [title, name] = registrationName(registration);
+  const href = `#/registrations/${encodeURIComponent(registration.name)}`;
+  const { link, busy, failure } = registration;
   return el(
     "li",
-    { class: "registration-row" },
-    el("span", { class: `dot dot-${registration.link}`, "aria-hidden": "true" }),
+    { class: "row" },
+    el("span", { class: `dot dot-${busy && link === "connected" ? "busy" : link}`, "aria-hidden": "true" }),
     el(
       "div",
-      { class: "job-main" },
-      el(
-        "div",
-        { class: "registration-name" },
-        el("strong", {}, registration.name),
-        placeLink(registration.url),
-      ),
-      el("p", { class: "muted" }, t(`link.${registration.link}`)),
-      registration.failure && el("p", { class: "field-failure" }, registration.failure),
+      { class: "row-main" },
+      el("p", { class: "row-name" }, el("a", { href }, title), name),
+      failure && el("p", { class: "field-failure" }, failure),
     ),
-    registration.link === "connected" && el("span", { class: "muted" }, job),
-    ...actions,
+    el("span", { class: "row-state muted" }, doing(registration)),
+    icon("chevron"),
   );
 }
 
@@ -158,7 +129,7 @@ export function facts(pairs) {
 }
 
 /** Whether a registration has lost GitHub or never reached it. */
-function hasProblem({ link }) {
+export function hasProblem({ link }) {
   return ["failed", "disconnected", "reconnecting"].includes(link);
 }
 
@@ -190,52 +161,6 @@ export function aboutAll(registrations) {
   }
   const isFine = total > 0 && registrations.every(({ link }) => link === "connected");
   return isFine ? { about: "status.connected", values: {} } : null;
-}
-
-function registrationList(registrations) {
-  if (registrations.length === 0) {
-    const add = el("a", { class: "button primary", href: "#/registrations" }, t("registrations.add"));
-    return el("div", { class: "empty" }, el("p", {}, t("status.none")), add);
-  }
-  const { sorted, urgent } = ordered(registrations);
-  const shown = sorted.slice(0, Math.max(urgent, SHOWN));
-  const told = aboutAll(registrations);
-  return [
-    told && el("p", { class: "muted" }, t(told.about, told.values)),
-    el("ul", { class: "rows" }, ...shown.map((one) => registrationRow(one))),
-    shown.length < sorted.length &&
-      el("p", {}, el("a", { href: "#/registrations" }, t("status.all_registrations"))),
-  ];
-}
-
-/** Tells that there is a new version, and where it can be installed. */
-function updateNotice({ new_version: version, restarting }) {
-  if (!version || restarting) {
-    return null;
-  }
-  const link = el("a", { href: "#/system" }, t("update.open"));
-  return el("p", { class: "notice news" }, t("update.available", { version }), " ", link);
-}
-
-export function statusView(root, signal) {
-  repeat(signal, WAIT, async () => {
-    const [status, page] = await Promise.all([
-      get("/api/status", signal),
-      get("/api/jobs?page=1", signal),
-    ]);
-    refresh(
-      root,
-      el("h1", {}, t("menu.status")),
-      status.restarting && el("p", { class: "notice" }, t("restart.waiting")),
-      status.hold && el("p", { class: "notice" }, t(`hold.${status.hold.reason}`, status.hold)),
-      updateNotice(status),
-      el("h2", {}, t("status.registrations")),
-      registrationList(status.registrations),
-      el("h2", {}, t("status.recent")),
-      jobList(page.jobs.slice(0, RECENT)),
-      page.total > RECENT && el("p", {}, el("a", { href: "#/jobs" }, t("status.all"))),
-    );
-  });
 }
 
 /** The states that the list can be filtered by. */
@@ -346,7 +271,12 @@ export function jobsView(root, signal, query) {
   });
   repeat(signal, isFiltered ? WAIT_FILTERED : WAIT, async () => {
     const page = await get(`/api/jobs?${queryOf(asked)}`, signal);
-    const jobs = isFiltered && page.total === 0 ? noMatch() : jobList(page.jobs);
-    refresh(list, jobs, pager(page, asked));
+    const draw = (steps) => {
+      const jobs = isFiltered && page.total === 0 ? noMatch() : jobList(page.jobs, steps);
+      refresh(list, jobs, pager(page, asked));
+    };
+    // The steps of a list that is new take a while.
+    draw(known(page.jobs));
+    draw(await details(page.jobs, signal));
   });
 }

@@ -2,8 +2,8 @@
 
 import { get, repeat } from "./api.js";
 import { el, icon } from "./dom.js";
-import { stateIcon } from "./jobs.js";
 import { LineReader, Outline } from "./log_lines.js";
+import { stateIcon } from "./steps.js";
 import { clock, elapsed, t } from "./texts.js";
 
 const WAIT = 1500;
@@ -26,7 +26,8 @@ function paint(element, name, color) {
   }
 }
 
-function pieceNode({ text, style }) {
+/** A part of a line with its colors. */
+export function pieceNode({ text, style }) {
   const marks = ["bold", "faint", "italic", "underline"].filter((mark) => style[mark]);
   if ((style.bg ?? null) !== null) {
     marks.push("painted");

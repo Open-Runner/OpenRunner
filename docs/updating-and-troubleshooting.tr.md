@@ -39,7 +39,7 @@ Windows'ta komutları yönetici olarak açtığınız PowerShell'de çalıştır
 
 ### Web Arayüzünden Güncelleme
 
-[Web arayüzü veya MCP server](web-interface.tr.md) açıkken servis, başladıktan bir dakika sonra ve ardından günde bir kez `update_url` adresine bakar. Yeni sürüm **Durum** ve **Sistem** sayfalarında görünür. **Sistem** sayfasındaki **Güncellemeyi yükle** düğmesi, `openrunner update` ile aynı denetimleri ve aynı kurulumu yapar. `auto_update` kapalıyken siz düğmeye basmadan veya bir MCP istemcisi `install_update` tool'unu kullanmadan hiçbir sürüm yüklenmez.
+[Web arayüzü veya MCP server](web-interface.tr.md) açıkken servis, başladıktan bir dakika sonra ve ardından günde bir kez `update_url` adresine bakar. Yeni sürüm **Şu an** ve **Sistem** sayfalarında görünür. **Sistem** sayfasındaki **Güncellemeyi yükle** düğmesi, `openrunner update` ile aynı denetimleri ve aynı kurulumu yapar. `auto_update` kapalıyken siz düğmeye basmadan veya bir MCP istemcisi `install_update` tool'unu kullanmadan hiçbir sürüm yüklenmez.
 
 Servis normal bir kullanıcıyla çalışır. Bu yüzden bir sürümü ancak `<data_dir>/versions` dizinine ve değiştireceği symlink'in dizinine yazabiliyorsa yükleyebilir. macOS kurulum betiği kurulumu böyle yapar. Linux'ta `deploy/install.sh`, servisin değiştirebileceği bir symlink'i `<data_dir>/versions` dizinine koyar. Bu symlink'ten önceki kurulumlarda yeni betiği bir kez çalıştırın. O zamana kadar sayfa yeni sürümü gösterir, siz de onu `openrunner update` ile kurarsınız.
 

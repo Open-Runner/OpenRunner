@@ -3,9 +3,10 @@
 import { get, post, repeat } from "./api.js";
 import { ask } from "./ask.js";
 import { build, el, icon, nameTab, refresh, show } from "./dom.js";
-import { facts, stateIcon, stateOf, took } from "./jobs.js";
+import { facts, repositoryName } from "./jobs.js";
 import { showLog } from "./log.js";
 import { markdown } from "./markdown.js";
+import { stateIcon, stateOf, stepLine, stepState, took } from "./steps.js";
 import { dateTime, errorText, SERVERS, t } from "./texts.js";
 
 const WAIT = 2000;
@@ -45,16 +46,6 @@ export function summaryReader(path, signal) {
   };
 }
 
-function stepState(step, running) {
-  if (step.conclusion) {
-    return step.conclusion;
-  }
-  if (!running) {
-    return "cut";
-  }
-  return step.status === "in_progress" ? "running" : "pending";
-}
-
 /** A step that opens to its log and its summary. */
 class StepRow {
   /** The address of what the job and the step have, by its kind. */
@@ -91,6 +82,14 @@ class StepRow {
       this.#time,
     );
     this.element = el("li", { class: "step" }, this.#button, this.#body);
+  }
+
+  /** Opens the step and brings it into sight. */
+  reveal() {
+    this.#chosen = true;
+    this.#toggle(true);
+    this.#button.focus({ preventScroll: true });
+    this.element.scrollIntoView({ block: "start" });
   }
 
   update(step, running, hasSummary) {
@@ -166,16 +165,15 @@ class StepRow {
 function about(job) {
   const record = job.record;
   const run = [record.workflow, record.run_number && `#${record.run_number}`];
+  const registration = `#/registrations/${encodeURIComponent(record.registration)}`;
   return facts([
-    ["job.repository", record.repository],
     ["job.workflow", run.filter(Boolean).join(" ")],
     ["job.attempt", record.run_attempt === "1" ? null : record.run_attempt],
-    ["job.event", record.event],
     ["job.ref", record.ref.replace(/^refs\/(heads|tags)\//, "")],
     ["job.commit", record.sha.slice(0, 7)],
-    ["job.registration", record.registration],
+    ["job.event", record.event],
+    ["job.registration", el("a", { href: registration }, record.registration)],
     ["job.started", dateTime(record.started_at)],
-    ["job.duration", took(record, job.running)],
   ]);
 }
 
@@ -187,25 +185,39 @@ function head(job) {
       !job.running && el("p", { class: "empty" }, t("job.unreadable")),
     ];
   }
-  const address = runAddress(job.record);
-  const errors = job.record.errors.map((error) => el("li", {}, error));
   return [
-    el("h1", {}, stateIcon(state), job.record.name),
+    el("p", { class: "job-repository" }, repositoryName(job.record.repository)),
     el(
-      "p",
-      { class: "job-about muted" },
-      el("span", {}, t(`state.${state}`)),
-      address &&
-        el(
-          "a",
-          { href: address, target: "_blank", rel: "noopener noreferrer" },
-          t("job.open", { server: serverOf(job.record) }),
-        ),
+      "h1",
+      {},
+      stateIcon(state),
+      el("span", {}, job.record.name),
+      el("span", { class: "job-took" }, took(job.record, job.running)),
     ),
     about(job),
-    errors.length > 0 &&
-      el("section", { class: "errors" }, el("h2", {}, t("job.errors")), el("ul", {}, ...errors)),
   ];
+}
+
+/** What the server was told that went wrong in the job. */
+function errorsOf({ record }) {
+  const errors = (record?.errors ?? []).map((error) => el("li", {}, error));
+  return (
+    errors.length > 0 &&
+    el("section", { class: "errors" }, el("h2", {}, t("job.errors")), el("ul", {}, ...errors))
+  );
+}
+
+/** The link to the run on the server that gave the job. */
+function runLink({ record }) {
+  const address = record && runAddress(record);
+  return (
+    address &&
+    el(
+      "a",
+      { class: "button", href: address, target: "_blank", rel: "noopener noreferrer" },
+      t("job.open", { server: serverOf(record) }),
+    )
+  );
 }
 
 /** Cancels the job `id`; it is there while the job runs. */
@@ -283,6 +295,11 @@ class Steps {
     }
   }
 
+  /** Opens the step `id`. */
+  reveal(id) {
+    this.#rows.get(id)?.reveal();
+  }
+
   #row(job, step) {
     if (!this.#rows.has(step)) {
       this.#rows.set(step, new StepRow(job, step, this.#signal));
@@ -295,8 +312,24 @@ export function jobView(root, signal, id) {
   const info = el("div", { class: "job-info" });
   // Beside the information, which is drawn again while the job runs.
   const cancel = new Cancel(id, signal);
-  const top = el("header", { class: "job-head" }, info, cancel.element);
+  const run = el("div", {});
+  const errors = el("div", {});
+  const top = el(
+    "header",
+    { class: "job-head" },
+    info,
+    el("div", { class: "job-actions" }, run, cancel.element),
+  );
   const list = el("ol", { class: "steps" });
+  const line = el("nav", { class: "panel job-line", "aria-label": t("job.steps") });
+  // The names on the line lead to their steps on this page.
+  line.addEventListener("click", (event) => {
+    const link = event.target.closest("a");
+    if (link) {
+      event.preventDefault();
+      steps.reveal(link.getAttribute("href").split("/").at(-1));
+    }
+  });
   const times = el("input", {
     type: "checkbox",
     on: { change: () => list.classList.toggle("with-times", times.checked) },
@@ -315,9 +348,15 @@ export function jobView(root, signal, id) {
       return false;
     }
     if (!root.contains(top)) {
-      show(root, top, bar, list);
+      show(root, top, line, errors, bar, list);
     }
     refresh(info, ...head(job));
+    refresh(run, runLink(job));
+    refresh(errors, errorsOf(job));
+    line.hidden = !job.record?.steps.length;
+    if (!line.hidden) {
+      refresh(line, stepLine(job, (step) => `#/jobs/${id}/${step.id}`));
+    }
     nameTab(job.record?.name || job.id);
     cancel.update(job);
     steps.update(job);

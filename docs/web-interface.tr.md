@@ -111,22 +111,22 @@ web_url = "https://runner.example.com"
 
 ## Web Arayüzünü Kullanma
 
-Arayüzün dili tarayıcınıza, teması sisteminize göre seçilir. İkisini de menüden değiştirebilirsiniz.
+Arayüzün dili tarayıcınıza, teması sisteminize göre seçilir. İkisini de her sayfanın üstündeki iki düğmeyle değiştirebilirsiniz. Düğmelerin yanındaki arama alanı kayıtları, repoları ve ayarları bulur. `/` tuşu sizi bu alana götürür.
 
-| Sayfa        | Yapabilecekleriniz                                                                                                                                                                                           |
-|--------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **Durum**    | Her kaydın kendi sunucusuyla bağlantısını ve son işleri görürsünüz. Sorunlu kayıtlar en üsttedir                                                                                                             |
-| **İşler**    | İşleri duruma, repoya ve kayda göre filtrelersiniz. Bir işin adımlarını, log'larını ve özetlerini açar, çalışan adımı canlı izler veya işi iptal edersiniz                                                   |
-| **Kayıtlar** | GitHub'da veya `https` kullanan bir [Gitea veya Forgejo sunucusunda](gitea.tr.md) repository, organization veya enterprise ekler ya da silersiniz; sunucuyu bir [GitHub App](github-app.tr.md)'e bağlarsınız |
-| **Ayarlar**  | `config.toml` ayarlarını değiştirirsiniz. Sayfa, yeniden başlatmayı veya sonraki komutu bekleyen ayarları belirtir ve bir environment variable'ın belirlediği ayarları kilitler                              |
-| **Sistem**   | Sürümü ve makineyi görür, yeni sürümü yükler veya servisi yeniden başlatırsınız                                                                                                                              |
+| Sayfa        | Yapabilecekleriniz                                                                                                                                                                                                                                                                                                                                        |
+|--------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Şu an**    | Çalışan her işi adımlarından oluşan bir hat olarak ve log'unun son satırlarıyla görürsünüz. Hata veren işler ilk hatalarıyla birlikte, son biten işler de yanlarında listelenir                                                                                                                                                                           |
+| **İşler**    | İşleri duruma, repoya ve kayda göre filtrelersiniz. Bir işin adımlarını, log'larını ve özetlerini açar, çalışan adımı canlı izler veya işi iptal edersiniz                                                                                                                                                                                                |
+| **Kayıtlar** | Kayıtlarda arama yapar veya yalnızca sorunlu olanları gösterirsiniz. Bir kaydı açınca işlerini görür, kendi ayarlarını değiştirir veya kaydı silersiniz. GitHub'da veya `https` kullanan bir [Gitea veya Forgejo sunucusunda](gitea.tr.md) repository, organization veya enterprise eklersiniz; sunucuyu bir [GitHub App](github-app.tr.md)'e bağlarsınız |
+| **Ayarlar**  | `config.toml` dosyasındaki, bütün sunucuda geçerli ayarları değiştirirsiniz. Sayfa, yeniden başlatmayı veya sonraki komutu bekleyen ayarları belirtir ve bir environment variable'ın belirlediği ayarları kilitler                                                                                                                                        |
+| **Sistem**   | Sürümü ve makineyi görür, yeni sürümü yükler veya servisi yeniden başlatırsınız                                                                                                                                                                                                                                                                           |
 
 - **Oturum**: Oturum, son kullanımdan 7 gün sonra kapanır. Servis yeniden başlayınca da kapanır.
 - **Başlıyor**: Servis açıldıktan sonra temizlik yaparken kayıtlar "başlıyor" durumunda görünür. Temizlik bitene kadar iş alınmaz. Ayrıntılar: [Açılışta Crash Cleanup](observability-and-maintenance.tr.md#aclsta-crash-cleanup).
-- **Bekliyor**: [Yeni iş sınırlarından](configuration.tr.md#sunucudaki-job-saysn-snrlama) biri dolunca **Durum** sayfası nedenini yazar ve boştaki her kaydı "Bekliyor" olarak gösterir. GitHub bu kaydı Offline gösterebilir.
+- **Bekliyor**: [Yeni iş sınırlarından](configuration.tr.md#sunucudaki-job-saysn-snrlama) biri dolunca **Şu an** sayfası nedenini yazar, **Kayıtlar** sayfası da boştaki her kaydı "Bekliyor" olarak gösterir. GitHub bu kaydı Offline gösterebilir.
 - **İşler**: Sayfa, web arayüzü veya MCP server açıkken bu servisin çalıştırdığı işleri gösterir. Ayrıntılar: [İş Geçmişi](observability-and-maintenance.tr.md#is-gecmisi).
 - **Kayıtlar**: Her işlemde bir registration token, removal token veya personal access token (PAT) girersiniz. Servis token'ı yalnızca o işlemde kullanır ve kaydetmez. Buradan silinen kaydın `config.toml` içindeki kendi ayarları da silinir. `openrunner remove` bu ayarları dosyada bırakır.
-- **Ayarlar**: Kaydedilen değişiklik dosyadaki yorumları korur. Servis bir değişiklikle başlayamayacaksa değişiklik reddedilir ve dosya olduğu gibi kalır.
+- **Ayarlar**: Arama alanı bir ayarı `config.toml` içindeki adıyla da bulur. Sayfa bu adı, ayarın üzerine geldiğinizde gösterir. Kaydedilen değişiklik dosyadaki yorumları korur. Servis bir değişiklikle başlayamayacaksa değişiklik reddedilir ve dosya olduğu gibi kalır.
 - **Yeniden başlatma ve güncelleme**: Servis yeni iş almaz, çalışan işlerin bitmesini bekler ve ardından yeniden başlar. Ayrıntılar: [Web Arayüzünden Güncelleme](updating-and-troubleshooting.tr.md#web-arayuzunden-guncelleme).
 
 ### Ayarlar Sayfası Değiştirmeye İzin Vermiyorsa

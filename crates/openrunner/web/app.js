@@ -1,23 +1,29 @@
-/** The frame of the page: the login, the menu and the choice of the view. */
+/** The frame of the page: the login, the top bar and the choice of the view. */
 
 import { get, post } from "./api.js";
 import { ask } from "./ask.js";
-import { el, icon, loading, nameTab, show } from "./dom.js";
+import { el, icon, loading, nameTab, nextTheme, show } from "./dom.js";
 import { answerOf, giveAnswer, hasChosen, installAddress } from "./github_app.js";
 import { jobView } from "./job.js";
-import { jobsView, statusView } from "./jobs.js";
-import { registrationsView } from "./registrations.js";
+import { jobsView } from "./jobs.js";
+import { nowView } from "./now.js";
+import { registrationView } from "./registration.js";
+import { additionView, registrationsView } from "./registrations.js";
+import { searchField } from "./search.js";
 import { settingsView } from "./settings.js";
 import { systemView } from "./system.js";
-import { errorText, language, t } from "./texts.js";
+import { errorText, language, t, TEXTS } from "./texts.js";
 
 const MENU = [
-  ["#/", "menu.status"],
+  ["#/", "menu.now"],
   ["#/jobs", "menu.jobs"],
   ["#/registrations", "menu.registrations"],
   ["#/settings", "menu.settings"],
   ["#/system", "menu.system"],
 ];
+
+/** The entries of the menu for pages that it does not name. */
+const PARENTS = { add: "registrations" };
 
 /** The answer of GitHub is given again each 2 s, for 5 minutes at most. */
 const ANSWER_WAIT = 2000;
@@ -35,8 +41,8 @@ let draw = start;
  * outlives the end of the session, so that the next login finds it.
  */
 let unsaved = () => null;
-/** The section of the view that `unsaved` is about. */
-let unsavedSection = "";
+/** The path of the view that `unsaved` is about. */
+let unsavedPath = "";
 /**
  * What GitHub sent the browser back with after it registered an App. The
  * code in it is a secret, so the address loses it at once.
@@ -83,34 +89,41 @@ async function prefer(choice) {
   }
 }
 
-function choice(label, value, options, change) {
-  const select = el(
-    "select",
-    { "aria-label": label, on: { change: () => change(select.value) } },
-    ...options.map(([name, text]) => el("option", { value: name, selected: name === value }, text)),
-  );
-  return select;
+/** A button beside the others that changes how the page looks or reads. */
+function switchButton(name, attributes, click, ...content) {
+  const all = { type: "button", id: `switch-${name}`, class: "switch", ...attributes };
+  return el("button", { ...all, on: { click } }, ...content);
 }
 
-function preferences() {
+/** The buttons that change the theme and the language, each with one click. */
+function switches() {
   const page = document.documentElement;
-  const themes = ["system", "light", "dark"].map((name) => [name, t(`theme.${name}`)]);
-  const languages = [
-    ["en", "English"],
-    ["tr", "Türkçe"],
-  ];
+  const changeTheme = () => {
+    const isDark = matchMedia("(prefers-color-scheme: dark)").matches;
+    const theme = nextTheme(page.dataset.theme, isDark);
+    page.dataset.theme = theme;
+    prefer({ theme });
+  };
+  const next = language() === "tr" ? "en" : "tr";
+  const changeLanguage = () => {
+    page.lang = next;
+    prefer({ language: next });
+    draw();
+    document.getElementById("switch-language")?.focus();
+  };
+  const theme = t("theme.change");
+  // The name is in the language that the button leads to.
+  const name = TEXTS[next]["language.use"];
   return el(
     "div",
-    { class: "preferences" },
-    choice(t("theme"), page.dataset.theme, themes, (theme) => {
-      page.dataset.theme = theme;
-      prefer({ theme });
-    }),
-    choice(t("language"), language(), languages, (name) => {
-      page.lang = name;
-      prefer({ language: name });
-      draw();
-    }),
+    { class: "switches" },
+    switchButton("theme", { "aria-label": theme, title: theme }, changeTheme, icon("sun"), icon("moon")),
+    switchButton(
+      "language",
+      { "aria-label": name, title: name, lang: next },
+      changeLanguage,
+      next.toUpperCase(),
+    ),
   );
 }
 
@@ -136,6 +149,7 @@ function dropSecret() {
 
 function loginPage() {
   view.abort();
+  bar.abort();
   dropSecret();
   window.onhashchange = null;
   draw = loginPage;
@@ -175,7 +189,7 @@ function loginPage() {
     failure,
     button,
   );
-  show(app, el("main", { class: "login-page" }, notice, form, preferences()));
+  show(app, el("main", { class: "login-page" }, notice, form, switches()));
   user.focus();
 }
 
@@ -192,29 +206,42 @@ async function signOut() {
   }
 }
 
-/** Shows one job or a page of the list. */
-function showJobs(main, id, query) {
-  if (id) {
-    jobView(main, view.signal, encodeURIComponent(id));
-    return;
+const VIEWS = {
+  "": ({ main }) => nowView(main, view.signal),
+  jobs: ({ main, name, query }) =>
+    name
+      ? jobView(main, view.signal, encodeURIComponent(name))
+      : jobsView(main, view.signal, query),
+  registrations: ({ main, name, query, kept }) =>
+    name
+      ? registrationView(main, view.signal, name, kept)
+      : registrationsView(main, view.signal, query),
+  add: ({ main, kept }) => additionView(main, view.signal, kept),
+  settings: ({ main, query, kept }) => settingsView(main, view.signal, query, kept),
+  system: ({ main }) => systemView(main, view.signal),
+};
+
+/** The name in a part of an address; none when it cannot be read. */
+function decoded(part = "") {
+  try {
+    return decodeURIComponent(part);
+  } catch {
+    return "";
   }
-  jobsView(main, view.signal, query);
 }
 
-function showSection(main, section, id, query, kept) {
-  if (section === "") {
-    statusView(main, view.signal);
-  } else if (section === "jobs") {
-    showJobs(main, id, query);
-  } else if (section === "settings") {
-    unsaved = settingsView(main, view.signal, kept);
-  } else if (section === "registrations") {
-    unsaved = registrationsView(main, view.signal, kept);
-  } else if (section === "system") {
-    systemView(main, view.signal);
-  } else {
-    show(main, el("p", { class: "empty" }, t("error.not_found")));
+/** The menu entry of the section `section`, marked as the one that is open. */
+function mark(links, section) {
+  let current = null;
+  for (const link of links) {
+    if (link.getAttribute("href") === `#/${PARENTS[section] ?? section}`) {
+      link.setAttribute("aria-current", "page");
+      current = link;
+    } else {
+      link.removeAttribute("aria-current");
+    }
   }
+  return current;
 }
 
 /**
@@ -228,22 +255,20 @@ function route(main, links, kept) {
   lasting = null;
   say(null);
   const [path, query] = location.hash.replace(/^#?\/?/, "").split("?");
-  const [section, id] = path.split("/");
-  let title = t("error.not_found");
-  for (const link of links) {
-    if (link.getAttribute("href") === `#/${section}`) {
-      link.setAttribute("aria-current", "page");
-      title = link.textContent;
-    } else {
-      link.removeAttribute("aria-current");
-    }
-  }
+  const [section, part] = path.split("/");
+  const isKnown = Object.hasOwn(VIEWS, section);
+  const title = mark(links, section)?.textContent ?? t("error.not_found");
   nameTab(title);
-  // The name of a job is not known yet.
-  main.replaceChildren(...(id ? [] : [el("h1", {}, title)]), loading(t("loading")));
-  const own = section === unsavedSection ? kept : null;
-  unsavedSection = section;
-  showSection(main, section, id, query, own);
+  if (!isKnown) {
+    show(main, el("p", { class: "empty" }, t("error.not_found")));
+    return;
+  }
+  // The name of a page about one thing is not known yet.
+  main.replaceChildren(...(part ? [] : [el("h1", {}, title)]), loading(t("loading")));
+  const own = path === unsavedPath ? kept : null;
+  unsavedPath = path;
+  const typed = VIEWS[section]({ main, name: decoded(part), query, kept: own });
+  unsaved = typeof typed === "function" ? typed : () => null;
 }
 
 /**
@@ -253,6 +278,7 @@ function route(main, links, kept) {
 function followAddress(follow) {
   let shown = location.hash;
   let asking = false;
+  window.addEventListener("moved", () => (shown = location.hash), { signal: bar.signal });
   return async () => {
     // The open question is about each address that comes until its answer.
     if (asking) {
@@ -270,52 +296,59 @@ function followAddress(follow) {
   };
 }
 
-/** The menu and the view for the signed in `user`. */
-function frame(user) {
-  view.abort();
-  // It takes the focus when the reader goes to another view.
-  const main = el("main", { id: "main", tabindex: "-1" });
-  const links = MENU.map(([href, key]) => el("a", { href }, t(key)));
-  const side = el(
-    "aside",
-    { class: "side", id: "side" },
-    el("p", { class: "brand" }, "OpenRunner"),
-    el("nav", { "aria-label": t("menu.label") }, ...links),
+/** The menu of the signed in `user`, which closes with a click elsewhere. */
+function account(user, signal) {
+  const docs = { href: t("menu.docs.address"), target: "_blank", rel: "noopener" };
+  const menu = el(
+    "details",
+    { class: "account" },
+    el("summary", {}, el("span", {}, user), icon("down")),
     el(
       "div",
-      { class: "side-end" },
-      preferences(),
-      el("a", { href: t("menu.docs.address"), target: "_blank", rel: "noopener" }, t("menu.docs")),
-      el("p", { class: "muted" }, user),
+      { class: "account-menu" },
+      el("a", docs, t("menu.docs")),
       el("button", { type: "button", class: "button", on: { click: signOut } }, t("logout")),
     ),
   );
-  const open = (shown) => {
-    side.classList.toggle("open", shown);
-    toggle.setAttribute("aria-expanded", String(shown));
-  };
-  const toggle = el(
-    "button",
-    {
-      type: "button",
-      class: "menu-button",
-      "aria-label": t("menu.open"),
-      "aria-controls": "side",
-      "aria-expanded": "false",
-      on: { click: () => open(!side.classList.contains("open")) },
+  document.addEventListener(
+    "click",
+    ({ target }) => {
+      if (!menu.contains(target)) {
+        menu.open = false;
+      }
     },
-    icon("menu"),
+    { signal },
   );
-  const bar = el("div", { class: "bar" }, toggle, el("span", { class: "brand" }, "OpenRunner"));
-  show(app, bar, side, el("div", { class: "content" }, notice, main));
-  main.addEventListener("click", () => open(false));
-  const close = (event) => {
-    if (event.key === "Escape" && side.classList.contains("open")) {
-      open(false);
-      toggle.focus();
+  menu.addEventListener("keydown", (event) => {
+    if (event.key === "Escape" && menu.open) {
+      menu.open = false;
+      menu.querySelector("summary").focus();
     }
-  };
-  [bar, side].forEach((part) => part.addEventListener("keydown", close));
+  });
+  return menu;
+}
+
+/** Ends what listens for the top bar that is shown. */
+let bar = new AbortController();
+
+/** The top bar and the view for the signed in `user`. */
+function frame(user) {
+  view.abort();
+  bar.abort();
+  bar = new AbortController();
+  // It takes the focus when the reader goes to another view.
+  const main = el("main", { id: "main", tabindex: "-1" });
+  const links = MENU.map(([href, key]) => el("a", { href }, t(key)));
+  const top = el(
+    "header",
+    { class: "top" },
+    el("a", { class: "brand", href: "#/" }, "OpenRunner"),
+    el("nav", { class: "menu", "aria-label": t("menu.label") }, ...links),
+    searchField(bar.signal),
+    switches(),
+    account(user, bar.signal),
+  );
+  show(app, top, el("div", { class: "content" }, notice, main));
   const follow = followAddress(() => {
     const focused = main.contains(document.activeElement) && document.activeElement.id;
     route(main, links);
@@ -324,10 +357,7 @@ function frame(user) {
     const again = focused && document.getElementById(focused);
     (again || main).focus({ preventScroll: true });
   });
-  window.onhashchange = () => {
-    open(false);
-    follow();
-  };
+  window.onhashchange = follow;
   draw = () => frame(user);
   route(main, links, unsaved());
 }

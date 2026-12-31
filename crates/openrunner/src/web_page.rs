@@ -10,103 +10,133 @@ use crate::web::cookie;
 pub struct Asset {
     path: &'static str,
     pub kind: &'static str,
-    pub text: &'static str,
+    pub content: &'static [u8],
 }
 
 const PAGE: &str = include_str!("../web/index.html");
 
 const SCRIPT: &str = "text/javascript; charset=utf-8";
 
-const ASSETS: [Asset; 18] = [
+const ASSETS: [Asset; 24] = [
+    Asset {
+        path: "/now.js",
+        kind: SCRIPT,
+        content: include_bytes!("../web/now.js"),
+    },
+    Asset {
+        path: "/registration.js",
+        kind: SCRIPT,
+        content: include_bytes!("../web/registration.js"),
+    },
+    Asset {
+        path: "/search.js",
+        kind: SCRIPT,
+        content: include_bytes!("../web/search.js"),
+    },
+    Asset {
+        path: "/steps.js",
+        kind: SCRIPT,
+        content: include_bytes!("../web/steps.js"),
+    },
+    Asset {
+        path: "/tail.js",
+        kind: SCRIPT,
+        content: include_bytes!("../web/tail.js"),
+    },
+    Asset {
+        path: "/geist.woff2",
+        kind: "font/woff2",
+        content: include_bytes!("../web/geist.woff2"),
+    },
     Asset {
         path: "/github_app.js",
         kind: SCRIPT,
-        text: include_str!("../web/github_app.js"),
+        content: include_bytes!("../web/github_app.js"),
     },
     Asset {
         path: "/operation.js",
         kind: SCRIPT,
-        text: include_str!("../web/operation.js"),
+        content: include_bytes!("../web/operation.js"),
     },
     Asset {
         path: "/registrations.js",
         kind: SCRIPT,
-        text: include_str!("../web/registrations.js"),
+        content: include_bytes!("../web/registrations.js"),
     },
     Asset {
         path: "/settings.js",
         kind: SCRIPT,
-        text: include_str!("../web/settings.js"),
+        content: include_bytes!("../web/settings.js"),
     },
     Asset {
         path: "/system.js",
         kind: SCRIPT,
-        text: include_str!("../web/system.js"),
+        content: include_bytes!("../web/system.js"),
     },
     Asset {
         path: "/ask.js",
         kind: SCRIPT,
-        text: include_str!("../web/ask.js"),
+        content: include_bytes!("../web/ask.js"),
     },
     Asset {
         path: "/style.css",
         kind: "text/css; charset=utf-8",
-        text: include_str!("../web/style.css"),
+        content: include_bytes!("../web/style.css"),
     },
     Asset {
         path: "/favicon.svg",
         kind: "image/svg+xml",
-        text: include_str!("../web/favicon.svg"),
+        content: include_bytes!("../web/favicon.svg"),
     },
     Asset {
         path: "/app.js",
         kind: SCRIPT,
-        text: include_str!("../web/app.js"),
+        content: include_bytes!("../web/app.js"),
     },
     Asset {
         path: "/api.js",
         kind: SCRIPT,
-        text: include_str!("../web/api.js"),
+        content: include_bytes!("../web/api.js"),
     },
     Asset {
         path: "/dom.js",
         kind: SCRIPT,
-        text: include_str!("../web/dom.js"),
+        content: include_bytes!("../web/dom.js"),
     },
     Asset {
         path: "/texts.js",
         kind: SCRIPT,
-        text: include_str!("../web/texts.js"),
+        content: include_bytes!("../web/texts.js"),
     },
     Asset {
         path: "/jobs.js",
         kind: SCRIPT,
-        text: include_str!("../web/jobs.js"),
+        content: include_bytes!("../web/jobs.js"),
     },
     Asset {
         path: "/job.js",
         kind: SCRIPT,
-        text: include_str!("../web/job.js"),
+        content: include_bytes!("../web/job.js"),
     },
     Asset {
         path: "/log.js",
         kind: SCRIPT,
-        text: include_str!("../web/log.js"),
+        content: include_bytes!("../web/log.js"),
     },
     Asset {
         path: "/log_lines.js",
         kind: SCRIPT,
-        text: include_str!("../web/log_lines.js"),
+        content: include_bytes!("../web/log_lines.js"),
     },
     Asset {
         path: "/html.js",
         kind: SCRIPT,
-        text: include_str!("../web/html.js"),
+        content: include_bytes!("../web/html.js"),
     },
     Asset {
         path: "/markdown.js",
         kind: SCRIPT,
-        text: include_str!("../web/markdown.js"),
+        content: include_bytes!("../web/markdown.js"),
     },
 ];
 

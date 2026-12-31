@@ -111,6 +111,12 @@ def icu_component() -> Component:
     return ("ICU4C", [text.strip()])
 
 
+def font_component() -> Component:
+    """The font of the web interface, which is part of the program."""
+    text = (ROOT / "crates/openrunner/LICENSE-GEIST").read_text(encoding="utf-8")
+    return ("Geist (font)", [text.strip()])
+
+
 def document(components: list[Component]) -> str:
     """The file with each component and its texts.
 
@@ -137,6 +143,7 @@ def main() -> int:
         *zig_components(arguments.zig),
         rust_component(),
         icu_component(),
+        font_component(),
     ]
     try:
         text = document(components)

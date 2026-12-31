@@ -79,7 +79,8 @@ pub(crate) const HEADERS: [(HeaderName, &str); 5] = [
     (
         header::CONTENT_SECURITY_POLICY,
         "default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'self'; \
-         img-src 'self'; frame-ancestors 'none'; base-uri 'none'; form-action https://github.com",
+         img-src 'self'; font-src 'self'; frame-ancestors 'none'; base-uri 'none'; \
+         form-action https://github.com",
     ),
     (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
     (header::X_FRAME_OPTIONS, "DENY"),
@@ -645,7 +646,7 @@ async fn answer_open(
             "text/html; charset=utf-8",
             web_page::page(request.headers()),
         )),
-        Open::Asset(asset) => Ok(text_answer(asset.kind, asset.text)),
+        Open::Asset(asset) => Ok(text_answer(asset.kind, asset.content)),
         Open::Login => login(request, access).await,
         Open::Logout => logout(request.headers(), access),
         Open::Preferences => preferences(request).await,

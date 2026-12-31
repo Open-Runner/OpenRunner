@@ -1,9 +1,9 @@
-/** The registrations page: what is registered, adding one and removing one. */
+/** The registrations page with its search, and the page that adds one. */
 
 import { get, post, repeat, report } from "./api.js";
-import { el, refresh, show } from "./dom.js";
+import { el, replaceAddress, show } from "./dom.js";
 import { appView } from "./github_app.js";
-import { registrationRow } from "./jobs.js";
+import { hasProblem, ordered, placeOf, registrationRow } from "./jobs.js";
 import { isRunning, latest, showResult } from "./operation.js";
 import { errorText, SERVERS, t } from "./texts.js";
 
@@ -38,7 +38,7 @@ function has(server, kind, key) {
   return isGitHub(server) || !GITHUB_ONLY.includes(key);
 }
 
-function isGitHub(server) {
+export function isGitHub(server) {
   return (server ?? "github") === "github";
 }
 
@@ -65,7 +65,7 @@ export function requestOf(values) {
 }
 
 /** A control: its element and the functions that read and write its value. */
-function control(element) {
+export function control(element) {
   const property = element.type === "checkbox" ? "checked" : "value";
   const write = (value) => {
     element[property] = value;
@@ -81,7 +81,7 @@ function textInput(id, attributes = {}) {
  * The controls for the kind of the token and the token. The browser must not
  * fill in the password of this page, which would go to the server then.
  */
-function tokenControls(id, own, on = {}) {
+export function tokenControls(id, own, on = {}) {
   const kinds = [
     ["token", t(own)],
     ["pat", t("token.pat")],
@@ -94,7 +94,7 @@ function tokenControls(id, own, on = {}) {
   ];
 }
 
-function readAll(controls) {
+export function readAll(controls) {
   return new Map([...controls].map(([key, { read }]) => [key, read()]));
 }
 
@@ -104,7 +104,7 @@ function row(label, about, { element }) {
   return el("div", { class: "setting" }, el("div", {}, name, note), element);
 }
 
-function box(label, about, { element }) {
+export function box(label, about, { element }) {
   return el(
     "div",
     { class: "check" },
@@ -113,12 +113,12 @@ function box(label, about, { element }) {
   );
 }
 
-function failureLine() {
+export function failureLine() {
   return el("p", { class: "failure", role: "alert", hidden: true });
 }
 
 /** Tells in `line` why a request was refused. */
-function fail(line, error) {
+export function fail(line, error) {
   if (error.code === "signed_out") {
     report(error);
     return;
@@ -163,7 +163,6 @@ class Addition {
     this.element = el(
       "form",
       { class: "settings-form", on: { submit: (event) => this.#submit(event) } },
-      el("h2", {}, t("registrations.add")),
       row("add.server", null, made("server_type")),
       part("url", row),
       row("token.kind", null, made("kind")),
@@ -245,133 +244,191 @@ class Addition {
   }
 }
 
-/** The part with the token for a removal. Only GitHub has a token for it. */
-function removalToken(server, controls) {
-  const [kind, token] = ["kind", "token"].map((key) => controls.get(key).element);
-  const onlyPat = !isGitHub(server);
-  if (onlyPat) {
-    controls.get("kind").write("pat");
-  }
-  const choice = [el("label", { for: kind.id }, t("token.kind")), kind];
-  return el(
-    "fieldset",
-    {},
-    ...(onlyPat ? [] : choice),
-    el("label", { for: token.id }, t(onlyPat ? "token.pat" : "token")),
-    token,
-    el("p", { class: "muted" }, textFor(server, "remove.about.token")),
+/** The registrations that are shown before the reader asks for more. */
+const AT_ONCE = 50;
+
+/** The groups that the list can be limited to. */
+const GROUPS = {
+  all: () => true,
+  busy: ({ busy }) => busy,
+  problems: hasProblem,
+};
+
+/** What the query `query` of the address asks for. */
+export function askedFrom(query) {
+  const values = new URLSearchParams(query);
+  const group = values.get("show");
+  return { group: Object.hasOwn(GROUPS, group) ? group : "all", text: values.get("q") ?? "" };
+}
+
+/** The registrations of the group `group` with `text` in a name or address. */
+export function chosenOf(registrations, { group, text }) {
+  const wanted = text.trim().toLowerCase();
+  const { sorted } = ordered(registrations.filter(GROUPS[group]));
+  return sorted.filter(({ name, url }) =>
+    [name, placeOf(url)?.text ?? ""].some((one) => one.toLowerCase().includes(wanted)),
   );
 }
 
-/** Asks for the token and removes the registration; `signal` ends it. */
-function askToRemove({ name, busy, server_type: server }, signal, started) {
-  const failure = failureLine();
-  const local = control(el("input", { type: "checkbox", id: "remove-local" }));
-  const controls = new Map(tokenControls("remove", "token.removal"));
-  const secret = removalToken(server, controls);
-  local.element.addEventListener("change", () => {
-    secret.disabled = local.read();
-  });
-  const button = el("button", { class: "button danger" }, t("registrations.remove"));
-  const submit = async (event) => {
-    event.preventDefault();
-    failure.hidden = true;
-    button.disabled = true;
-    const values = local.read() ? new Map() : readAll(controls);
-    const body = { registration: name, local: local.read(), ...requestOf(values) };
-    try {
-      const { operation } = await post("/api/registrations/remove", body);
-      dialog.close();
-      started(operation);
-    } catch (error) {
-      button.disabled = false;
-      fail(failure, error);
+/** The part above the list that limits it; `changed` draws the list again. */
+class Limits {
+  #asked;
+  #changed;
+  #buttons = new Map();
+  #input;
+
+  constructor(query, changed) {
+    this.#asked = askedFrom(query);
+    this.#changed = changed;
+    this.#input = el("input", {
+      type: "search",
+      value: this.#asked.text,
+      placeholder: t("registrations.search"),
+      "aria-label": t("registrations.search"),
+      autocomplete: "off",
+      spellcheck: "false",
+      on: { input: () => this.#take({ text: this.#input.value }) },
+    });
+    for (const group of Object.keys(GROUPS)) {
+      const click = () => this.#take({ group });
+      this.#buttons.set(group, el("button", { type: "button", class: "chip", on: { click } }));
     }
-  };
-  const back = () => dialog.close();
-  const dialog = el(
-    "dialog",
-    { class: "ask", "aria-labelledby": "question" },
-    el(
-      "form",
-      { on: { submit } },
-      el("p", { id: "question" }, el("strong", {}, t("remove.question", { name }))),
-      el("p", {}, t("remove.about")),
-      busy && el("p", { class: "notice" }, t("remove.busy")),
-      secret,
-      box("remove.local", "remove.about.local", local),
-      failure,
-      el(
-        "div",
-        { class: "ask-buttons" },
-        el("button", { type: "button", class: "button", on: { click: back } }, t("ask.back")),
-        button,
-      ),
-    ),
-  );
-  dialog.addEventListener("close", () => dialog.remove());
-  signal.addEventListener("abort", back, { once: true });
-  document.body.append(dialog);
-  dialog.showModal();
+    this.element = el(
+      "div",
+      { class: "limits" },
+      this.#input,
+      el("div", { class: "chips" }, ...this.#buttons.values()),
+    );
+  }
+
+  get asked() {
+    return this.#asked;
+  }
+
+  /** Counts the registrations of each group; an empty group is not offered. */
+  update(registrations) {
+    for (const [group, button] of this.#buttons) {
+      const count = registrations.filter(GROUPS[group]).length;
+      const isChosen = group === this.#asked.group;
+      button.textContent = t(`registrations.show.${group}`, { count });
+      button.hidden = count === 0 && !isChosen;
+      button.setAttribute("aria-pressed", String(isChosen));
+    }
+  }
+
+  #take(change) {
+    this.#asked = { ...this.#asked, ...change };
+    const { group, text } = this.#asked;
+    const query = new URLSearchParams([
+      ...(group === "all" ? [] : [["show", group]]),
+      ...(text ? [["q", text]] : []),
+    ]).toString();
+    replaceAddress(query ? `#/registrations?${query}` : "#/registrations");
+    this.#changed();
+  }
 }
 
-/**
- * Shows the registrations and the form with what was typed before, `kept`.
- * Returns the function that gives what is typed and not used, or null.
- */
-export function registrationsView(root, signal, kept = null) {
+/** The registrations that the reader asked for, as many as are shown. */
+function listOf(registrations, asked, most, more) {
+  const chosen = chosenOf(registrations, asked);
+  if (chosen.length === 0) {
+    const key = registrations.length === 0 ? "registrations.none" : "registrations.no_match";
+    return [el("p", { class: "empty" }, t(key))];
+  }
+  return [
+    el("ul", { class: "rows" }, ...chosen.slice(0, most).map(registrationRow)),
+    chosen.length > most &&
+      el(
+        "button",
+        { type: "button", class: "button", on: { click: more } },
+        t("registrations.more", { count: chosen.length - most }),
+      ),
+  ];
+}
+
+/** Shows the registrations that `query` asks for and the GitHub App. */
+export function registrationsView(root, signal, query) {
   const result = el("p", { class: "result", role: "status", hidden: true });
   const list = el("div", {});
   const app = appView();
   let registrations = [];
   let operation = null;
+  let most = AT_ONCE;
 
-  const ask = (name) => {
-    const now = registrations.find((one) => one.name === name);
-    askToRemove(now, signal, update);
-  };
-  const remove = (registration) => {
-    const attributes = {
-      type: "button",
-      class: "button",
-      disabled: isRunning(operation),
-      "aria-label": t("remove.label", { name: registration.name }),
-      on: { click: () => ask(registration.name) },
+  const draw = () => {
+    limits.update(registrations);
+    const more = () => {
+      most += AT_ONCE;
+      draw();
     };
-    return el("button", attributes, t("registrations.remove"));
+    list.replaceChildren(...listOf(registrations, limits.asked, most, more).filter(Boolean));
   };
-  const update = (next) => {
-    const isNews = isRunning(operation) !== isRunning(next);
-    operation = next;
-    showResult(result, operation);
-    refresh(
-      list,
-      registrations.length > 0
-        ? el("ul", { class: "rows" }, ...registrations.map((one) => registrationRow(one, remove(one))))
-        : el("p", { class: "empty" }, t("registrations.none")),
-    );
-    form.update(operation);
-    if (isNews) {
-      result.scrollIntoView({ block: "nearest" });
-    }
-  };
-  const form = new Addition(update);
-  if (kept) {
-    form.fill(kept);
-  }
+  const limits = new Limits(query, () => {
+    most = AT_ONCE;
+    draw();
+  });
+  const title = el(
+    "header",
+    { class: "page-head" },
+    el("h1", {}, t("menu.registrations")),
+    el("a", { class: "button primary", href: "#/add" }, t("registrations.add")),
+  );
 
+  let shown = "";
   repeat(signal, WAIT, async () => {
     const [status, answer] = await Promise.all([
       get("/api/status", signal),
       get("/api/operation", signal),
     ]);
     registrations = status.registrations;
-    update(latest(operation, answer.operation));
+    operation = latest(operation, answer.operation);
+    showResult(result, operation?.kind === "update" ? null : operation);
     app.update(status.github_app, operation);
-    if (!root.contains(list)) {
-      const title = el("h1", {}, t("menu.registrations"));
-      show(root, title, result, list, app.element, form.element);
+    limits.element.hidden = registrations.length === 0;
+    // The list stays as it is, with its focus, until something changes.
+    const next = JSON.stringify([registrations, document.documentElement.lang]);
+    if (next !== shown) {
+      shown = next;
+      const focused = list.contains(document.activeElement) && document.activeElement;
+      draw();
+      const href = focused && focused.getAttribute("href");
+      if (href) {
+        list.querySelector(`a[href="${CSS.escape(href)}"]`)?.focus();
+      }
     }
+    if (!root.contains(list)) {
+      show(root, title, result, app.element, limits.element, list);
+    }
+  });
+}
+
+/**
+ * Shows the form for a new registration with what was typed before, `kept`.
+ * Returns the function that gives what is typed and not used, or null.
+ */
+export function additionView(root, signal, kept = null) {
+  const result = el("p", { class: "result", role: "status", hidden: true });
+  let operation = null;
+  // Only what this page started, since the result of an older one is known.
+  let started = null;
+  const update = (next) => {
+    operation = next;
+    showResult(result, operation?.id === started || isRunning(operation) ? operation : null);
+    form.update(operation);
+  };
+  const form = new Addition((next) => {
+    started = next.id;
+    update(next);
+    result.scrollIntoView({ block: "nearest" });
+  });
+  if (kept) {
+    started = kept.sent;
+    form.fill(kept);
+  }
+  const back = el("a", { class: "back", href: "#/registrations" }, t("menu.registrations"));
+  show(root, back, el("h1", {}, t("registrations.add")), result, form.element);
+  repeat(signal, WAIT, async () => {
+    update(latest(operation, (await get("/api/operation", signal)).operation));
   });
   return () => form.unsaved();
 }

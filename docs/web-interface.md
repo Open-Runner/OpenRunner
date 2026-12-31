@@ -111,22 +111,22 @@ web_url = "https://runner.example.com"
 
 ## Using the Web Interface
 
-The language follows your browser and the theme follows your system. You can change both in the menu.
+The language follows your browser and the theme follows your system. Two buttons at the top of each page change them. The search field beside them finds registrations, repositories and settings; the key `/` leads to it.
 
-| Page              | What you do there                                                                                                                                                                             |
-|-------------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **Status**        | See each registration with its connection to its server, the ones with a problem first, and the latest jobs                                                                                   |
-| **Jobs**          | Filter the jobs by state, repository and registration; open a job to see its steps, logs and summaries, follow a running step live, or cancel the job                                         |
-| **Registrations** | Add a repository, an organization, or an enterprise, or remove one, on GitHub or on a [Gitea or Forgejo server](gitea.md) with `https`; connect the server with a [GitHub App](github-app.md) |
-| **Settings**      | Change the settings of `config.toml`; the page names the settings that wait for a restart or for the next command, and locks the ones that an environment variable sets                       |
-| **System**        | See the version and the machine, install a new version, or restart the service                                                                                                                |
+| Page              | What you do there                                                                                                                                                                                                                                                                                            |
+|-------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Now**           | See each running job as a line of its steps, with the end of its log; see what went wrong with its first error, and the jobs that ended last                                                                                                                                                                 |
+| **Jobs**          | Filter the jobs by state, repository and registration; open a job to see its steps, logs and summaries, follow a running step live, or cancel the job                                                                                                                                                        |
+| **Registrations** | Search the registrations or show only the ones with a problem; open one to see its jobs, change its own settings or remove it; add a repository, an organization, or an enterprise on GitHub or on a [Gitea or Forgejo server](gitea.md) with `https`; connect the server with a [GitHub App](github-app.md) |
+| **Settings**      | Change the settings of `config.toml` that hold for the whole server; the page names the settings that wait for a restart or for the next command, and locks the ones that an environment variable sets                                                                                                       |
+| **System**        | See the version and the machine, install a new version, or restart the service                                                                                                                                                                                                                               |
 
 - **Sessions**: A session ends 7 days after its last use. A restart of the service also ends it.
 - **Starting**: After a start, a registration shows as starting while the service cleans up. It takes no job until then. See [Startup Crash Cleanup](observability-and-maintenance.md#startup-crash-cleanup).
-- **Waiting**: While a [limit for new jobs](configuration.md#limiting-the-jobs-of-the-server) is reached, the **Status** page names the reason and shows each idle registration as waiting. GitHub can show such a registration as offline.
+- **Waiting**: While a [limit for new jobs](configuration.md#limiting-the-jobs-of-the-server) is reached, the **Now** page names the reason, and the **Registrations** page shows each idle registration as waiting. GitHub can show such a registration as offline.
 - **Jobs**: The page shows the jobs that this service ran while the web interface or the MCP server was on. See [Job History](observability-and-maintenance.md#job-history).
 - **Registrations**: You type a registration token, a removal token, or a personal access token (PAT) each time. The service uses it for that one step and does not save it. Removing a registration here also deletes its own values from `config.toml`. `openrunner remove` leaves them in the file.
-- **Settings**: A saved change keeps the comments of the file. If the service could not start with a change, it refuses the change and leaves the file as it is.
+- **Settings**: The search field also finds a setting by its name in `config.toml`, and the page shows that name when you point at a setting. A saved change keeps the comments of the file. If the service could not start with a change, it refuses the change and leaves the file as it is.
 - **Restart and update**: The service takes no new job, waits for the running jobs, and then restarts. See [Updating from the Web Interface](updating-and-troubleshooting.md#updating-from-the-web-interface).
 
 ### The Settings Page Is Read-Only

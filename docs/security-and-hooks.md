@@ -6,7 +6,7 @@ OpenRunner enforces strict credential permissions, TLS verification, secret mask
 
 Anyone can open a pull request from a fork, and its jobs run the code of that person. OpenRunner therefore refuses these jobs on every registration, without a setting.
 
-To run them on one registration, turn `fork_pull_requests` on there. In the web interface it is on the **Settings** page, in the part of the registration:
+To run them on one registration, turn `fork_pull_requests` on there. In the web interface, open the registration on the **Registrations** page; its settings are there:
 
 ```toml
 [registrations.repo-a]

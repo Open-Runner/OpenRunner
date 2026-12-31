@@ -3,6 +3,7 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { nextTheme } from "../dom.js";
 import {
   aboutApp,
   aboutRead,
@@ -14,11 +15,15 @@ import {
 import { runAddress, summaryReader } from "../job.js";
 import { LineReader, Outline, styled } from "../log_lines.js";
 import { markdown } from "../markdown.js";
+import { reasonOf, sorted } from "../now.js";
 import { latest, told } from "../operation.js";
-import { requestOf, textFor } from "../registrations.js";
+import { askedFrom, chosenOf, requestOf, textFor } from "../registrations.js";
+import { entriesOf, matches } from "../search.js";
 import { aboutAll, askedFor, ordered, placeOf, queryOf } from "../jobs.js";
-import { changeOf, grouped, ownFields, refusedValue, risksOf, stateFor } from "../settings.js";
+import { changeOf, grouped, groupOf, partOf, refusedValue, risksOf, SETTINGS, stateFor } from "../settings.js";
+import { focusOf, windowOf } from "../steps.js";
 import { aboutUpdate } from "../system.js";
+import { tailReader } from "../tail.js";
 import { TEXTS, ago, clock, elapsed } from "../texts.js";
 
 const TIME = "2026-01-02T03:04:05.1234567Z ";
@@ -535,18 +540,6 @@ test("each setting is on the page once, also one that no group names", () => {
   }
 });
 
-test("a closed registration names the values of its own", () => {
-  const [a, none] = VIEW.registrations;
-  assert.deepEqual(ownFields(a), [
-    "execution_mode",
-    "cpus",
-    "cache_server",
-    "keep_workspace",
-    "extra_env",
-  ]);
-  assert.deepEqual(ownFields(none), []);
-});
-
 // One broken registration of a server with 36 must not need a search.
 test("the registrations with a problem and with a job come first", () => {
   const many = Array.from({ length: 30 }, (_, i) => ({ name: `idle-${i}`, link: "connected" }));
@@ -1005,5 +998,145 @@ test("each text is there in both languages with the same values", () => {
   assert.deepEqual(Object.keys(TEXTS.tr).sort(), Object.keys(TEXTS.en).sort());
   for (const [key, text] of Object.entries(TEXTS.en)) {
     assert.deepEqual(values(TEXTS.tr[key]), values(text), key);
+  }
+});
+
+/** A job as the list has it, with the parts that a test names. */
+function listed(id, conclusion, record = {}) {
+  const same = { repository: "octo-org/a", workflow: "CI", name: "test", ref: "refs/heads/example" };
+  return { id, running: false, record: { ...same, conclusion, ...record } };
+}
+
+// The first page asks for a look only at what is still broken.
+test("a job that went wrong needs a look until it goes well", () => {
+  const ids = (jobs) => jobs.map(({ id }) => id);
+  const broken = sorted([listed(4, "failure"), listed(3, "success"), listed(2, "failure")]);
+  assert.deepEqual([ids(broken.bad), ids(broken.rest)], [[4], [3, 2]]);
+  assert.deepEqual(ids(sorted([listed(2, "success"), listed(1, "failure")]).bad), []);
+  // Another repository, workflow, job or branch says nothing about this one.
+  for (const other of [{ repository: "octo-org/b" }, { workflow: "x" }, { name: "x" }, { ref: "x" }]) {
+    assert.deepEqual(ids(sorted([listed(2, "success", other), listed(1, "failure")]).bad), [1]);
+  }
+  for (const [conclusion, needs] of [["abandoned", 1], [null, 1], ["cancelled", 0], ["skipped", 0]]) {
+    assert.equal(sorted([listed(1, conclusion)]).bad.length, needs, conclusion);
+  }
+  const unreadable = { id: 9, running: false, record: null };
+  assert.deepEqual(ids(sorted([unreadable, { ...listed(1, null), running: true }]).rest), [9]);
+});
+
+test("the reason of a failure is its first error or the step where it ended", () => {
+  const steps = [
+    { name: "one", conclusion: "success" },
+    { name: "two", conclusion: "failure" },
+    { name: "three", conclusion: "skipped" },
+  ];
+  const reason = (record) => reasonOf({ running: false, record: { errors: [], steps, ...record } });
+  assert.deepEqual(reason({ errors: ["  first\nsecond", "other"] }), { error: "first" });
+  assert.deepEqual(reason({}), { step: "two" });
+  assert.deepEqual(reason({ steps: [] }), {});
+});
+
+test("a long line of steps has names around the step that counts", () => {
+  assert.equal(focusOf(["success", "running", "pending"]), 1);
+  assert.equal(focusOf(["success", "failure", "skipped", "success"]), 1);
+  assert.equal(focusOf(["success", "success"]), 1);
+  assert.deepEqual(windowOf(7, 3, 7), [0, 7]);
+  assert.deepEqual(windowOf(30, 0, 7), [0, 7]);
+  assert.deepEqual(windowOf(30, 29, 7), [23, 30]);
+  assert.deepEqual(windowOf(30, 15, 7), [12, 19]);
+});
+
+// A log can have many blocks of 2 MiB, and the page needs only its end.
+test("the end of a log is read without the blocks before it", async () => {
+  const line = (text) => `${TIME}${text}\n`;
+  const blocks = ["", line("old").repeat(9), line("older"), line("a") + line("##[group]b") + line("##[endgroup]")];
+  const asked = [];
+  const read = async (path) => {
+    const values = new URL(path, "http://localhost").searchParams;
+    const [block, offset] = [Number(values.get("block")), Number(values.get("offset"))];
+    const text = blocks[block].slice(offset);
+    const isLast = block === blocks.length - 1;
+    asked.push([block, text.length]);
+    const next = isLast ? { block, offset: offset + text.length } : { block: block + 1, offset: 0 };
+    return { text, next, more: !isLast };
+  };
+  const tail = tailReader("/log", 2, new AbortController().signal, read);
+  assert.deepEqual((await tail()).map(texts), ["a", "b"]);
+  // Nothing of the blocks before the last one was sent.
+  assert.deepEqual(asked.filter(([block]) => block < 3).map(([, length]) => length), [0, 0]);
+  blocks[3] += line("c");
+  blocks.push(line("d"));
+  assert.deepEqual((await tail()).map(texts), ["c", "d"]);
+});
+
+const REGISTRATIONS = [
+  { name: "srv-api", url: "https://github.com/octo-org/api", link: "connected", busy: true },
+  { name: "srv-ızgara", url: "https://github.com/octo-org/grid", link: "connected", busy: false },
+  { name: "srv-web", url: "https://github.com/octo-org/web", link: "failed", busy: false },
+];
+
+test("the search finds registrations, repositories and settings", () => {
+  globalThis.document = { documentElement: { lang: "tr" } };
+  try {
+    const choices = { repositories: ["octo-org/api"] };
+    const entries = entriesOf({ registrations: REGISTRATIONS }, choices);
+    const found = (query) => matches(entries, query).map(({ kind, href }) => [kind, href]);
+    assert.deepEqual(found("api").slice(0, 2), [
+      ["registration", "#/registrations/srv-api"],
+      ["jobs", "#/jobs?repository=octo-org%2Fapi"],
+    ]);
+    // Any order of the words, and either form of the Turkish letters.
+    assert.deepEqual(found("izgara octo"), [["registration", "#/registrations/srv-%C4%B1zgara"]]);
+    const cache = ["setting", "#/settings?group=storage&key=cache_server"];
+    assert.deepEqual(found("cache sunucusu")[0], cache);
+    assert.deepEqual(found("cache_server")[0], cache);
+    assert.deepEqual(found("  "), []);
+    assert.deepEqual(found("nothing-like-this"), []);
+  } finally {
+    delete globalThis.document;
+  }
+});
+
+test("the list of registrations is limited by a group and a text", () => {
+  const names = (query) => chosenOf(REGISTRATIONS, askedFrom(query)).map(({ name }) => name);
+  assert.deepEqual(names(""), ["srv-web", "srv-api", "srv-ızgara"]);
+  assert.deepEqual(names("show=problems"), ["srv-web"]);
+  assert.deepEqual(names("show=busy&q=OCTO-ORG/A"), ["srv-api"]);
+  // Anybody can write the address.
+  assert.deepEqual(askedFrom("show=constructor&q="), { group: "all", text: "" });
+});
+
+test("a form changes the server or one registration only", () => {
+  const mode = { key: "execution_mode", kind: { choice: ["auto", "host"] }, value: "auto" };
+  const view = { revision: "r", settings: [mode], registrations: [{ name: "a" }, { name: "b" }] };
+  const server = partOf(view);
+  assert.deepEqual([server.settings, server.registrations], [[mode], []]);
+  const one = partOf(view, "b");
+  assert.deepEqual([one.settings, one.registrations, one.modes], [[], [{ name: "b" }], ["auto", "host"]]);
+  // What was typed before is a part already.
+  assert.deepEqual(partOf(one, "b"), one);
+});
+
+test("each setting has a name in both languages and a group", () => {
+  for (const key of [...SETTINGS, "cpus", "memory", "extra_env"]) {
+    for (const language of ["en", "tr"]) {
+      assert.ok(TEXTS[language][`settings.name.${key}`], `${language} ${key}`);
+    }
+  }
+  assert.equal(groupOf("cache_server"), "storage");
+  assert.equal(groupOf("unknown"), "other");
+});
+
+test("the button of the theme always changes what is shown", () => {
+  const cases = [
+    ["system", false, "dark"],
+    ["dark", false, "system"],
+    ["light", false, "dark"],
+    ["system", true, "light"],
+    ["light", true, "system"],
+    ["dark", true, "light"],
+  ];
+  for (const [chosen, isDark, next] of cases) {
+    assert.equal(nextTheme(chosen, isDark), next, `${chosen} ${isDark}`);
   }
 });

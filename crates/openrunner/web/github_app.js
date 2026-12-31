@@ -147,6 +147,8 @@ export function appView() {
     const told = aboutApp(app, operation);
     about.textContent = t(told.about, told.values);
     const last = aboutRead(app);
+    // A server with an App needs only one line about it.
+    element.classList.toggle("action-line", app.state === "connected");
     read.hidden = !last;
     if (last) {
       read.textContent = t(last.about, { ...last.values, at: dateTime(last.values.at) });

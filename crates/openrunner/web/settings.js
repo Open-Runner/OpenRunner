@@ -1,9 +1,9 @@
-/** The settings page: the values of the config file and of each registration. */
+/** The settings: the values of the config file and of each registration. */
 
 import { get, put, repeat, report } from "./api.js";
 import { ask } from "./ask.js";
-import { el, loading, show } from "./dom.js";
-import { errorText, t } from "./texts.js";
+import { el, loading, replaceAddress, show } from "./dom.js";
+import { errorText, settingName, t } from "./texts.js";
 
 const WAIT = 3000;
 
@@ -38,6 +38,14 @@ const GROUPS = [
   ["files", ["data_dir", "bin_link"]],
 ];
 
+/** The settings that a group names. */
+export const SETTINGS = GROUPS.flatMap(([, keys]) => keys);
+
+/** The group of the setting `key`. */
+export function groupOf(key) {
+  return GROUPS.find(([, keys]) => keys.includes(key))?.[0] ?? "other";
+}
+
 /** The texts about a setting that waits for more than the next job. */
 const LATER = new Map([
   ["restart", "settings.after_restart"],
@@ -56,11 +64,6 @@ export function grouped(settings) {
     return [group, found];
   });
   return [...groups, ["other", [...known.values()]]].filter(([, found]) => found.length > 0);
-}
-
-/** The fields that `registration` has a value of its own for. */
-export function ownFields(registration) {
-  return FIELDS.filter((field) => (registration[field] ?? null) !== null);
 }
 
 /** The values that a registration can have of its own. */
@@ -82,6 +85,18 @@ const SWITCHES = [
   "keep_workspace",
   "keep_workspace_fork_pull_requests",
 ];
+
+/**
+ * The part of `view` that one form changes: the values of `registration`, or
+ * without a name the settings of the server.
+ */
+export function partOf(view, registration) {
+  const mode = view.settings.find(({ key }) => key === "execution_mode");
+  const modes = view.modes ?? mode?.kind.choice ?? [];
+  return registration
+    ? { ...view, modes, settings: [], registrations: view.registrations.filter(({ name }) => name === registration) }
+    : { ...view, modes, registrations: [] };
+}
 
 /** The kinds that the server takes as a number. */
 const NUMBERS = ["days", "count"];
@@ -260,15 +275,26 @@ function lockNote(locked) {
 }
 
 function settingRow(id, { key, applies, locked }, { element }) {
-  const name = el("code", {}, key);
   const text = t(`settings.about.${key}`);
   const about = text && el("p", { class: "muted" }, text);
   const later = LATER.has(applies) && el("p", { class: "muted" }, t(LATER.get(applies)));
-  const label = el("label", { for: id }, name);
+  // The name in the config file is there for the reader who looks for it.
+  const label = el("label", { for: id, title: key }, settingName(key));
   return el(
     "div",
     { class: "setting" },
     el("div", {}, label, about, later, lockNote(locked)),
+    element,
+  );
+}
+
+function fieldRow(id, field, { element }) {
+  const about = field === "extra_env" && el("p", { class: "muted" }, t("settings.extra_env"));
+  const label = el("label", { for: id, title: field }, settingName(field));
+  return el(
+    "div",
+    { class: about ? "setting setting-wide" : "setting" },
+    el("div", {}, label, about),
     element,
   );
 }
@@ -279,8 +305,8 @@ class Form {
   #page;
   #settings = new Map();
   #registrations = new Map();
-  /** The part of the page of each registration, which can be closed. */
-  #parts = new Map();
+  /** The part of the page and the button of each group of settings. */
+  #groups = new Map();
   /** Takes back the mark of the value that was refused last. */
   #unmark = () => {};
   #failure = el("p", { class: "failure", role: "alert", hidden: true });
@@ -297,43 +323,61 @@ class Form {
     this.#view = view;
     this.#page = page;
     const buttons = el("div", { class: "settings-buttons" }, this.#button, this.#again, this.#done);
+    const parts = [
+      ...grouped(view.settings).map(([group, settings]) => this.#group(group, settings)),
+      ...view.registrations.map((registration) => this.#registration(registration)),
+    ];
     this.element = el(
       "form",
       {
-        class: "settings-form",
+        class: this.#groups.size > 0 ? "settings-form settings-wide" : "settings-form",
         autocomplete: "off",
         novalidate: true,
         on: { submit: (event) => this.#save(event) },
       },
-      el("p", { class: "muted" }, t("settings.running_jobs")),
       !view.writable && el("p", { class: "notice" }, t("error.read_only")),
       this.#restart(),
       el(
-        "fieldset",
-        { class: "settings", disabled: !view.writable },
-        ...grouped(view.settings).map(([group, settings]) => this.#group(group, settings)),
-        el("h2", {}, t("settings.registrations")),
-        ...this.#own(),
-        view.writable && el("div", { class: "settings-bar" }, this.#failure, buttons),
+        "div",
+        { class: this.#groups.size > 0 && "settings-parts" },
+        this.#groups.size > 0 && this.#menu(),
+        el(
+          "fieldset",
+          { class: "settings", disabled: !view.writable },
+          ...parts,
+          el("p", { class: "muted settings-note" }, t("settings.running_jobs")),
+          view.writable && el("div", { class: "settings-bar" }, this.#failure, buttons),
+        ),
       ),
     );
+    this.#choose(page.group);
   }
 
-  /** The names of the registrations whose values are open. */
-  opened() {
-    return [...this.#parts].filter(([, part]) => part.open).map(([name]) => name);
+  #menu() {
+    const buttons = [...this.#groups.values()].map(({ button }) => button);
+    return el("nav", { class: "settings-menu", "aria-label": t("menu.settings") }, ...buttons);
   }
 
-  /** Opens the values of the registrations `names`. */
-  #openAll(names) {
-    for (const name of names) {
-      this.#parts.get(name)?.setAttribute("open", "");
+  /** Shows the settings of the group `group`, or of the first one. */
+  #choose(group) {
+    const chosen = this.#groups.has(group) ? group : this.#groups.keys().next().value;
+    for (const [name, { part, button }] of this.#groups) {
+      part.hidden = name !== chosen;
+      button.setAttribute("aria-pressed", String(name === chosen));
     }
+    this.#page.group = chosen;
   }
 
-  /** Tells that this state is the saved one; `opened` stay open. */
-  saved(opened) {
-    this.#openAll(opened);
+  /** Brings the setting `key` into sight and gives it the focus. */
+  find(key) {
+    const element = this.#settings.get(key)?.element;
+    element?.closest(".setting").classList.add("setting-found");
+    element?.focus({ preventScroll: true });
+    element?.scrollIntoView({ block: "center" });
+  }
+
+  /** Tells that this state is the saved one. */
+  saved() {
     this.#button.focus({ preventScroll: true });
     this.#done.textContent = t("settings.saved");
   }
@@ -350,12 +394,11 @@ class Form {
     for (const [name, values] of registrations) {
       writeAll(this.#registrations.get(name) ?? new Map(), values);
     }
-    this.#openAll(Object.keys(changeOf(this.#view, this.#values()).registrations));
   }
 
   #restart() {
     const waiting = this.#view.needs_restart;
-    const text = () => t("settings.restart", { names: waiting.join(", ") });
+    const text = () => t("settings.restart", { names: waiting.map(settingName).join(", ") });
     const link = () => el("a", { href: "#/system" }, t("restart.title"));
     return waiting.length > 0 && el("p", { class: "notice" }, text(), " ", link());
   }
@@ -367,46 +410,34 @@ class Form {
       this.#settings.set(setting.key, made);
       return settingRow(id, setting, made);
     });
-    return el("section", {}, el("h2", {}, t(`settings.group.${group}`)), ...rows);
+    const name = t(`settings.group.${group}`);
+    const part = el("section", {}, el("h2", {}, name), ...rows);
+    const click = () => {
+      this.#choose(group);
+      replaceAddress(`#/settings?${new URLSearchParams({ group })}`);
+    };
+    const button = el("button", { type: "button", class: "chip", on: { click } }, name);
+    this.#groups.set(group, { part, button });
+    return part;
   }
 
-  /** The values of each registration. */
-  #own() {
-    const { registrations } = this.#view;
-    return registrations.length > 0
-      ? registrations.map((registration, index) => this.#registration(registration, index))
-      : [el("p", { class: "empty" }, t("status.none"))];
-  }
-
-  #registration(registration, index) {
-    const mode = this.#view.settings.find(({ key }) => key === "execution_mode");
+  /** The values of one registration. */
+  #registration(registration) {
     const choices = {
-      execution_mode: mode.kind.choice.map((name) => [name, name]),
+      execution_mode: this.#view.modes.map((name) => [name, name]),
       ...Object.fromEntries(SWITCHES.map((field) => [field, onOff()])),
     };
     const controls = new Map();
-    const labels = FIELDS.map((field) => {
-      const id = `registration-${index}-${field}`;
+    const rows = FIELDS.map((field) => {
+      const id = `registration-${field}`;
       const value = registration[field] ?? "";
       const disabled = this.#view.registrations_locked.includes(field);
       const made = fieldControl(id, field, value, disabled, choices[field]);
       controls.set(field, made);
-      const about = field === "extra_env" && el("p", { class: "muted" }, t("settings.extra_env"));
-      const label = el("label", { for: id }, el("code", {}, field));
-      return el("div", { class: about && "wide" }, label, about, made.element);
+      return fieldRow(id, field, made);
     });
     this.#registrations.set(registration.name, controls);
-    // The spaces keep the names apart for a screen reader.
-    const own = ownFields(registration).flatMap((field) => [" ", el("code", {}, field)]);
-    const part = el(
-      "details",
-      { class: "registration" },
-      el("summary", {}, el("span", {}, registration.name), ...own),
-      el("div", { class: "registration-values" }, ...labels),
-      lockNote(this.#view.registrations_locked.length > 0),
-    );
-    this.#parts.set(registration.name, part);
-    return part;
+    return el("div", {}, ...rows, lockNote(this.#view.registrations_locked.length > 0));
   }
 
   #values() {
@@ -432,7 +463,7 @@ class Form {
     this.#button.disabled = true;
     try {
       const saved = await put("/api/settings", change);
-      this.#page.show(saved).saved(this.opened());
+      this.#page.show(saved).saved();
     } catch (error) {
       this.#fail(error, change);
     }
@@ -449,7 +480,7 @@ class Form {
       this.#mark(element, errorText(error.code));
       return;
     }
-    this.#failure.textContent = errorText(error.code, error.key);
+    this.#failure.textContent = errorText(error.code, error.key && settingName(error.key));
     this.#failure.hidden = false;
     // What was typed stays; the state it was typed on is gone for good.
     this.#again.hidden = error.code !== "file_changed";
@@ -467,8 +498,12 @@ class Form {
   /** Shows `text` below `element` until its value changes or is saved again. */
   #mark(element, text) {
     const id = `${element.id}-failure`;
-    // A closed part of the page takes no focus.
-    element.closest("details")?.setAttribute("open", "");
+    // A part of the page that is not shown takes no focus.
+    for (const [group, { part }] of this.#groups) {
+      if (part.contains(element)) {
+        this.#choose(group);
+      }
+    }
     const line = el("p", { class: "field-failure", role: "alert", id }, text);
     element.after(line);
     element.setAttribute("aria-invalid", "true");
@@ -485,17 +520,20 @@ class Form {
 }
 
 /**
- * Shows the settings with what was typed before, `kept`. Returns the function
- * that gives what is typed and not saved, or null.
+ * The form for the values of `registration`, or without a name for the
+ * settings of the server, with what was typed before, `kept`. It opens at the
+ * group `group` and the setting `key`. `unsaved` gives what is typed and not
+ * saved, or null.
  */
-export function settingsView(root, signal, kept = null) {
-  const box = el("div", {}, loading(t("loading")));
+export function settingsForm(signal, { registration, group, key }, kept = null) {
+  const element = el("div", {}, loading(t("loading")));
   let form = null;
   const page = {
     signal,
+    group,
     show(view) {
-      form = new Form(view, page);
-      show(box, form.element);
+      form = new Form(partOf(view, registration), page);
+      show(element, form.element);
       return form;
     },
     /** Shows the state of the server; only what was typed in `typed` stays. */
@@ -504,12 +542,21 @@ export function settingsView(root, signal, kept = null) {
         const next = page.show(stateFor(await get("/api/settings", signal), typed));
         if (typed) {
           next.fill(typed.values);
+        } else if (key) {
+          next.find(key);
         }
         return false;
       });
     },
   };
-  show(root, el("h1", {}, t("menu.settings")), box);
   page.load(kept);
-  return () => (form ? form.unsaved() : kept);
+  return { element, unsaved: () => (form ? form.unsaved() : kept) };
+}
+
+/** Shows the settings of the server that `query` asks for; see `settingsForm`. */
+export function settingsView(root, signal, query, kept = null) {
+  const asked = Object.fromEntries(new URLSearchParams(query));
+  const form = settingsForm(signal, { group: asked.group, key: asked.key }, kept);
+  show(root, el("h1", {}, t("menu.settings")), form.element);
+  return form.unsaved;
 }

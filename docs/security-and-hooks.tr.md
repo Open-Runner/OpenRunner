@@ -6,7 +6,7 @@ OpenRunner; katı dosya izinleri, TLS doğrulaması, secret maskeleme, fork pull
 
 Fork'tan herkes pull request açabilir ve bu pull request'in job'ları o kişinin kodunu çalıştırır. Bu yüzden OpenRunner bu job'ları, hiçbir ayar gerekmeden, bütün kayıtlarda reddeder.
 
-Bunları tek bir kayıtta çalıştırmak için o kayıtta `fork_pull_requests` ayarını açın. Ayar, web arayüzündeki **Ayarlar** sayfasında kaydın bölümündedir:
+Bunları tek bir kayıtta çalıştırmak için o kayıtta `fork_pull_requests` ayarını açın. Web arayüzünde **Kayıtlar** sayfasından kaydı açın; ayar kaydın sayfasındadır:
 
 ```toml
 [registrations.repo-a]

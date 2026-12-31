@@ -496,6 +496,7 @@ async fn every_answer_keeps_browsers_from_storing_or_framing_it() {
             assert!(policy.contains("frame-ancestors 'none'"), "{policy}");
             // No script of a job runs, even when one gets into the page.
             assert!(policy.contains("script-src 'self';"), "{policy}");
+            assert!(policy.contains("font-src 'self';"), "{policy}");
             assert!(!policy.contains("unsafe"), "{policy}");
             // The one form of the page registers the GitHub App.
             assert!(
@@ -1263,14 +1264,15 @@ async fn every_file_of_the_page_is_served_with_its_kind() {
                 "js" => "text/javascript; charset=utf-8",
                 "css" => "text/css; charset=utf-8",
                 "svg" => "image/svg+xml",
+                "woff2" => "font/woff2",
                 other => panic!("no kind for {other}"),
             };
             let request = server.request(Method::GET, &format!("/{name}"));
             let response = request.send().await.unwrap();
             assert_eq!(response.status(), 200, "{name}");
             assert_eq!(response.headers()[header::CONTENT_TYPE], kind, "{name}");
-            let text = response.text().await.unwrap();
-            assert_eq!(text, fs::read_to_string(&path).unwrap(), "{name}");
+            let content = response.bytes().await.unwrap();
+            assert_eq!(content, fs::read(&path).unwrap(), "{name}");
             served += 1;
         }
         assert!(served > 0);
