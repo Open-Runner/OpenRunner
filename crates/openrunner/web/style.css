@@ -1066,6 +1066,7 @@ input:not([type="checkbox"]) {
   color: var(--warn);
 }
 
+/* It turns with reduced motion too: the small ring tells that the job goes on. */
 .state-running .icon {
   stroke-width: 2.4;
   animation: turn 1.2s linear infinite;
@@ -1896,9 +1897,5 @@ fieldset {
   *,
   *::before {
     transition: none !important;
-  }
-
-  .state-running .icon {
-    animation: none;
   }
 }
