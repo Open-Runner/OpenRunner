@@ -17,7 +17,7 @@ import { LineReader, Outline, styled } from "../log_lines.js";
 import { markdown } from "../markdown.js";
 import { reasonOf, sorted } from "../now.js";
 import { latest, told } from "../operation.js";
-import { canUpdate } from "../fleet.js";
+import { canUpdate, updateEach } from "../fleet.js";
 import { askedFrom, chosenOf, requestOf, textFor, together } from "../registrations.js";
 import { entriesOf, matches } from "../search.js";
 import { addressOf, isFleet, keepServers, Place, placeOfKey, places } from "../servers.js";
@@ -1188,6 +1188,19 @@ test("only a server that can install a newer version is updated with the others"
     assert.equal(canUpdate({ status: { ...status, ...more }, operation: null }), false);
   }
   assert.equal(canUpdate({ status, operation: { state: "running" } }), false);
+});
+
+test("a server that refuses its update does not hold the others back", async () => {
+  const started = [];
+  const start = async ({ name }) => {
+    if (name === "linux-1") {
+      throw Object.assign(new Error("refused"), { code: "cannot_install" });
+    }
+    started.push(name);
+  };
+  const refused = await updateEach([{ name: "linux-1" }, { name: "mac-1" }, { name: "win-1" }], start);
+  assert.deepEqual(started, ["mac-1", "win-1"]);
+  assert.deepEqual(refused, [{ name: "linux-1", code: "cannot_install" }]);
 });
 
 test("the list of registrations is limited by a group and a text", () => {

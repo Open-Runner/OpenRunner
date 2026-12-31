@@ -114,6 +114,14 @@ export function canUpdate({ status, operation }) {
 }
 
 /** Shows every server. */
+/** Starts the update of each place with `start` and tells which ones refused it. */
+export async function updateEach(started, start) {
+  const answers = await Promise.allSettled(started.map(start));
+  return answers.flatMap(({ reason }, index) =>
+    reason ? [{ name: started[index].name, code: reason.code }] : [],
+  );
+}
+
 export function fleetView(root, signal) {
   const list = el("ul", { class: "rows" });
   const failures = el("div", {});
@@ -124,13 +132,11 @@ export function fleetView(root, signal) {
       return;
     }
     button.disabled = true;
-    const started = open;
-    const answers = await Promise.allSettled(started.map((place) => post(place.api("/update"), {})));
-    // One server that refuses does not hold the others back.
-    const refused = answers.flatMap(({ reason }, index) =>
-      reason ? [el("p", { class: "failure" }, `${started[index].name}: ${errorText(reason.code)}`)] : [],
+    const refused = await updateEach(open, (place) => post(place.api("/update"), {}));
+    show(
+      failures,
+      ...refused.map(({ name, code }) => el("p", { class: "failure" }, `${name}: ${errorText(code)}`)),
     );
-    show(failures, ...refused);
     button.disabled = false;
   };
   const button = el(

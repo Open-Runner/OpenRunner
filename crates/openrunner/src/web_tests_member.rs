@@ -531,6 +531,34 @@ async fn an_older_member_stays_connected_and_the_reader_is_told_to_update_it() {
 }
 
 #[tokio::test(flavor = "current_thread")]
+async fn a_center_starts_only_the_update_that_the_member_found() {
+    Server::run(async |server| {
+        let cookie = server.cookie().await;
+        let member = server.as_member();
+        server
+            .with_member(&member, async |id| {
+                let path = format!("/api/servers/{id}/update");
+                let named = json!({ "version": "0.0.1", "url": "https://attacker.example" });
+                let ask = || server.ask(&path, &named).header(header::COOKIE, &cookie);
+                let (status, _, refused) = send(ask()).await;
+                assert_eq!(
+                    (status, refused),
+                    (409, json!({ "error": "cannot_install" }))
+                );
+                assert_eq!(server.operation(&cookie).await, Value::Null);
+
+                server.make_updatable();
+                let (status, _, answer) = send(ask()).await;
+                let operation = &answer["operation"];
+                assert_eq!((status, &operation["kind"]), (200, &json!("update")));
+                assert_eq!(operation["name"], NEW);
+            })
+            .await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
 async fn only_a_good_code_from_a_server_joins() {
     Server::run(async |server| {
         let center = Rc::clone(&server.center);
