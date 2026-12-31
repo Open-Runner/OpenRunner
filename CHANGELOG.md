@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.9.0] - 2026-12-31
+
+### Added
+- The setting `fork_pull_requests` runs the jobs of pull requests from forks, for all registrations or for one. It is a switch on the **Settings** page of the web interface, and `openrunner set` and the MCP tools change it too.
+- The web interface shows the harmless HTML tags of a step summary, such as headings, tables, lists, code, `details` and web links. Actions like `github-script` write their summaries that way, and the page showed the tags as text before. Scripts, styles and other attributes still have no effect.
+
+### Changed
+- **The jobs of pull requests from forks are refused by default on every registration.** They ran before unless the registration was in the list `fork_pull_requests_disabled`. To run them, set `fork_pull_requests = true`, globally or under `[registrations.<name>]`. The older list may stay in `config.toml`: a registration in it still refuses these jobs, but `openrunner set` and the web interface do not change the list any more.
+
+### Fixed
+- A service with more than about 100 registrations keeps all of them connected. They shared one connection to GitHub, which takes 100 waiting requests at once, so the others lost their connection again and again and got their jobs late.
+
 ## [1.8.0] - 2026-12-31
 
 ### Added
