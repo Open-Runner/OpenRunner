@@ -52,7 +52,7 @@ pub const CALL_TIMEOUT: &str = "timeout";
 pub enum LinkError {
     #[error(transparent)]
     Open(#[from] UpgradeError),
-    #[error("the connection failed: {0}")]
+    #[error("the connection failed")]
     Socket(#[from] tungstenite::Error),
     #[error("the other server sent a message that is not one of this protocol")]
     Message,
