@@ -32,7 +32,12 @@ export function el(tag, attributes = {}, ...children) {
   for (const [name, value] of Object.entries(attributes)) {
     setAttribute(element, name, value);
   }
-  element.append(...children.flat().filter((child) => child || child === 0));
+  // One by one, because a call takes only so many arguments.
+  for (const child of children.flat()) {
+    if (child || child === 0) {
+      element.append(child);
+    }
+  }
   return element;
 }
 

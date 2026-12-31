@@ -82,7 +82,7 @@ SELinux enforcing sistemlerde `deploy/install.sh`, SELinux politikasını gevşe
 - Servis, tanımadığı bir host adına gelen istekleri ve başka bir sitenin tarayıcınızdan gönderdiği istekleri reddeder.
 - Yanlış şifrenin cevabı bir saniye sonra gelir. Kimsenin girişi kilitlenmez, bu yüzden bir saldırgan sizin girişinizi de kilitleyemez.
 - Oturumlar yalnızca bellekte durur. Oturum cookie'si `HttpOnly`, `Secure` ve `SameSite=Strict` özelliklidir.
-- Job log'ları ve özetleri metin olarak gösterilir. İçlerindeki HTML çalışmaz ve resimler yüklenmez.
+- Job log'ları metin olarak gösterilir. Özetlerde yalnızca Markdown ile başlık, tablo, liste, kod, `details` ve web bağlantısı gibi zararsız HTML etiketleri işlenir. Script'ler, stiller ve etiketlerin diğer özellikleri etkisizdir, resimler yüklenmez.
 
 Ayrıntılar: [Web Arayüzü ve MCP](web-interface.tr.md). Bir yapay zekâ istemcisi bağlamadan önce [Yapay Zekâ İstemcisine Erişim Vermeden Önce](web-interface.tr.md#yapay-zeka-istemcisine-erisim-vermeden-once) bölümünü okuyun.
 

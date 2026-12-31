@@ -215,6 +215,67 @@ test("a summary is read in parts and goes on where it ended", async (context) =>
   assert.equal(asked[0], "/summary?offset=4");
 });
 
+test("the harmless HTML tags of a summary become elements", () => {
+  // What `core.summary` writes for a heading and a table.
+  const written =
+    "<h1>Deleted</h1>\n<table><tr><th>Name</th></tr><tr><td>a &amp; b</td></tr></table>\n";
+  assert.deepEqual(
+    markdown(written).filter((node) => typeof node !== "string"),
+    [
+      ["h1", {}, "Deleted"],
+      [
+        "div",
+        { class: "table" },
+        ["table", {}, ["tr", {}, ["th", {}, "Name"]], ["tr", {}, ["td", {}, "a & b"]]],
+      ],
+    ],
+  );
+  // Markdown between the tags, and an empty line in a code block.
+  assert.deepEqual(markdown("<DETAILS open><summary>More</summary>\n\n**b**\n\n</details>\n\nend"), [
+    ["details", {}, ["summary", {}, "More"], ["p", {}, ["strong", {}, "b"]]],
+    ["p", {}, "end"],
+  ]);
+  assert.deepEqual(markdown("<pre lang='sh'><code>a\n\nb</code></pre>"), [
+    ["pre", {}, ["code", {}, "a\n\nb"]],
+  ]);
+  assert.deepEqual(markdown('x<br/>y <a class="z" href="https://example.com/?a=1&amp;b=2">**s**</a>'), [
+    [
+      "p",
+      {},
+      "x",
+      ["br", {}],
+      "y ",
+      [
+        "a",
+        { href: "https://example.com/?a=1&b=2", target: "_blank", rel: "noopener noreferrer" },
+        ["strong", {}, "s"],
+      ],
+    ],
+  ]);
+  // A tag in code, an escaped one and a type are no tags.
+  const plain = markdown("`<b>` \\<b> Vec<String> &lt;i&gt;")[0];
+  assert.deepEqual(plain[2], ["code", {}, "<b>"]);
+  assert.equal(plain.slice(3).join(""), " <b> Vec<String> <i>");
+  // A long table is one long line.
+  const rows = "<tr><td>a</td></tr>".repeat(2000);
+  const [long] = markdown(`<table>${rows}</table>`);
+  assert.equal(long[2].slice(2).length, 2000);
+});
+
+test("tags without their other half harm nothing around them", () => {
+  assert.deepEqual(markdown("</details></b>x\n\n- </div>\n- <p>y\n\n<b>z"), [
+    "x",
+    ["ul", {}, ["li", {}], ["li", {}, "y"]],
+    ["p", {}, ["b", {}, "z"]],
+  ]);
+  const depth = (tree) =>
+    typeof tree === "string" ? 0 : 1 + Math.max(0, ...tree.slice(2).map(depth));
+  for (const unit of ["<b>", "<ul><li>", "<details>\n\n", "> <b>", "**<i>"]) {
+    const deepest = Math.max(...markdown(unit.repeat(50000)).map(depth));
+    assert.ok(deepest < 500, `${unit} is ${deepest} deep`);
+  }
+});
+
 test("a summary makes no element of its own and only web links", () => {
   const hostile = [
     "<script>alert(1)</script>",
@@ -227,6 +288,15 @@ test("a summary makes no element of its own and only web links", () => {
     "![a](https://example.com/pixel.png)",
     "![a](javascript:alert(1))",
     "`<b>`",
+    '<a href="javascript:alert(1)">a</a>',
+    "<a href='&#106;avascript:alert(1)'>a</a>",
+    "<a href=//example.com>a</a>",
+    '<p style="position:fixed" onclick="alert(1)" id="x" class="y">a</p>',
+    "<iframe src=https://example.com></iframe>",
+    "<form action=https://example.com><input><button>a</button></form>",
+    "<svg onload=alert(1)>",
+    "<style>*{display:none}</style>",
+    "<constructor>a</constructor><toString>",
   ];
   const known = ["p", "code"];
   for (const text of hostile) {
@@ -234,6 +304,7 @@ test("a summary makes no element of its own and only web links", () => {
       const { tags, addresses } = parts(node);
       assert.deepEqual([...tags].filter((tag) => !known.includes(tag)), [], text);
       assert.deepEqual(addresses, [], text);
+      assert.deepEqual(typeof node === "string" ? {} : node[1], {}, text);
     }
   }
   const [linked] = markdown("[site](https://example.com/a) https://example.com/b");
@@ -251,6 +322,7 @@ test("no text keeps the readers busy", () => {
     "*", "_", "`", "[", "![", "[![", "**a", "__a ", "~~", "|", "|-", "> ", "- ", "  - a\n",
     "#", "# ", "(", "\\", "https://", "[a](https://a ", "\n", " \n", "1. ", "a\n", "|a|\n|-|\n",
     "```\n", "> - ", "- a\n\n", "*a ", "_a_b", " ", "\t", "<", "- - ", "--- ", "[ ] ",
+    "<b>", "</b>", "<b ", "<a href=", "<a href='x' ", "<p>", "<pre>\n\n", "<table><tr><td>", "&", "&#",
   ];
   const isQuick = (name, read) => {
     // The time of this process only; other programs also use the processor.

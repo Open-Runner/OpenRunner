@@ -1,8 +1,11 @@
 /**
  * Reads basic Markdown into a tree of `[tag, attributes, ...children]` and
- * texts. A job writes the text, so HTML in it stays text, no image is loaded,
- * and a link leads only to an http or https address.
+ * texts. A job writes the text, so only the HTML tags that `html.js` lists
+ * become elements, no image is loaded, and a link leads only to an http or
+ * https address.
  */
+
+import { HTML_MARKS, entityMark, html, link, nest, startsHtml, tagMark } from "./html.js";
 
 /** Deeper lists and quotes are read as text. */
 const MAX_DEPTH = 8;
@@ -37,16 +40,11 @@ const INLINE = new RegExp(
     String.raw`~~(?<struck>.{1,2000}?)~~`,
     String.raw`\*(?<emphasis>[^*\s][^*]{0,2000})\*`,
     String.raw`\b_(?<emphasis2>[^_\s][^_]{0,2000})_\b`,
+    ...HTML_MARKS,
     String.raw`(?<bare>https?:\/\/[^\s<>"'()\[\]]{1,2000})`,
   ].join("|"),
   "g",
 );
-
-function link(url, children) {
-  // A link inside of another one is only its text.
-  const flat = children.flatMap((child) => (child[0] === "a" ? child.slice(2) : [child]));
-  return ["a", { href: url, target: "_blank", rel: "noopener noreferrer" }, ...flat];
-}
 
 /** The node of each named mark. */
 const MARKS = {
@@ -60,6 +58,8 @@ const MARKS = {
   struck: ({ struck }) => ["del", {}, ...inline(struck)],
   emphasis: ({ emphasis }) => ["em", {}, ...inline(emphasis)],
   emphasis2: ({ emphasis2 }) => ["em", {}, ...inline(emphasis2)],
+  tag: tagMark,
+  entity: entityMark,
   bare: ({ bare }) => link(bare, [bare]),
 };
 
@@ -75,7 +75,7 @@ function inline(text) {
     from = found.index + found[0].length;
   }
   nodes.push(text.slice(from));
-  return nodes.filter((node) => node !== "");
+  return nest(nodes);
 }
 
 function fence(lines, at) {
@@ -191,8 +191,8 @@ function item(lines, depth) {
   }
   const children = blocks(lines, depth + 1);
   // The first paragraph of an item stands on the line of its mark.
-  const [first, ...others] = children;
-  return ["li", {}, ...(first[0] === "p" ? first.slice(2) : [first]), ...others];
+  const isParagraph = Array.isArray(children[0]) && children[0][0] === "p";
+  return ["li", {}, ...(isParagraph ? children.shift().slice(2) : []), ...children];
 }
 
 function list(lines, at, depth) {
@@ -221,7 +221,8 @@ function list(lines, at, depth) {
 
 function paragraph(lines, at) {
   let end = at + 1;
-  const starts = (line) => [FENCE, HEADING, QUOTE, ITEM].some((block) => block.test(line));
+  const starts = (line) =>
+    startsHtml(line) || [FENCE, HEADING, QUOTE, ITEM].some((block) => block.test(line));
   while (end < lines.length && lines[end].trim() !== "" && !starts(lines[end])) {
     end += 1;
   }
@@ -229,12 +230,13 @@ function paragraph(lines, at) {
   return { node: ["p", {}, ...inline(text.join(" "))], next: end };
 }
 
-const FLAT = [fence, heading, rule, table];
+const FLAT = [html, fence, heading, rule, table];
 const NESTED = [quote, list];
 
 function readersAt(line, depth) {
   if (line.length > MAX_LINE) {
-    return [];
+    // Its tags are read in one pass, and a table can be one long line.
+    return [html];
   }
   return depth < MAX_DEPTH ? [...FLAT, ...NESTED] : FLAT;
 }
@@ -252,10 +254,12 @@ function blocks(lines, depth) {
       block ??= reader(lines, at, depth);
     }
     block ??= paragraph(lines, at);
-    nodes.push(block.node);
+    for (const node of block.nodes ?? [block.node]) {
+      nodes.push(node);
+    }
     at = block.next;
   }
-  return nodes;
+  return nest(nodes);
 }
 
 /** The trees of the blocks of `text`. */

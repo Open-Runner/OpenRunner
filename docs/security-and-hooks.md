@@ -82,7 +82,7 @@ Both are off by default. While they are on, these rules hold:
 - The service refuses requests for a host name that it does not know, and requests that another website sends from your browser.
 - The answer to a wrong password comes after one second. Nobody is locked out, so an attacker cannot lock you out either.
 - Sessions are only in memory. The session cookie is `HttpOnly`, `Secure`, and `SameSite=Strict`.
-- Job logs and summaries are shown as text. HTML in them does not run, and images are not loaded.
+- Job logs are shown as text. In summaries, only Markdown and harmless HTML tags such as headings, tables, lists, code, `details` and web links are used. Scripts, styles and the other attributes of the tags have no effect, and images are not loaded.
 
 See [Web Interface and MCP](web-interface.md), and read [Before You Give an AI Client Access](web-interface.md#before-you-give-an-ai-client-access) before you connect an AI client.
 

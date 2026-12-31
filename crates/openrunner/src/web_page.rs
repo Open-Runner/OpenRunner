@@ -17,7 +17,7 @@ const PAGE: &str = include_str!("../web/index.html");
 
 const SCRIPT: &str = "text/javascript; charset=utf-8";
 
-const ASSETS: [Asset; 17] = [
+const ASSETS: [Asset; 18] = [
     Asset {
         path: "/github_app.js",
         kind: SCRIPT,
@@ -97,6 +97,11 @@ const ASSETS: [Asset; 17] = [
         path: "/log_lines.js",
         kind: SCRIPT,
         text: include_str!("../web/log_lines.js"),
+    },
+    Asset {
+        path: "/html.js",
+        kind: SCRIPT,
+        text: include_str!("../web/html.js"),
     },
     Asset {
         path: "/markdown.js",

@@ -1114,6 +1114,17 @@ fieldset {
   color: var(--muted);
 }
 
+.markdown details > * + *,
+.markdown blockquote > * + *,
+.markdown li > * + :is(p, pre, details) {
+  margin-top: 12px;
+}
+
+.markdown summary {
+  cursor: pointer;
+  font-weight: 600;
+}
+
 .markdown code {
   padding: 2px 5px;
   border-radius: 4px;
