@@ -1,5 +1,17 @@
 # Changelog
 
+## [1.8.0] - 2026-12-31
+
+### Added
+- The MCP tool `read_github_app` asks the service to read at once which repositories you chose for its GitHub App.
+- Each release has the file `THIRD_PARTY_LICENSES.txt` with the license texts of the third-party code in the binaries. The Linux packages and the Homebrew archive hold it too.
+
+### Changed
+- Connecting a GitHub App is one way now. When GitHub has created the App, the browser goes on to the page where you choose its repositories by itself, from the web interface, from `openrunner app connect` and from the address of the MCP tool `connect_github_app`.
+- When you connect the App in the web interface under an address with `https`, GitHub brings you back to the **Registrations** page after each choice of repositories, and the service reads the choice at once. An App that you connected with an earlier version works as before.
+- While you connect the App, the service looks for your choice every 5 seconds, so the registrations are there within seconds and not after up to 5 minutes.
+- The **Registrations** page and `openrunner status` say that one step is left while the App is installed nowhere. They showed 0 repositories before.
+
 ## [1.7.1] - 2026-12-27
 
 ### Fixed
