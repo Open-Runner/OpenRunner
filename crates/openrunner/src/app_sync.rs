@@ -453,6 +453,12 @@ impl<W: Work> AppSync<W> {
         loop {
             turned(&mut self.is_on).await;
             self.is_on.borrow_and_update();
+            // This look answers every request that came before it.
+            tokio::select! {
+                biased;
+                () = self.asked.notified() => {}
+                () = std::future::ready(()) => {}
+            }
             let read = self.look(pace, terminal).await?;
             let wait = match &read {
                 // This look asked GitHub nothing.

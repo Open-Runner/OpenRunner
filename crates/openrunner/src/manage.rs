@@ -236,7 +236,7 @@ impl Manager {
     }
 
     /// Asks for a read of the repositories of the GitHub App. Requests that
-    /// come while one waits or runs lead to one more read together.
+    /// come before it starts lead to one read.
     pub fn read_app(&self) {
         self.app_asked.notify_one();
     }

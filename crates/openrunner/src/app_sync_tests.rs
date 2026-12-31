@@ -767,8 +767,7 @@ async fn a_look_that_is_asked_for_comes_at_once_and_many_requests_do_not_pile_up
             machine.asked.notify_one();
         }
         tokio::time::sleep(Duration::from_secs(1)).await;
-        // The first request starts a look, and the others wait for one more.
-        assert_eq!(machine.fake.read_count.get(), 3);
+        assert_eq!(machine.fake.read_count.get(), 2);
         assert_eq!(
             machine.registrations(),
             ["example-host-repo-a", "example-host-repo-b"]
@@ -778,7 +777,7 @@ async fn a_look_that_is_asked_for_comes_at_once_and_many_requests_do_not_pile_up
         machine.turn.send_replace(false);
         machine.asked.notify_one();
         tokio::time::sleep(Duration::from_hours(3)).await;
-        assert_eq!(machine.fake.read_count.get(), 3);
+        assert_eq!(machine.fake.read_count.get(), 2);
     })
     .await;
 }
