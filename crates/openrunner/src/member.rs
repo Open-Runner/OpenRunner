@@ -31,6 +31,7 @@ use crate::config::{LogLevel, https_origin, is_label};
 use crate::distribution::{LOOK, RECENT, REPOSITORIES, Share, TOKEN};
 use crate::files::{self, FileError};
 use crate::manage::Manager;
+use crate::mcp_tools;
 use crate::operation::{OperationError, Outcome, ProductLabel};
 use crate::serve::one_line;
 use crate::web;
@@ -702,6 +703,18 @@ pub struct OfCenter<T> {
     pub terminal: Rc<RefCell<T>>,
 }
 
+impl<T: Terminal> OfCenter<T> {
+    /// The answer for the center, after what failed is in the log.
+    fn told(&self, (answer, failure): (Value, Option<String>)) -> Answer {
+        if let Some(failure) = failure {
+            let line = format!("A request of the center failed: {failure}");
+            let logged = self.terminal.borrow_mut().log(LogLevel::Error, &line);
+            logged.map_err(|_| "internal".to_owned())?;
+        }
+        Ok(answer)
+    }
+}
+
 impl<T: Terminal> Serve for OfCenter<T> {
     async fn serve(&self, name: &str, body: Value) -> Answer {
         match name {
@@ -721,13 +734,13 @@ impl<T: Terminal> Serve for OfCenter<T> {
                 Ok(Value::Null)
             }
             web::REQUEST => {
-                let (answer, failure) = web::answer_center(body, &self.manager).await;
-                if let Some(failure) = failure {
-                    let line = format!("A request of the center failed: {failure}");
-                    let logged = self.terminal.borrow_mut().log(LogLevel::Error, &line);
-                    logged.map_err(|_| "internal".to_owned())?;
-                }
-                Ok(answer)
+                let answered = web::answer_center(body, &self.manager).await;
+                self.told(answered)
+            }
+            mcp_tools::TOOL => {
+                let answered = mcp_tools::answer_center(body, &self.manager).await;
+                // A center of a newer version can know more tools.
+                self.told(answered.ok_or(UNKNOWN_CALL)?)
             }
             _ => Err(UNKNOWN_CALL.to_owned()),
         }

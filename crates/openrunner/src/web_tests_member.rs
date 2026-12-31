@@ -7,6 +7,7 @@ use openrunner_protocol::websocket::UpgradeError;
 use openrunner_testkit::TlsMock;
 use url::Url;
 
+use super::mcp::{done, refused_by};
 use super::*;
 use crate::app_sync::tests::{installations, installed_in, repositories, source, tokens};
 use crate::app_sync::{Live, Mark, Work};
@@ -114,7 +115,10 @@ async fn a_member_tells_what_it_is_until_it_is_removed() {
             let cookie = server.cookie().await;
             let about = loop {
                 let (status, body) = server.get("/api/servers", &cookie).await;
-                assert_eq!(status, 200);
+                assert_eq!(
+                    (status, &body["name"]),
+                    (200, &json!(server.manager.machine()))
+                );
                 if body["servers"][0]["about"].is_object() {
                     break body["servers"][0].clone();
                 }
@@ -201,6 +205,64 @@ async fn the_page_sees_and_changes_a_member_as_the_server_itself() {
                 assert!(*server.requested.borrow());
             })
             .await;
+    })
+    .await;
+}
+
+/// A client of the center works on a member with the same tools.
+#[tokio::test(flavor = "current_thread")]
+async fn a_tool_with_the_name_of_a_server_is_carried_out_there() {
+    Server::run(async |server| {
+        let config = server.root.path().join(CONFIG);
+        let job = server.ended_job().await;
+        let member = server.as_member();
+        server
+            .with_member(&member, async |_| {
+                let servers = done(&server, "list_servers", &json!({})).await;
+                assert_eq!(servers["servers"][0]["name"], "build-1");
+                for (tool, own) in [
+                    ("get_status", json!({})),
+                    ("list_jobs", json!({ "state": "success" })),
+                    ("get_job", json!({ "job": job })),
+                    ("get_settings", json!({})),
+                ] {
+                    let mut there = own.clone();
+                    there["server"] = json!("Build-1");
+                    let answer = done(&server, tool, &there).await;
+                    assert_eq!(answer, done(&server, tool, &own).await, "{tool}");
+                }
+                let missing = json!({ "job": "none", "server": "build-1" });
+                let missing = refused_by(&server, "get_job", &missing).await;
+                assert_eq!(missing, json!({ "error": "not_found" }));
+
+                let shown = done(&server, "get_settings", &json!({})).await;
+                let programs = json!({
+                    "server": "build-1",
+                    "revision": shown["revision"],
+                    "registrations": { "repo-a": { "extra_env": "BASH_ENV=/tmp/x" } },
+                });
+                let refused = refused_by(&server, "change_settings", &programs).await;
+                assert_eq!(refused["error"], "local_only");
+                assert!(!config.exists());
+                // These are about the center alone.
+                for tool in ["list_servers", "read_github_app", "connect_github_app"] {
+                    let there = json!({ "server": "build-1" });
+                    let refused = refused_by(&server, tool, &there).await;
+                    assert_eq!(refused, json!({ "error": "bad_request" }), "{tool}");
+                }
+            })
+            .await;
+        for (name, code) in [
+            (json!("build-9"), "unknown_server"),
+            (json!(1), "bad_request"),
+        ] {
+            let refused = refused_by(&server, "get_status", &json!({ "server": name })).await;
+            assert_eq!(refused, json!({ "error": code }));
+        }
+        server.member(&server.center).await;
+        let offline = json!({ "server": "build-1" });
+        let offline = refused_by(&server, "get_status", &offline).await;
+        assert_eq!(offline, json!({ "error": "server_offline" }));
     })
     .await;
 }

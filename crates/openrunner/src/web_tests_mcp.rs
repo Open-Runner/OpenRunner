@@ -83,13 +83,13 @@ async fn call(server: &Server, name: &str, arguments: &Value) -> (bool, Value) {
     )
 }
 
-async fn done(server: &Server, name: &str, arguments: &Value) -> Value {
+pub(super) async fn done(server: &Server, name: &str, arguments: &Value) -> Value {
     let (refused, answer) = call(server, name, arguments).await;
     assert!(!refused, "{name}: {answer}");
     answer
 }
 
-async fn refused_by(server: &Server, name: &str, arguments: &Value) -> Value {
+pub(super) async fn refused_by(server: &Server, name: &str, arguments: &Value) -> Value {
     let (refused, answer) = call(server, name, arguments).await;
     assert!(refused, "{name}: {answer}");
     answer
@@ -141,10 +141,10 @@ fn each_path_of_the_web_interface_has_its_tools() {
             | Guarded::Start(Start::App)
             | Guarded::JobChoices
             | Guarded::ServerCode
-            | Guarded::Servers
             | Guarded::RemoveServer
             | Guarded::ServerRule
             | Guarded::OfServer(..) => &[],
+            Guarded::Servers => &["list_servers"],
             Guarded::Status => &["get_status"],
             Guarded::Jobs => &["list_jobs"],
             Guarded::Job(_) => &["get_job"],
@@ -220,7 +220,10 @@ async fn each_tool_takes_the_arguments_of_its_schema_and_no_others() {
             let schema = &tool["inputSchema"];
             let mut whole = json!({});
             for (key, property) in schema["properties"].as_object().into_iter().flatten() {
-                whole[key] = example(property);
+                // Without it the server that answers is meant.
+                if key != "server" {
+                    whole[key] = example(property);
+                }
             }
             let mut more = whole.clone();
             more["no_such_argument"] = json!(true);

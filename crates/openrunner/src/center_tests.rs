@@ -119,6 +119,41 @@ async fn a_new_connection_of_a_member_ends_its_old_one() {
     );
 }
 
+// The page tells of a server that is off with what is known, and since when.
+#[tokio::test(flavor = "current_thread")]
+async fn a_member_that_went_away_keeps_its_last_state_also_after_a_restart() {
+    const ABOUT: &str = r#"{"protocol":1,"version":"1.0.0","os":"Linux","architecture":"X64"}"#;
+    let root = TempDir::new().unwrap();
+    let first = center(&root);
+    let code = first.make_code().unwrap();
+    join(&first, &code, "build-1").unwrap();
+    let before = first.servers().unwrap().remove(0);
+    assert_eq!((before.about, before.seen_at), (None, None));
+    assert_eq!(first.named("BUILD-1").unwrap(), Some(before.id.clone()));
+    assert_eq!(first.named("build-2").unwrap(), None);
+
+    let about: About = serde_json::from_str(ABOUT).unwrap();
+    first.note(&before.id, Some(&about)).unwrap();
+    let (stream, peer) = tokio::io::duplex(1024);
+    tokio::join!(
+        async {
+            // The member went away without a close.
+            first.keep(&before.id, stream, Pace::USUAL).await.ok();
+        },
+        async {
+            let now = first.servers().unwrap().remove(0);
+            assert!(now.connected && now.seen_at.is_none());
+            drop(peer);
+        }
+    );
+    let later = center(&root).servers().unwrap().remove(0);
+    assert!(!later.connected && later.seen_at.is_some());
+    assert_eq!(later.about, Some(about));
+    // One that is not there leaves nothing.
+    first.note("unknown", None).unwrap();
+    assert_eq!(first.servers().unwrap().len(), 1);
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn a_rule_is_kept_only_for_a_member_and_when_it_is_one() {
     let root = TempDir::new().unwrap();

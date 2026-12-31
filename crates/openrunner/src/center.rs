@@ -7,9 +7,10 @@ use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
 use openrunner_protocol::link::{Answer, Caller, Link, LinkError, Pace, Serve, UNKNOWN_CALL};
+use openrunner_protocol::timestamp::millisecond_utc;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite};
@@ -69,6 +70,15 @@ pub enum CenterError {
     Random(#[from] PasswordError),
 }
 
+/// Why the connection of a member ended.
+#[derive(Debug, thiserror::Error)]
+pub enum KeepError {
+    #[error(transparent)]
+    Link(#[from] LinkError),
+    #[error(transparent)]
+    Center(#[from] CenterError),
+}
+
 /// A member in the file.
 #[derive(Clone, Serialize, Deserialize)]
 struct Member {
@@ -78,6 +88,12 @@ struct Member {
     token_hash: String,
     #[serde(default)]
     rule: Rule,
+    /// What it told of itself last.
+    #[serde(default)]
+    about: Option<About>,
+    /// When it was connected last.
+    #[serde(default)]
+    seen_at: Option<String>,
 }
 
 /// The file.
@@ -121,8 +137,10 @@ pub struct ServerView {
     pub id: String,
     pub name: String,
     pub connected: bool,
-    /// What it told of itself; none before it did.
+    /// What it told of itself last; none before it did.
     pub about: Option<About>,
+    /// When it was connected last; none while it is and before it ever was.
+    pub seen_at: Option<String>,
     pub rule: Rule,
 }
 
@@ -294,6 +312,8 @@ impl Center {
             name: join.name.clone(),
             token_hash: TokenHash::of(&token).to_string(),
             rule: Rule::default(),
+            about: None,
+            seen_at: None,
         });
         self.write(&stored)?;
         self.code.take();
@@ -379,12 +399,42 @@ impl Center {
         let online = self.online.borrow();
         let view = |member: Member| ServerView {
             connected: online.contains_key(&member.id),
-            about: online.get(&member.id).and_then(|it| it.about.clone()),
+            about: online
+                .get(&member.id)
+                .and_then(|it| it.about.clone())
+                .or(member.about),
+            seen_at: member.seen_at.filter(|_| !online.contains_key(&member.id)),
             id: member.id,
             name: member.name,
             rule: member.rule,
         };
         Ok(self.stored()?.members.into_iter().map(view).collect())
+    }
+
+    /// The id of the member called `name`; none when there is none.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the file cannot be used.
+    pub fn named(&self, name: &str) -> Result<Option<String>, CenterError> {
+        let mut members = self.stored()?.members.into_iter();
+        let member = members.find(|member| member.name.eq_ignore_ascii_case(name));
+        Ok(member.map(|member| member.id))
+    }
+
+    /// Notes that the member `id` is connected now, with what it told of
+    /// itself. One that was removed leaves no note.
+    fn note(&self, id: &str, about: Option<&About>) -> Result<(), CenterError> {
+        let mut stored = self.stored()?;
+        let mut members = stored.members.iter_mut();
+        let Some(member) = members.find(|member| member.id == id) else {
+            return Ok(());
+        };
+        member.seen_at = Some(millisecond_utc(SystemTime::now()));
+        if about.is_some() {
+            member.about = about.cloned();
+        }
+        self.write(&stored)
     }
 
     /// Calls the member `id`; none when it is not connected.
@@ -399,9 +449,9 @@ impl Center {
     ///
     /// # Errors
     ///
-    /// Fails when the connection breaks or the member does not keep to the
-    /// protocol.
-    pub async fn keep<S>(&self, id: &str, stream: S, pace: Pace) -> Result<(), LinkError>
+    /// Fails when the connection breaks, the member does not keep to the
+    /// protocol or the file cannot be used.
+    pub async fn keep<S>(&self, id: &str, stream: S, pace: Pace) -> Result<(), KeepError>
     where
         S: AsyncRead + AsyncWrite + Unpin,
     {
@@ -423,24 +473,29 @@ impl Center {
         };
         let served = OfMember { center: self, id };
         let link = Link::accepted(stream).await;
-        tokio::select! {
-            ended = link.run(&served, calls, pace) => ended,
-            () = self.greet(id, number, &caller) => Ok(()),
+        let ended = tokio::select! {
+            ended = link.run(&served, calls, pace) => ended.map_err(KeepError::from),
+            greeted = self.greet(id, number, &caller) => greeted.map_err(KeepError::from),
             // The member was removed or has a newer connection.
             _ = closed => Ok(()),
-        }
+        };
+        self.note(id, None)?;
+        ended
     }
 }
 
 impl Center {
     /// Asks the member `id` what it is and keeps the answer beside the
-    /// connection `number`. It does not end, so that it ends no connection.
-    async fn greet(&self, id: &str, number: u64, caller: &Caller) {
+    /// connection `number`. Only a failure ends it, since its end is the one
+    /// of the connection.
+    async fn greet(&self, id: &str, number: u64, caller: &Caller) -> Result<(), CenterError> {
         if let Ok(Ok(answer)) = caller.call(HELLO, Value::Null).await {
+            let about = About::of(answer);
+            self.note(id, about.as_ref())?;
             let mut online = self.online.borrow_mut();
             let entry = online.get_mut(id).filter(|it| it.number == number);
             if let Some(entry) = entry {
-                entry.about = About::of(answer);
+                entry.about = about;
             }
         }
         if let Some(distributor) = self.distributor.get() {
@@ -453,7 +508,7 @@ impl Center {
                 }
             }
         }
-        std::future::pending::<()>().await;
+        std::future::pending().await
     }
 }
 

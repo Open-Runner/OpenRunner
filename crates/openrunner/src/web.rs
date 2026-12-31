@@ -223,11 +223,12 @@ impl From<CenterError> for Refusal {
 }
 
 const WRONG_PASSWORD: Refusal = Refusal::new(StatusCode::FORBIDDEN, "wrong_password");
-const UNKNOWN_SERVER: Refusal = Refusal::new(StatusCode::NOT_FOUND, "unknown_server");
-const SERVER_OFFLINE: Refusal = Refusal::new(StatusCode::SERVICE_UNAVAILABLE, "server_offline");
+pub(crate) const UNKNOWN_SERVER: Refusal = Refusal::new(StatusCode::NOT_FOUND, "unknown_server");
+pub(crate) const SERVER_OFFLINE: Refusal =
+    Refusal::new(StatusCode::SERVICE_UNAVAILABLE, "server_offline");
 const SERVER_TIMEOUT: Refusal = Refusal::new(StatusCode::GATEWAY_TIMEOUT, "server_timeout");
 const SERVER_TOO_OLD: Refusal = Refusal::new(StatusCode::CONFLICT, "server_too_old");
-const BAD_SERVER: Refusal = Refusal::new(StatusCode::BAD_GATEWAY, "bad_server");
+pub(crate) const BAD_SERVER: Refusal = Refusal::new(StatusCode::BAD_GATEWAY, "bad_server");
 /// Tells that a center may not change this on a member.
 pub(crate) const LOCAL_ONLY: Refusal = Refusal {
     status: StatusCode::CONFLICT,
@@ -979,7 +980,9 @@ async fn of_servers(
             changed(center.set_rule(&id, rule)?)
         }
         Guarded::OfServer(id, _) => ask_member(&id, request, center).await,
-        _ => serialized(Ok(json!({ "servers": center.servers()? }))),
+        _ => serialized(Ok(
+            json!({ "name": site.manager.machine(), "servers": center.servers()? }),
+        )),
     }
 }
 
@@ -1047,7 +1050,11 @@ async fn ask_member(
 }
 
 /// The answer of a member to the call `name`.
-async fn call_member(caller: &Caller, name: &'static str, body: Value) -> Result<Value, Refusal> {
+pub(crate) async fn call_member(
+    caller: &Caller,
+    name: &'static str,
+    body: Value,
+) -> Result<Value, Refusal> {
     let replied = caller.call(name, body).await.map_err(|error| match error {
         CallError::Offline => SERVER_OFFLINE,
         CallError::Timeout => SERVER_TIMEOUT,
