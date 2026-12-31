@@ -356,3 +356,21 @@ async fn a_center_that_refuses_is_asked_again_and_told_once() {
     let told = written.iter().filter(|line| line.contains("No connection"));
     assert_eq!(told.count(), 1, "{written:?}");
 }
+
+/// An error that also names its cause itself, as those of the websocket do.
+#[derive(Debug, thiserror::Error)]
+#[error("protocol error: {0}")]
+struct Naming(#[from] std::io::Error);
+
+#[derive(Debug, thiserror::Error)]
+#[error("the connection failed")]
+struct Failed(#[source] Naming);
+
+#[test]
+fn a_cause_that_an_error_names_itself_is_told_once() {
+    let failed = Failed(Naming(std::io::Error::other("reset")));
+    assert_eq!(
+        reason(&failed),
+        "the connection failed: protocol error: reset"
+    );
+}

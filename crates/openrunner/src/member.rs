@@ -686,12 +686,16 @@ impl Work for FromCenter {
     }
 }
 
-/// `error` with its causes.
+/// `error` with its causes. A cause that the text names already is not told
+/// again.
 fn reason(error: &dyn std::error::Error) -> String {
     let mut text = error.to_string();
     let mut cause = error.source();
     while let Some(error) = cause {
-        text.push_str(&[": ", &error.to_string()].concat());
+        let more = error.to_string();
+        if !text.ends_with(&more) {
+            text.push_str(&[": ", &more].concat());
+        }
         cause = error.source();
     }
     text
