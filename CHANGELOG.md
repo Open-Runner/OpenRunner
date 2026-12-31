@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.9.1] - 2027-01-01
+
+### Added
+- A search field on every page of the web interface finds registrations, repositories and settings. The key `/` leads to it.
+- Each registration has its own page in the web interface, with its last jobs, its own settings and its removal. Its settings were on the **Settings** page before.
+
+### Changed
+- The web interface has a new design, in a light and a dark theme. Each job is a line of its steps that shows which ones are done, which one runs and where the job stopped.
+- The first page is **Now** instead of **Status**. It shows the running jobs with the end of their logs, the failed jobs with their first error, and the jobs that ended last.
+- The **Registrations** page has a search and can show only the registrations that run a job or have a problem.
+- The **Settings** page is split into groups and gives each setting a plain name. The name in `config.toml` appears when you point at a setting, and the search finds it too.
+- Two buttons at the top of each page change the theme and the language.
+
 ## [1.9.0] - 2026-12-31
 
 ### Added
