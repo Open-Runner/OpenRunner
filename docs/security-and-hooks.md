@@ -91,6 +91,8 @@ Both are off by default. While they are on, these rules hold:
 - Sessions are only in memory. The session cookie is `HttpOnly`, `Secure`, and `SameSite=Strict`.
 - Job logs are shown as text. In summaries, only Markdown and harmless HTML tags such as headings, tables, lists, code, `details` and web links are used. Scripts, styles and the other attributes of the tags have no effect, and images are not loaded.
 
+A server that manages others gives whoever signs in control of the jobs on all of them. See [Security](multiple-servers.md#security) of several servers.
+
 See [Web Interface and MCP](web-interface.md), and read [Before You Give an AI Client Access](web-interface.md#before-you-give-an-ai-client-access) before you connect an AI client.
 
 ## Job Lifecycle Hooks

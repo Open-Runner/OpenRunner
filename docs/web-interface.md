@@ -9,6 +9,7 @@ The running service can serve a web interface and an MCP server. Both are off by
 - add and remove registrations
 - install a new version of OpenRunner
 - restart the service
+- show and manage [other OpenRunner servers](multiple-servers.md) from one page
 
 The web interface is for a browser. The MCP server is for an AI client, for example Claude Code. They share one address and port, and each one has its own secret. You can use one without the other.
 
@@ -121,6 +122,7 @@ The language follows your browser and the theme follows your system. Two buttons
 | **Settings**      | Change the settings of `config.toml` that hold for the whole server; the page names the settings that wait for a restart or for the next command, and locks the ones that an environment variable sets                                                                                                       |
 | **System**        | See the version and the machine, install a new version, or restart the service                                                                                                                                                                                                                               |
 
+- **Several servers**: When [other servers](multiple-servers.md) belong to this one, the pages show the jobs and registrations of all of them with the name of the server, and **Servers** takes the place of **System**.
 - **Sessions**: A session ends 7 days after its last use. A restart of the service also ends it.
 - **Starting**: After a start, a registration shows as starting while the service cleans up. It takes no job until then. See [Startup Crash Cleanup](observability-and-maintenance.md#startup-crash-cleanup).
 - **Waiting**: While a [limit for new jobs](configuration.md#limiting-the-jobs-of-the-server) is reached, the **Now** page names the reason, and the **Registrations** page shows each idle registration as waiting. GitHub can show such a registration as offline.
@@ -197,6 +199,7 @@ Clients with a JSON configuration often take this form:
 | Tool                  | Changes something | What it does                                                                                        |
 |-----------------------|-------------------|-----------------------------------------------------------------------------------------------------|
 | `get_status`          | No                | Shows the version, a newer version, each registration, and why no new job is taken                  |
+| `list_servers`        | No                | Shows the [other servers](multiple-servers.md) that belong to this one                              |
 | `list_jobs`           | No                | Lists the jobs in the history, 25 on a page, all or by state, repository and registration           |
 | `get_job`             | No                | Shows a job with its steps and errors                                                               |
 | `get_step_log`        | No                | Reads the log of a step in parts of at most 32 KiB                                                  |
@@ -211,6 +214,8 @@ Clients with a JSON configuration often take this form:
 | `install_update`      | Yes               | Installs the newer version that `get_status` shows                                                  |
 | `get_operation`       | No                | Shows the result of the last added or removed registration or installed version                     |
 | `restart_service`     | Yes               | Restarts the service after its running jobs                                                         |
+
+The tools take the name of another server in the argument `server`, except `list_servers` and the two tools of the GitHub App. Without it they work on this server.
 
 ### Before You Give an AI Client Access
 

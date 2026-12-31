@@ -116,6 +116,8 @@ Commands:
  openrunner web-password  Asks for a password and prints its config line for the web interface
  openrunner mcp-token     Makes a token for MCP clients and prints its config line
  openrunner app connect   Connects this server with a GitHub App of its own in your account
+ openrunner join          Makes this server one of the servers of a center
+ openrunner leave         Takes this server away from its center
 
 Options:
  --help     Prints the help for each command

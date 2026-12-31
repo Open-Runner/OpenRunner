@@ -4,6 +4,8 @@ A server can add its registrations itself. You connect the server once with a Gi
 
 Registrations that you add with a token work as before, next to the ones of the App.
 
+With [several servers](multiple-servers.md), only the center has a GitHub App. The other servers get its repositories too.
+
 ## How It Works
 
 1. **Connect**: The server asks GitHub to create a private GitHub App in your account. You confirm it in the browser. The App belongs to this one server.

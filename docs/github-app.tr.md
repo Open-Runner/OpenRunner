@@ -4,6 +4,8 @@ Sunucu, kayıtlarını kendisi ekleyebilir. Sunucuyu bir kez, GitHub hesabınız
 
 Token ile eklediğiniz kayıtlar, App'in kayıtlarının yanında eskisi gibi çalışır.
 
+[Birden fazla sunucunuz](multiple-servers.tr.md) varsa GitHub App yalnızca merkezde bulunur. Diğer sunucular da onun repolarını alır.
+
 ## Nasıl Çalışır
 
 1. **Bağlama**: Sunucu, GitHub'dan hesabınızda özel bir GitHub App oluşturmasını ister. Bunu tarayıcıda onaylarsınız. App yalnızca bu sunucuya aittir.

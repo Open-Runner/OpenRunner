@@ -77,6 +77,7 @@ plugins:
             CLI Reference: CLI Referansı
             Configuration: Yapılandırma
             Registrations Through a GitHub App: GitHub App ile Kayıt
+            Several Servers with One Center: Birden Fazla Sunucu
             Gitea and Forgejo Actions: Gitea ve Forgejo Actions
             Web Interface and MCP: Web Arayüzü ve MCP
             Execution Modes: Çalışma Modları
@@ -97,6 +98,7 @@ nav:
       - CLI Reference: cli.md
       - Configuration: configuration.md
       - Registrations Through a GitHub App: github-app.md
+      - Several Servers with One Center: multiple-servers.md
       - Gitea and Forgejo Actions: gitea.md
       - Web Interface and MCP: web-interface.md
       - Execution Modes: execution-modes.md

@@ -1,6 +1,6 @@
 # CLI Referansı
 
-OpenRunner on üç alt komut sunar: `configure`, `remove`, `run`, `update`, `reload`, `list`, `status`, `doctor`, `settings`, `set`, `web-password`, `mcp-token` ve `app connect`. Seçenek adları büyük/küçük harf duyarsız eşleştirilir. Aynı argüman birden fazla kez verilirse ilk değer geçerli olur.
+OpenRunner on beş alt komut sunar: `configure`, `remove`, `run`, `update`, `reload`, `list`, `status`, `doctor`, `settings`, `set`, `web-password`, `mcp-token`, `app connect`, `join` ve `leave`. Seçenek adları büyük/küçük harf duyarsız eşleştirilir. Aynı argüman birden fazla kez verilirse ilk değer geçerli olur.
 
 ## Genel Seçenekler
 
@@ -147,7 +147,7 @@ sudo -u openrunner openrunner status
 
 [Yeni job sınırlarından](configuration.tr.md#sunucudaki-job-saysn-snrlama) biri dolunca nedeni yazılır ve boştaki her kayıt `waiting` olarak görünür. Servis yeniden başlamak için çalışan job'ların bitmesini bekliyorsa bu da yazılır. Yeni sürüm bilgisi yalnızca [web arayüzü, MCP server](web-interface.tr.md) veya [`auto_update`](updating-and-troubleshooting.tr.md#otomatik-guncelleme) açıkken görünür, çünkü servis yeni sürümü yalnızca o zaman denetler.
 
-Servis yanıt verirse çıkış kodu `0`, hiçbir servis yanıt vermezse `1` olur. Bu yüzden komutu izleme script'lerinde kullanabilirsiniz. Komut `reload` gibi `<data_dir>/control.sock` socket'ini kullanır. Bu socket'i yalnızca servis kullanıcısı ve `root` açabilir.
+Servis yanıt verirse çıkış kodu `0`, hiçbir servis yanıt vermezse `1` olur. Bu yüzden komutu izleme script'lerinde kullanabilirsiniz. Sunucu bir [merkeze](multiple-servers.tr.md) bağlıysa merkezin adresi ve bağlantının açık olup olmadığı da yazılır. Komut `reload` gibi `<data_dir>/control.sock` socket'ini kullanır. Bu socket'i yalnızca servis kullanıcısı ve `root` açabilir.
 
 ## `openrunner doctor`
 
@@ -192,8 +192,8 @@ sudo -u openrunner openrunner set fork_pull_requests true --registration repo-a
 sudo -u openrunner openrunner set execution_mode container --registration repo-a
 ```
 
-| Seçenek               | Tür   | Açıklama                                                                                                                                                                                                     |
-|-----------------------|-------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Seçenek               | Tür   | Açıklama                                                                                                                                                                                                                           |
+|-----------------------|-------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `--registration <ad>` | Metin | `cpus`, `memory`, `execution_mode`, `cache_server`, `fork_pull_requests`, `keep_workspace`, `keep_workspace_fork_pull_requests` veya `extra_env` ayarını yalnızca bu kayıt için değiştirir; `""` değeri kaydın kendi ayarını siler |
 
 `extra_env`, [kaydın bütün environment variable'larını](configuration.tr.md#bir-kaydn-joblarna-environment-variable-verme) birlikte alır. Her satıra bir `AD=değer` yazılır. Yeni değerde adı geçmeyen environment variable silinir:
@@ -239,6 +239,30 @@ Sayfa sunucunun isteğini GitHub'a gönderir ve App'i orada onaylarsınız. GitH
 Adres bir saat geçerlidir ve bir kez kullanılır. Bu bir saatin sonunda komut App almadan biter. Bir sunucu tek bir App tutar, bu yüzden komut App'i olan sunucuyu reddeder. Sunucu App alamadığında exit code `1` olur. GitHub, App'i komut onu almadan önce kaydeder: onayınızdan sonra komut başarısız olursa, yeniden başlamadan önce yeni App'i GitHub'da silin (Settings, Developer settings, GitHub Apps).
 
 Web arayüzünün Kayıtlar sayfası App'i bu komut olmadan, tek düğmeyle bağlar. Sunucunun App ile ne yaptığı [GitHub App ile Kayıt](github-app.tr.md) kılavuzunda anlatılır.
+
+## `openrunner join`
+
+Bu sunucuyu bir merkeze bağlar. Merkez, sunucuyu gösterir ve yönetir. Komuta merkezin web arayüzünün `https` adresini verin. Komut, merkezin **Sunucu ekle** penceresinde gösterdiği kodu sorar.
+
+```sh
+sudo -u openrunner openrunner join https://runner.example.com
+```
+
+| Seçenek       | Açıklama                                                |
+|---------------|---------------------------------------------------------|
+| `--name <ad>` | Bu sunucunun merkezdeki adı (varsayılan: makinenin adı) |
+
+Komut, sunucunun kimliğini `<data_dir>/center.json` dosyasında (mod `0600`) saklar. Çalışan servis 5 saniye içinde kendisi bağlanır. Zaten bir merkezi olan veya kendisi merkez olan sunucu reddedilir. Komut başarısız olursa hiçbir şey değişmez ve çıkış kodu `1` olur. Ayrıntılar: [Birden Fazla Sunucuyu Tek Merkezden Yönetme](multiple-servers.tr.md).
+
+## `openrunner leave`
+
+Bu sunucuyu merkezinden ayırır. Komutun seçeneği yoktur.
+
+```sh
+sudo -u openrunner openrunner leave
+```
+
+Çalışan servis bağlantısını kapatır, çalışan job'ların bitmesini bekler ve merkez için açtığı kayıtları kapatır. Merkeze ulaşılamıyorsa komut yine çalışır ve sunucuyu merkezden de çıkarmanızı ister.
 
 ## Environment Girişleri (`ACTIONS_RUNNER_INPUT_*`)
 

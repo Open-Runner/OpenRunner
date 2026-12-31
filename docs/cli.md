@@ -1,6 +1,6 @@
 # CLI Reference
 
-OpenRunner provides thirteen subcommands: `configure`, `remove`, `run`, `update`, `reload`, `list`, `status`, `doctor`, `settings`, `set`, `web-password`, `mcp-token`, and `app connect`. Option names are matched case-insensitively. For any argument repeated on the command line, the first value wins.
+OpenRunner provides fifteen subcommands: `configure`, `remove`, `run`, `update`, `reload`, `list`, `status`, `doctor`, `settings`, `set`, `web-password`, `mcp-token`, `app connect`, `join`, and `leave`. Option names are matched case-insensitively. For any argument repeated on the command line, the first value wins.
 
 ## Global Options
 
@@ -147,7 +147,7 @@ sudo -u openrunner openrunner status
 
 While a [limit for new jobs](configuration.md#limiting-the-jobs-of-the-server) is reached, the answer names the reason and shows each idle registration as `waiting`. The answer also tells when the service waits for its running jobs before a restart. It names a newer version only while the [web interface or the MCP server](web-interface.md) or [`auto_update`](updating-and-troubleshooting.md#automatic-updates) is on, because the service looks for one only then.
 
-The exit code is `0` when the service answered and `1` when no service answers, so a monitoring script can use the command. Like `reload`, it uses the socket `<data_dir>/control.sock`, which only the service user and `root` can open.
+The exit code is `0` when the service answered and `1` when no service answers, so a monitoring script can use the command. For a server that belongs to a [center](multiple-servers.md), the answer names the center and tells whether the server is connected to it. Like `reload`, it uses the socket `<data_dir>/control.sock`, which only the service user and `root` can open.
 
 ## `openrunner doctor`
 
@@ -192,8 +192,8 @@ sudo -u openrunner openrunner set fork_pull_requests true --registration repo-a
 sudo -u openrunner openrunner set execution_mode container --registration repo-a
 ```
 
-| Option                  | Type   | Description                                                                                                                                                                                       |
-|-------------------------|--------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| Option                  | Type   | Description                                                                                                                                                                                                             |
+|-------------------------|--------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
 | `--registration <name>` | String | Change `cpus`, `memory`, `execution_mode`, `cache_server`, `fork_pull_requests`, `keep_workspace`, `keep_workspace_fork_pull_requests`, or `extra_env` only for this registration; the value `""` removes the own value |
 
 `extra_env` takes all [environment variables of the registration](configuration.md#environment-variables-for-the-jobs-of-one-registration) at once, one `NAME=value` on each line. A variable that the new value does not name is removed:
@@ -239,6 +239,30 @@ The page sends the request of the server to GitHub, and you confirm the App ther
 The address is good for one hour and for one use, and the command ends without an App after that hour. A server keeps one App, so the command refuses a server that has one. The exit code is `1` when the server got no App. GitHub registers the App before the command gets it: when the command fails after you confirmed, delete the new App on GitHub (Settings, Developer settings, GitHub Apps) before you start again.
 
 The Registrations page of the web interface connects the App with one button, without this command. [Registrations Through a GitHub App](github-app.md) tells what the server does with the App.
+
+## `openrunner join`
+
+Makes this server one of the servers of a center, which then shows and manages it. Give the `https` address of the web interface of the center. The command asks for the code that the center shows under **Add a server**.
+
+```sh
+sudo -u openrunner openrunner join https://runner.example.com
+```
+
+| Option          | Description                                                              |
+|-----------------|--------------------------------------------------------------------------|
+| `--name <name>` | The name of this server at the center (default: the name of the machine) |
+
+The command keeps the identity of this server in `<data_dir>/center.json` (mode `0600`), and the running service connects by itself within 5 seconds. A server that has a center already and one that is a center itself are refused. When the command fails, it changes nothing and the exit code is `1`. See [Several Servers with One Center](multiple-servers.md).
+
+## `openrunner leave`
+
+Takes this server away from its center. The command has no options.
+
+```sh
+sudo -u openrunner openrunner leave
+```
+
+The running service ends its connection, waits for the running jobs, and closes the registrations that it opened for the center. When the center cannot be reached, the command still works and tells you to remove the server at the center too.
 
 ## Environment Inputs (`ACTIONS_RUNNER_INPUT_*`)
 

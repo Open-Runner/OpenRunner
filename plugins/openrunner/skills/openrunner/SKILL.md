@@ -153,7 +153,7 @@ Make the changes for the chosen mode. Keep each change as small as the problem.
 
 Both modes:
 
-- Replace each Linux GitHub-hosted label (`ubuntu-latest`, `ubuntu-24.04` and the like) with `[self-hosted, LABEL]`, where `LABEL` is the server's `label` value (default `openrunner`). For a matrix `runs-on: ${{ matrix.os }}`, change only the Linux values. Leave Windows and macOS jobs as the user decided. When the repository has runners of more than one system, add the label of the system (`Linux`, `macOS` or `Windows`), because `[self-hosted, LABEL]` alone matches all of them.
+- Replace each Linux GitHub-hosted label (`ubuntu-latest`, `ubuntu-24.04` and the like) with `[self-hosted, LABEL]`, where `LABEL` is the server's `label` value (default `openrunner`). For a matrix `runs-on: ${{ matrix.os }}`, change only the Linux values. Leave Windows and macOS jobs as the user decided. When the repository has runners of more than one system, add the label of the system (`Linux`, `macOS` or `Windows`), because `[self-hosted, LABEL]` alone matches all of them. When the servers belong to one center (facts 40), only the servers of the same system and processor as the center have `LABEL`: write `[self-hosted, Windows, X64]` or `[self-hosted, macOS, ARM64]` without it for the others.
 - Keep every pinned action reference as it is.
 
 Container mode:

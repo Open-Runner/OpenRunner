@@ -9,6 +9,7 @@
 - kayıt ekler ve siler
 - OpenRunner'ın yeni sürümünü yükler
 - servisi yeniden başlatır
+- [diğer OpenRunner sunucularınızı](multiple-servers.tr.md) tek sayfadan gösterir ve yönetir
 
 Web arayüzü tarayıcıda açılır. MCP server'ı Claude Code gibi bir yapay zekâ istemcisi kullanır. İkisi aynı adresi ve portu paylaşır, ancak giriş bilgileri ayrıdır. Birini açmadan diğerini kullanabilirsiniz.
 
@@ -121,6 +122,7 @@ Arayüzün dili tarayıcınıza, teması sisteminize göre seçilir. İkisini de
 | **Ayarlar**  | `config.toml` dosyasındaki, bütün sunucuda geçerli ayarları değiştirirsiniz. Sayfa, yeniden başlatmayı veya sonraki komutu bekleyen ayarları belirtir ve bir environment variable'ın belirlediği ayarları kilitler                                                                                                                                        |
 | **Sistem**   | Sürümü ve makineyi görür, yeni sürümü yükler veya servisi yeniden başlatırsınız                                                                                                                                                                                                                                                                           |
 
+- **Birden fazla sunucu**: Bu sunucuya [başka sunucular](multiple-servers.tr.md) bağlıysa sayfalar hepsinin işlerini ve kayıtlarını sunucu adıyla gösterir. **Sistem** sayfasının yerini **Sunucular** sayfası alır.
 - **Oturum**: Oturum, son kullanımdan 7 gün sonra kapanır. Servis yeniden başlayınca da kapanır.
 - **Başlıyor**: Servis açıldıktan sonra temizlik yaparken kayıtlar "başlıyor" durumunda görünür. Temizlik bitene kadar iş alınmaz. Ayrıntılar: [Açılışta Crash Cleanup](observability-and-maintenance.tr.md#aclsta-crash-cleanup).
 - **Bekliyor**: [Yeni iş sınırlarından](configuration.tr.md#sunucudaki-job-saysn-snrlama) biri dolunca **Şu an** sayfası nedenini yazar, **Kayıtlar** sayfası da boştaki her kaydı "Bekliyor" olarak gösterir. GitHub bu kaydı Offline gösterebilir.
@@ -197,6 +199,7 @@ JSON ile ayarlanan istemciler genellikle şu biçimi kullanır:
 | Tool                  | Değişiklik yapar mı? | Ne yapar?                                                                                    |
 |-----------------------|----------------------|----------------------------------------------------------------------------------------------|
 | `get_status`          | Hayır                | Sürümü, varsa yeni sürümü, kayıtları ve yeni iş alınmıyorsa nedenini gösterir                |
+| `list_servers`        | Hayır                | Bu sunucuya bağlı [diğer sunucuları](multiple-servers.tr.md) gösterir                        |
 | `list_jobs`           | Hayır                | Geçmişteki işleri listeler, bir sayfada 25 iş vardır. Duruma, repoya ve kayda göre filtreler |
 | `get_job`             | Hayır                | Bir işi, adımlarını ve hatalarını gösterir                                                   |
 | `get_step_log`        | Hayır                | Bir adımın log'unu en çok 32 KiB'lık parçalarla okur                                         |
@@ -211,6 +214,8 @@ JSON ile ayarlanan istemciler genellikle şu biçimi kullanır:
 | `install_update`      | Evet                 | `get_status` tool'unun gösterdiği yeni sürümü yükler                                         |
 | `get_operation`       | Hayır                | Son kayıt ekleme, kayıt silme veya sürüm yükleme işleminin sonucunu gösterir                 |
 | `restart_service`     | Evet                 | Çalışan işler bitince servisi yeniden başlatır                                               |
+
+Tool'lar `server` alanında başka bir sunucunun adını alır. `list_servers` ve GitHub App'in iki tool'u bu alanı almaz. Alan verilmezse tool bu sunucuda çalışır.
 
 ### Yapay Zekâ İstemcisine Erişim Vermeden Önce
 

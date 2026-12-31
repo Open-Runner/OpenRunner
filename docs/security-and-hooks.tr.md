@@ -91,6 +91,8 @@ SELinux enforcing sistemlerde `deploy/install.sh`, SELinux politikasını gevşe
 - Oturumlar yalnızca bellekte durur. Oturum cookie'si `HttpOnly`, `Secure` ve `SameSite=Strict` özelliklidir.
 - Job log'ları metin olarak gösterilir. Özetlerde yalnızca Markdown ile başlık, tablo, liste, kod, `details` ve web bağlantısı gibi zararsız HTML etiketleri işlenir. Script'ler, stiller ve etiketlerin diğer özellikleri etkisizdir, resimler yüklenmez.
 
+Başka sunucuları yöneten bir sunucuya giriş yapan kişi, hepsindeki işleri yönetir. Ayrıntılar: birden fazla sunucu için [Güvenlik](multiple-servers.tr.md#guvenlik).
+
 Ayrıntılar: [Web Arayüzü ve MCP](web-interface.tr.md). Bir yapay zekâ istemcisi bağlamadan önce [Yapay Zekâ İstemcisine Erişim Vermeden Önce](web-interface.tr.md#yapay-zeka-istemcisine-erisim-vermeden-once) bölümünü okuyun.
 
 ## Job Yaşam Döngüsü Hook'ları
