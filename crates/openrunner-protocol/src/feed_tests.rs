@@ -1,7 +1,10 @@
 use std::collections::VecDeque;
 use std::rc::Rc;
 
+use base64::Engine as _;
+use base64::engine::general_purpose::STANDARD;
 use openrunner_testkit::{ConnectProxy, PROXIED_HOST, WsAnswer, WsFrame, WsServer};
+use reqwest::StatusCode;
 use serde_json::Value;
 
 use super::*;
@@ -186,7 +189,7 @@ async fn an_answer_without_an_upgrade_is_refused() {
         .err()
         .unwrap();
     assert!(
-        matches!(error, FeedError::Status(StatusCode::OK)),
+        matches!(error, FeedError::Open(UpgradeError::Status(StatusCode::OK))),
         "{error:?}"
     );
     assert_eq!(server.connections(), Vec::<Vec<WsFrame>>::new());
@@ -199,7 +202,10 @@ async fn an_answer_with_the_wrong_accept_value_is_refused() {
         .await
         .err()
         .unwrap();
-    assert!(matches!(error, FeedError::Accept), "{error:?}");
+    assert!(
+        matches!(error, FeedError::Open(UpgradeError::Accept)),
+        "{error:?}"
+    );
 }
 
 // RFC 6455 section 4.1: without `Upgrade: websocket` or `Connection:
@@ -213,24 +219,11 @@ async fn an_answer_without_the_upgrade_headers_is_refused() {
             .err()
             .unwrap();
         assert!(
-            matches!(error, FeedError::NotUpgraded),
+            matches!(error, FeedError::Open(UpgradeError::NotUpgraded)),
             "{answer:?}: {error:?}"
         );
         assert_eq!(server.heads().len(), 1);
     }
-}
-
-#[test]
-fn an_upgrade_token_in_a_connection_list_is_taken() {
-    let mut headers = HeaderMap::new();
-    headers.insert(UPGRADE, HeaderValue::from_static("WebSocket"));
-    headers.insert(CONNECTION, HeaderValue::from_static("keep-alive, UPGRADE"));
-    assert!(upgrades(&headers));
-    headers.insert(CONNECTION, HeaderValue::from_static("keep-alive, upgraded"));
-    assert!(!upgrades(&headers));
-    headers.insert(CONNECTION, HeaderValue::from_static("Upgrade"));
-    headers.insert(UPGRADE, HeaderValue::from_static("h2c"));
-    assert!(!upgrades(&headers));
 }
 
 // No data is expected from the server, so it has only control frames
@@ -275,16 +268,12 @@ async fn a_token_a_header_cannot_carry_is_refused_before_a_request() {
         .await
         .err()
         .unwrap();
-    assert!(matches!(error, FeedError::Token), "{error:?}");
+    assert!(
+        matches!(error, FeedError::Open(UpgradeError::Token)),
+        "{error:?}"
+    );
     assert!(!format!("{error} {error:?}").contains(TOKEN));
     assert_eq!(server.heads(), Vec::<String>::new());
-}
-
-#[test]
-fn the_authorization_header_is_marked_sensitive() {
-    let value = bearer(&token()).unwrap();
-    assert!(value.is_sensitive());
-    assert_eq!(value, format!("Bearer {TOKEN}").as_str());
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -391,7 +380,7 @@ impl Connect for Fake {
         let plan = self.plans.borrow_mut().pop_front().unwrap_or(Plan::Refuse);
         match plan {
             Plan::Hang => std::future::pending().await,
-            Plan::Refuse => Err(FeedError::Accept),
+            Plan::Refuse => Err(FeedError::Open(UpgradeError::Accept)),
             Plan::Open { fail, hang } => Ok(FakeLink {
                 number,
                 fail,
@@ -526,7 +515,7 @@ async fn a_failed_new_connection_gives_the_message_up() {
     assert!(!outcome.delivered);
     assert!(matches!(
         outcome.errors[..],
-        [FeedError::Closed, FeedError::Accept]
+        [FeedError::Closed, FeedError::Open(UpgradeError::Accept)]
     ));
     assert_eq!(connects(&log), 2);
 }
@@ -662,15 +651,4 @@ async fn close_does_not_wait_for_a_stalled_socket() {
     assert!(matches!(feed.close(), Some(FeedError::CloseHeld)));
     assert_eq!(log.borrow().closed, [1]);
     assert!(feed.close().is_none());
-}
-
-// The sample key and accept value of RFC 6455 section 1.3; the test
-// server computes its answer with its own code, so only a known answer
-// catches a wrong GUID in both.
-#[test]
-fn the_accept_value_is_the_one_rfc_6455_gives_for_its_sample_key() {
-    assert_eq!(
-        accept_of("dGhlIHNhbXBsZSBub25jZQ=="),
-        "s3pPLMBiTxaQ9kYGzzhZRbK+xOo="
-    );
 }

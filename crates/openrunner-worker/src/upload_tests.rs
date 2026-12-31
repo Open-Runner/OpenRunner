@@ -10,6 +10,7 @@ use openrunner_protocol::feed::{FeedError, feed_url};
 use openrunner_protocol::github::Secret;
 use openrunner_protocol::http::upgrade_builder;
 use openrunner_protocol::results::{StepConclusion, StepStatus};
+use openrunner_protocol::websocket::UpgradeError;
 use openrunner_testkit::{TlsMock, WsAnswer, WsServer};
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
@@ -394,7 +395,10 @@ fn feeding_sender(tls: &TlsMock, server: &WsServer, reports: &Rc<RefCell<u32>>) 
 }
 
 fn is_refused_upgrade(error: &QueueError) -> bool {
-    matches!(error, QueueError::Feed(FeedError::Status(_)))
+    matches!(
+        error,
+        QueueError::Feed(FeedError::Open(UpgradeError::Status(_)))
+    )
 }
 
 // The feed connection is tried three times; the call that met the failures

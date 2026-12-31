@@ -540,7 +540,7 @@ async fn a_feed_that_cannot_connect_is_reported_as_a_queue_failure_and_the_logs_
     jobs.feed_client = server.trusting(upgrade_builder()).build().unwrap();
     let lines = run_job(&tls, hosting(jobs)).await;
     assert!(lines.has(
-        "error: A job log queue call failed: the live feed answer does not accept the websocket key"
+        "error: A job log queue call failed: the live feed: the answer does not accept the websocket key"
     ));
     assert!(!lines.has("upload failed"));
     assert_eq!(uploaded(&tls, STEP_BLOB).await, SETUP_LINES);

@@ -23,7 +23,7 @@ rustls-platform-verifier = "0.7"
 serde = { version = "1.0", features = ["derive"] }
 serde_json = "1.0"
 thiserror = "2.0"
-tokio = { version = "1.54", features = ["time"] }
+tokio = { version = "1.54", features = ["macros", "sync", "time"] }
 # Framing only: reqwest makes the upgrade request through the proxy and TLS
 # rules of the other calls, so neither the handshake nor a TLS feature is on.
 tokio-tungstenite = { version = "0.30", default-features = false }

@@ -13,14 +13,8 @@
 use std::cell::{Cell, RefCell};
 use std::time::Duration;
 
-use base64::Engine as _;
-use base64::engine::general_purpose::STANDARD;
 use futures_util::{FutureExt as _, SinkExt as _, StreamExt as _};
-use reqwest::header::{
-    AUTHORIZATION, CONNECTION, HeaderMap, HeaderValue, SEC_WEBSOCKET_ACCEPT, SEC_WEBSOCKET_KEY,
-    SEC_WEBSOCKET_VERSION, UPGRADE,
-};
-use reqwest::{Client, Response, StatusCode, Upgraded};
+use reqwest::{Client, Upgraded};
 use tokio::time::Instant;
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::protocol::frame::coding::{CloseCode, Data, OpCode};
@@ -30,6 +24,7 @@ use tokio_tungstenite::tungstenite::{self, Message};
 use url::Url;
 
 use crate::github::Secret;
+use crate::websocket::{self, UpgradeError};
 
 /// The bytes of one websocket frame.
 pub const FRAGMENT_BYTES: usize = 1024;
@@ -51,9 +46,6 @@ pub const BACKOFF_MAX: Duration = Duration::from_millis(500);
 /// The time after a lost socket before one new attempt.
 pub const RECONNECT_AFTER: Duration = Duration::from_mins(10);
 
-/// The GUID RFC 6455 section 1.3 appends to the key.
-const ACCEPT_GUID: &str = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11";
-
 /// The largest frame and message taken from the server. No data is expected
 /// from the server, so it has nothing to send but control frames,
 /// whose payload RFC 6455 section 5.5 caps at 125 bytes. A larger one ends
@@ -65,18 +57,8 @@ const PEER_PAYLOAD: usize = 125;
 pub enum FeedError {
     #[error("the live feed URL is not a wss:// URL")]
     NotWss,
-    #[error("the token holds characters a header cannot carry")]
-    Token,
-    #[error("the live feed upgrade request failed")]
-    Request(#[source] reqwest::Error),
-    #[error("the live feed answered {0} instead of 101")]
-    Status(StatusCode),
-    #[error("the live feed answer does not upgrade the connection to a websocket")]
-    NotUpgraded,
-    #[error("the live feed answer does not accept the websocket key")]
-    Accept,
-    #[error("the live feed connection could not be upgraded")]
-    Upgrade(#[source] reqwest::Error),
+    #[error("the live feed: {0}")]
+    Open(#[from] UpgradeError),
     #[error("the live feed connection took longer than {0:?}")]
     ConnectTimeout(Duration),
     #[error("the live feed socket failed")]
@@ -85,8 +67,6 @@ pub enum FeedError {
     Closed,
     #[error("the live feed close frame did not go out at once")]
     CloseHeld,
-    #[error("the system gave no random bytes")]
-    Random,
 }
 
 /// The URL to send the upgrade request to: `FeedStreamUrl` with `wss`
@@ -160,81 +140,12 @@ pub struct Socket {
 /// websocket`, no `Connection: Upgrade`, or a `Sec-WebSocket-Accept` that
 /// does not match the key.
 pub async fn connect(client: &Client, url: &Url, token: &Secret) -> Result<Socket, FeedError> {
-    let key = STANDARD.encode(random::<16>()?);
-    let response = client
-        .get(url.clone())
-        .header(CONNECTION, "Upgrade")
-        .header(UPGRADE, "websocket")
-        .header(SEC_WEBSOCKET_VERSION, "13")
-        .header(SEC_WEBSOCKET_KEY, &key)
-        .header(AUTHORIZATION, bearer(token)?)
-        .send()
-        .await
-        .map_err(|error| FeedError::Request(error.without_url()))?;
-    check_answer(&response, &key)?;
-    // An upgrade error carries no URL.
-    let upgraded = response.upgrade().await.map_err(FeedError::Upgrade)?;
+    let upgraded = websocket::upgrade(client, url, token).await?;
     let config = WebSocketConfig::default()
         .max_frame_size(Some(PEER_PAYLOAD))
         .max_message_size(Some(PEER_PAYLOAD));
     let ws = WebSocketStream::from_raw_socket(upgraded, Role::Client, Some(config)).await;
     Ok(Socket { ws })
-}
-
-fn check_answer(response: &Response, key: &str) -> Result<(), FeedError> {
-    if response.status() != StatusCode::SWITCHING_PROTOCOLS {
-        return Err(FeedError::Status(response.status()));
-    }
-    let headers = response.headers();
-    if !upgrades(headers) {
-        return Err(FeedError::NotUpgraded);
-    }
-    let accept = headers
-        .get(SEC_WEBSOCKET_ACCEPT)
-        .and_then(|value| value.to_str().ok());
-    if accept != Some(accept_of(key).as_str()) {
-        return Err(FeedError::Accept);
-    }
-    Ok(())
-}
-
-/// `Upgrade: websocket` and an `upgrade` token in `Connection`, both
-/// without regard to case.
-fn upgrades(headers: &HeaderMap) -> bool {
-    let websocket = headers
-        .get(UPGRADE)
-        .and_then(|value| value.to_str().ok())
-        .is_some_and(|value| value.eq_ignore_ascii_case("websocket"));
-    let connection = headers
-        .get_all(CONNECTION)
-        .iter()
-        .filter_map(|value| value.to_str().ok())
-        .flat_map(|value| value.split(','))
-        .any(|token| token.trim().eq_ignore_ascii_case("upgrade"));
-    websocket && connection
-}
-
-/// `base64(SHA-1(key + GUID))`, RFC 6455 section 4.2.2.
-fn accept_of(key: &str) -> String {
-    let digest = aws_lc_rs::digest::digest(
-        &aws_lc_rs::digest::SHA1_FOR_LEGACY_USE_ONLY,
-        format!("{key}{ACCEPT_GUID}").as_bytes(),
-    );
-    STANDARD.encode(digest.as_ref())
-}
-
-/// `Bearer {token}`, marked sensitive so reqwest never prints it.
-fn bearer(token: &Secret) -> Result<HeaderValue, FeedError> {
-    let mut value = HeaderValue::from_str(&format!("Bearer {}", token.expose()))
-        .map_err(|_| FeedError::Token)?;
-    value.set_sensitive(true);
-    Ok(value)
-}
-
-fn random<const N: usize>() -> Result<[u8; N], FeedError> {
-    let mut bytes = [0; N];
-    aws_lc_rs::rand::fill(&mut bytes).map_err(|_| FeedError::Random)?;
-    Ok(bytes)
 }
 
 impl Socket {
@@ -453,7 +364,7 @@ impl Drop for Loss<'_> {
 
 /// A random wait in [`BACKOFF_MIN`, `BACKOFF_MAX`).
 fn backoff() -> Result<Duration, FeedError> {
-    Ok(wait_for(u64::from_le_bytes(random::<8>()?)))
+    Ok(wait_for(u64::from_le_bytes(websocket::random::<8>()?)))
 }
 
 /// The wait a random `draw` picks: whole milliseconds from [`BACKOFF_MIN`]

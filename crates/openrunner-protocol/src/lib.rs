@@ -23,6 +23,7 @@ mod json_tree;
 pub mod jwt;
 pub mod key;
 pub mod launch;
+pub mod link;
 pub mod oauth;
 pub mod pipelines;
 pub mod proxy;
@@ -32,6 +33,7 @@ pub mod run_service;
 pub mod runner_admin;
 pub mod timestamp;
 pub mod vss;
+pub mod websocket;
 
 #[cfg(test)]
 mod test_key;
