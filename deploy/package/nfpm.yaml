@@ -63,3 +63,7 @@ contents:
     dst: /usr/share/doc/openrunner/LICENSE-APACHE
     file_info:
       mode: 0644
+  - src: THIRD_PARTY_LICENSES.txt
+    dst: /usr/share/doc/openrunner/THIRD_PARTY_LICENSES.txt
+    file_info:
+      mode: 0644

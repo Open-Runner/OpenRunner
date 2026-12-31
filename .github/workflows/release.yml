@@ -169,6 +169,13 @@ jobs:
         with:
           path: dist
           merge-multiple: true
+      # The binaries hold code of the zig that linked them, so its license
+      # texts come from the same version.
+      - name: Write the third-party license texts
+        run: |
+          rustup toolchain install
+          pip install "ziglang==$(sed -n 's/^zig_pin=//p' tools/icu/build.sh)"
+          make licenses ZIG_PYTHON=python3 LICENSES=dist/THIRD_PARTY_LICENSES.txt
       - name: Build the Linux packages
         run: |
           version=$(sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
@@ -176,11 +183,11 @@ jobs:
             test "$GITHUB_REF_NAME" = "v$version"
           fi
           for arch in x64 arm64; do
-            deploy/package/build.sh "$version" "$arch" "dist/openrunner-linux-$arch" dist
+            deploy/package/build.sh "$version" "$arch" "dist/openrunner-linux-$arch" dist/THIRD_PARTY_LICENSES.txt dist
           done
           deploy/package/test.sh "$version" dist
       - name: Build the Homebrew archive
-        run: deploy/homebrew/build.sh dist/openrunner-darwin-arm64 dist
+        run: deploy/homebrew/build.sh dist/openrunner-darwin-arm64 dist/THIRD_PARTY_LICENSES.txt dist
       - name: Add the Windows install script
         run: cp deploy/install.ps1 dist/
       - name: Install minisign
@@ -196,7 +203,7 @@ jobs:
           test -n "${MINISIGN_SECRET_KEY:-}"
           test -n "${MINISIGN_PASSWORD:-}"
           chmod 0755 dist/openrunner-linux-x64 dist/openrunner-linux-arm64 dist/openrunner-darwin-arm64
-          (cd dist && sha256sum openrunner* install.ps1 > SHA256SUMS)
+          (cd dist && sha256sum openrunner* install.ps1 THIRD_PARTY_LICENSES.txt > SHA256SUMS)
 
           key_file=$(mktemp)
           trap 'rm -f "$key_file"' EXIT

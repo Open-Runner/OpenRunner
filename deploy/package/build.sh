@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # Builds the .deb and the .rpm package of one Linux binary.
 #
-# Usage: deploy/package/build.sh VERSION x64|arm64 BINARY OUT_DIR
+# Usage: deploy/package/build.sh VERSION x64|arm64 BINARY LICENSES OUT_DIR
+# LICENSES is the file that `make licenses` writes.
 set -euo pipefail
 
 NFPM_VERSION=2.49.2
@@ -45,12 +46,14 @@ fetch_nfpm() {
     tar -xzf "$1/nfpm.tar.gz" -C "$1" nfpm
 }
 
-[[ "$#" -eq 4 ]] || die "usage: build.sh VERSION x64|arm64 BINARY OUT_DIR"
+[[ "$#" -eq 5 ]] || die "usage: build.sh VERSION x64|arm64 BINARY LICENSES OUT_DIR"
 version="$1"
 binary="$3"
-out="$4"
+licenses="$4"
+out="$5"
 [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || die "not a release version: $version"
 [[ -f "$binary" ]] || die "no such binary: $binary"
+[[ -s "$licenses" ]] || die "no license texts: $licenses"
 case "$2" in
     x64) goarch=amd64 deb_arch=amd64 rpm_arch=x86_64 ;;
     arm64) goarch=arm64 deb_arch=arm64 rpm_arch=aarch64 ;;
@@ -68,6 +71,7 @@ fetch_nfpm "$tools"
 cp "$here"/nfpm.yaml "$here"/{postinstall,preremove,postremove}.sh "$stage/"
 cp "$here"/../install.sh "$here"/../openrunner.service "$here"/../../LICENSE-{MIT,APACHE} "$stage/"
 cp "$binary" "$stage/openrunner"
+cp "$licenses" "$stage/THIRD_PARTY_LICENSES.txt"
 printf '%s\n' "$version" >"$stage/version"
 
 SOURCE_DATE_EPOCH="$(git -C "$here" log -1 --format=%ct)"

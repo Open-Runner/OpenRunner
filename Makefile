@@ -13,8 +13,9 @@ ZIG_PYTHON ?= $(shell uv tool dir)/ziglang/bin/python
 IMAGES ?= go rust node python php java dotnet swift full
 # A published package that the job images take their unchanged layers from.
 IMAGE_PACKAGE ?=
+LICENSES ?= target/THIRD_PARTY_LICENSES.txt
 
-.PHONY: icu build test web-test fmt-check clippy lint complexity gitea-test capture-check musl images packages check
+.PHONY: icu build test web-test fmt-check clippy lint complexity gitea-test capture-check musl images licenses packages check
 
 # openrunner-icu links static ICU archives; the script skips a current build.
 icu:
@@ -40,7 +41,7 @@ clippy: icu
 lint: fmt-check clippy
 
 complexity:
-	lizard -C 10 -w -l rust -l python -l javascript $(LIZARD_EXCLUDE) crates plugins tools/capture tools/gitea tools/plugin
+	lizard -C 10 -w -l rust -l python -l javascript $(LIZARD_EXCLUDE) crates plugins tools/capture tools/gitea tools/licenses tools/plugin
 
 # Runs jobs of the Gitea and Forgejo versions in tools/gitea/SHA256SUMS; needs Linux with
 # Docker.
@@ -49,7 +50,7 @@ gitea-test: icu
 	python3 tools/gitea/live_test.py target/debug/openrunner
 
 capture-check:
-	cd tools/capture && uv run ruff format --check . ../gitea && uv run ruff check . ../gitea && uv run python -m unittest discover -s tests -t .
+	cd tools/capture && uv run ruff format --check . ../gitea ../licenses && uv run ruff check . ../gitea ../licenses && uv run python -m unittest discover -s tests -t . && uv run python -m unittest discover -s ../licenses
 	pyright
 
 musl:
@@ -59,12 +60,17 @@ musl:
 images:
 	for name in $(IMAGES); do images/build.sh $$name $(IMAGE_PACKAGE) && images/test.sh $$name openrunner-job:$$name || exit 1; done
 
+# Writes the license texts of the third-party code in the released binaries, and
+# stops when a component has none.
+licenses:
+	python3 tools/licenses/generate.py --zig "$$("$(ZIG_PYTHON)" -c 'import os, ziglang; print(os.path.dirname(ziglang.__file__))')" $(LICENSES)
+
 # Builds the .deb and .rpm packages from the binaries of `make musl` into
 # target/packages and installs those of this machine in containers.
 packages: VERSION = $(shell sed -n 's/^version = "\(.*\)"/\1/p' Cargo.toml | head -n 1)
-packages:
-	deploy/package/build.sh $(VERSION) x64 target/x86_64-unknown-linux-musl/release/openrunner target/packages
-	deploy/package/build.sh $(VERSION) arm64 target/aarch64-unknown-linux-musl/release/openrunner target/packages
+packages: licenses
+	deploy/package/build.sh $(VERSION) x64 target/x86_64-unknown-linux-musl/release/openrunner $(LICENSES) target/packages
+	deploy/package/build.sh $(VERSION) arm64 target/aarch64-unknown-linux-musl/release/openrunner $(LICENSES) target/packages
 	deploy/package/test.sh $(VERSION) target/packages
 
 check: lint test web-test complexity capture-check
