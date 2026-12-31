@@ -6,7 +6,7 @@
 use std::cmp::Ordering;
 
 use hyper::StatusCode;
-use hyper::header::HeaderMap;
+use hyper::header::{HeaderMap, HeaderValue, LOCATION};
 
 use crate::app_connect::Form;
 use crate::github_app::ConnectedApp;
@@ -62,7 +62,7 @@ impl Told {
                 lines: &[
                     "This server asks GitHub for a private App with the name below. The App can \
                      manage only the self-hosted runners of the repositories that you choose.",
-                    "GitHub asks you to approve the App and then brings you back to this server.",
+                    "GitHub asks you to approve the App and then to choose its repositories.",
                 ],
                 action: "Continue on GitHub",
             },
@@ -111,7 +111,7 @@ impl Told {
                 lines: &[
                     "Bu sunucu GitHub'dan aşağıdaki adla özel bir App istiyor. App yalnızca sizin \
                      seçtiğiniz repoların self-hosted runner'larını yönetebilir.",
-                    "GitHub, App'i onaylamanızı ister ve ardından sizi bu sunucuya geri getirir.",
+                    "GitHub önce App'i onaylamanızı, ardından repolarını seçmenizi ister.",
                 ],
                 action: "GitHub'da devam et",
             },
@@ -152,11 +152,19 @@ impl Told {
         }
     }
 
-    /// The answer with the page, in the language that `headers` ask for.
+    /// The answer with the page, in the language that `headers` ask for. A
+    /// connected App sends the browser on to the choice of its repositories,
+    /// with the page for a browser that does not go there by itself.
     pub(crate) fn answer(&self, status: StatusCode, headers: &HeaderMap) -> Answer {
         let page = self.page(Language::of(headers));
         let mut answer = text_answer("text/html; charset=utf-8", page);
         *answer.status_mut() = status;
+        if let Self::Connected(app) = self
+            && let Ok(install) = HeaderValue::from_str(&app.install())
+        {
+            *answer.status_mut() = StatusCode::SEE_OTHER;
+            answer.headers_mut().insert(LOCATION, install);
+        }
         answer
     }
 

@@ -17,7 +17,7 @@ use openrunner_protocol::jwt;
 use openrunner_protocol::timestamp::millisecond_utc;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
-use tokio::sync::{oneshot, watch};
+use tokio::sync::{Notify, oneshot, watch};
 
 use crate::auto_update::turned_on;
 use crate::command::Terminal;
@@ -48,6 +48,11 @@ pub struct Pace {
     /// The wait before the first read.
     pub first: Duration,
     pub interval: Duration,
+    /// The wait for the next look while the server has no App, and while no
+    /// repository of a new one can be read.
+    pub soon: Duration,
+    /// How many looks may follow so soon while GitHub is asked.
+    pub soon_looks: u32,
     /// The wait between two registrations that are opened, in which the
     /// admin can start an operation, and before another try while one runs.
     pub between: Duration,
@@ -59,6 +64,8 @@ impl Pace {
     pub const USUAL: Self = Self {
         first: Duration::from_secs(20),
         interval: Duration::from_mins(5),
+        soon: Duration::from_secs(5),
+        soon_looks: 120,
         between: Duration::from_secs(2),
         tries: 30,
     };
@@ -389,13 +396,24 @@ impl Work for Live {
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct LastRead {
     pub at: String,
-    /// How many repositories the App may see; none when the look failed.
+    /// How many repositories the App may see; none when the look failed, and
+    /// without a failure when the App is installed nowhere.
     pub repositories: Option<usize>,
     pub failure: Option<String>,
 }
 
 /// Where the status finds the last look.
 pub type Seen = Rc<RefCell<Option<LastRead>>>;
+
+/// What a look found at GitHub.
+enum Found {
+    /// The server has no App.
+    NoApp,
+    /// The owner installed the App nowhere yet.
+    Nowhere,
+    /// The App may see so many repositories.
+    Repositories(usize),
+}
 
 /// What keeps the registrations of the App in step with its repositories.
 pub(crate) struct AppSync<W> {
@@ -407,6 +425,8 @@ pub(crate) struct AppSync<W> {
     /// The setting `github_app_sync`.
     pub is_on: watch::Receiver<bool>,
     pub seen: Seen,
+    /// Gets a word when the owner wants a look at once.
+    pub asked: Rc<Notify>,
     pub clock: fn() -> SystemTime,
     /// The failures that the log has, so that a failure that comes with
     /// every look is written once.
@@ -415,7 +435,9 @@ pub(crate) struct AppSync<W> {
 
 impl<W: Work> AppSync<W> {
     /// Looks now and then as `pace` tells while the setting is on, and at
-    /// once when it is turned on. A look that fails is written and comes
+    /// once when it is turned on or a look is asked for. While the owner is
+    /// about to connect the App or to choose its repositories, the looks
+    /// come soon after each other. A look that fails is written and comes
     /// again.
     ///
     /// # Errors
@@ -427,16 +449,30 @@ impl<W: Work> AppSync<W> {
         terminal: &Rc<RefCell<T>>,
     ) -> io::Result<()> {
         tokio::time::sleep(pace.first).await;
+        let mut soon_left = pace.soon_looks;
         loop {
             turned(&mut self.is_on).await;
             self.is_on.borrow_and_update();
             let read = self.look(pace, terminal).await?;
+            let wait = match &read {
+                // This look asked GitHub nothing.
+                None => {
+                    soon_left = pace.soon_looks;
+                    pace.soon
+                }
+                Some(read) if read.repositories.is_none() && soon_left > 0 => {
+                    soon_left -= 1;
+                    pace.soon
+                }
+                Some(_) => pace.interval,
+            };
             if let Some(read) = read {
                 self.seen.replace(Some(read));
             }
             tokio::select! {
-                () = tokio::time::sleep(pace.interval) => {}
+                () = tokio::time::sleep(wait) => {}
                 () = turned_on(&mut self.is_on) => {}
+                () = self.asked.notified() => soon_left = pace.soon_looks,
             }
         }
     }
@@ -448,45 +484,51 @@ impl<W: Work> AppSync<W> {
         terminal: &Rc<RefCell<T>>,
     ) -> io::Result<Option<LastRead>> {
         let at = millisecond_utc((self.clock)());
-        let done = match self.carry_out(pace, terminal).await? {
-            Ok(None) => {
+        let repositories = match self.carry_out(pace, terminal).await? {
+            Ok(Found::NoApp) => {
                 self.seen.replace(None);
                 return Ok(None);
             }
-            Ok(Some(repositories)) => {
-                // The next failure of a read is news again.
-                self.told.retain(|told| !told.starts_with('\n'));
-                (Some(repositories), None)
-            }
+            Ok(Found::Nowhere) => None,
+            Ok(Found::Repositories(count)) => Some(count),
             Err(failure) => {
                 let failure = one_line(&failure);
                 let line = format!("The repositories of the GitHub App were not read: {failure}");
                 self.tell_once("", &failure, &line, terminal)?;
-                (None, Some(failure))
+                return Ok(Some(LastRead {
+                    at,
+                    repositories: None,
+                    failure: Some(failure),
+                }));
             }
         };
+        // The next failure of a read is news again.
+        self.told.retain(|told| !told.starts_with('\n'));
         Ok(Some(LastRead {
             at,
-            repositories: done.0,
-            failure: done.1,
+            repositories,
+            failure: None,
         }))
     }
 
-    /// Reads everything and changes the registrations. Returns how many
-    /// repositories the App may see, or why nothing was changed.
+    /// Reads everything and changes the registrations. Returns what GitHub
+    /// told, or why nothing was changed.
     async fn carry_out<T: Terminal>(
         &mut self,
         pace: Pace,
         terminal: &Rc<RefCell<T>>,
-    ) -> io::Result<Result<Option<usize>, String>> {
+    ) -> io::Result<Result<Found, String>> {
         let (selection, plan) = match self.planned().await {
             Ok(Some(planned)) => planned,
-            Ok(None) => return Ok(Ok(None)),
+            Ok(None) => return Ok(Ok(Found::NoApp)),
             Err(failure) => return Ok(Err(failure)),
         };
-        let count = selection.repositories.len();
         self.change(&selection, plan, pace, terminal).await?;
-        Ok(Ok(Some(count)))
+        Ok(Ok(if selection.token.is_some() {
+            Found::Repositories(selection.repositories.len())
+        } else {
+            Found::Nowhere
+        }))
     }
 
     /// Reads the repositories, the marks and the registrations, and drops

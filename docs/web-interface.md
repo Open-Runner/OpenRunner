@@ -206,6 +206,7 @@ Clients with a JSON configuration often take this form:
 | `change_settings`     | Yes               | Changes settings in `config.toml`                                                                   |
 | `add_registration`    | Yes               | Adds a repository, an organization, or an enterprise                                                |
 | `connect_github_app`  | Yes               | Gives the address of a page that connects the service with a [GitHub App](github-app.md) of its own |
+| `read_github_app`     | Yes               | Reads at once which repositories the owner chose for the GitHub App                                 |
 | `remove_registration` | Yes               | Removes a registration and its own values in `config.toml`                                          |
 | `install_update`      | Yes               | Installs the newer version that `get_status` shows                                                  |
 | `get_operation`       | No                | Shows the result of the last added or removed registration or installed version                     |

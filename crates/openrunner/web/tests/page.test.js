@@ -3,7 +3,14 @@
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
-import { aboutApp, aboutRead, answerOf, giveAnswer } from "../github_app.js";
+import {
+  aboutApp,
+  aboutRead,
+  answerOf,
+  giveAnswer,
+  hasChosen,
+  installAddress,
+} from "../github_app.js";
 import { runAddress, summaryReader } from "../job.js";
 import { LineReader, Outline, styled } from "../log_lines.js";
 import { markdown } from "../markdown.js";
@@ -837,6 +844,35 @@ test("the answer of GitHub waits only for a server that is busy", async () => {
   assert.deepEqual(posts, [["/api/github-app/created", answer]]);
 });
 
+// GitHub adds installation_id and setup_action to the setup URL.
+test("only the way back from the choice of repositories leads to a new read", () => {
+  assert.equal(hasChosen("?installation_id=1&setup_action=install"), true);
+  assert.equal(hasChosen("?installation_id=1&setup_action=update"), true);
+  for (const other of ["", "?", "?code=abc&state=s", "?page=2"]) {
+    assert.equal(hasChosen(other), false, other);
+  }
+});
+
+test("the reader goes on to the choice of repositories only with a connected App", async () => {
+  const install = "https://github.com/apps/example-app/installations/new";
+  const running = { state: "running" };
+  const goes = async (operations, app, tries = 5) => {
+    let waits = 0;
+    const read = async (path) =>
+      path === "/api/operation"
+        ? { operation: operations[Math.min(waits, operations.length - 1)] }
+        : { github_app: app };
+    const wait = async () => {
+      waits += 1;
+    };
+    return [await installAddress({ wait, tries, read }), waits];
+  };
+  const connected = { state: "connected", install };
+  assert.deepEqual(await goes([running, running, { state: "done" }], connected), [install, 2]);
+  assert.deepEqual(await goes([{ state: "failed" }], { state: "none" }), [null, 0]);
+  assert.deepEqual(await goes([running], connected, 3), [null, 3]);
+});
+
 test("a new GitHub App is offered only to a server without one", () => {
   const install = "https://github.com/apps/example-app/installations/new";
   const connected = { state: "connected", slug: "example-app", owner: "example-owner", install };
@@ -869,8 +905,10 @@ test("the last read of the repositories of the App is told, also when it failed"
     about: "app.read_failed",
     values: { at, reason: "<b>401</b>" },
   });
+  // The App is installed nowhere, which is not the same as no repository.
+  assert.equal(aboutRead({ ...app, read: { at, repositories: null, failure: null } }).about, "app.nowhere");
   for (const language of ["en", "tr"]) {
-    for (const key of ["app.read", "app.read_failed", "settings.about.github_app_sync"]) {
+    for (const key of ["app.read", "app.nowhere", "app.read_failed", "settings.about.github_app_sync"]) {
       assert.ok(TEXTS[language][key], `${language} ${key}`);
     }
   }

@@ -36,6 +36,11 @@ const NOWHERE: &str = "https://127.0.0.1:1/";
 
 type Reloads = mpsc::Receiver<oneshot::Sender<()>>;
 
+/// Ends the running operation of `current` in `state`.
+pub(crate) fn end(current: &Current, state: State) {
+    current.0.borrow_mut().as_mut().unwrap().state = state;
+}
+
 /// The operations of a process that has no GitHub to talk to.
 pub(crate) fn offline(
     data: &Path,

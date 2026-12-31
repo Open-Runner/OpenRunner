@@ -871,6 +871,7 @@ async fn follow_app<T: Terminal>(
         machine: manager.machine().to_owned(),
         is_on: following.is_on,
         seen: manager.app_read(),
+        asked: manager.app_asked(),
         clock,
         told: BTreeSet::new(),
         work: Live {

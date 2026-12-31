@@ -149,6 +149,7 @@ fn each_path_of_the_web_interface_has_its_tools() {
             Guarded::Start(Start::RemoveRegistration) => &["remove_registration"],
             Guarded::Start(Start::Update) => &["install_update"],
             Guarded::ConnectApp => &["connect_github_app"],
+            Guarded::ReadApp => &["read_github_app"],
         }
     }
     let text = String::new;
@@ -168,6 +169,7 @@ fn each_path_of_the_web_interface_has_its_tools() {
         Guarded::Start(Start::RemoveRegistration),
         Guarded::Start(Start::Update),
         Guarded::ConnectApp,
+        Guarded::ReadApp,
         Guarded::Start(Start::App),
     ]
     .iter()
@@ -781,6 +783,44 @@ async fn a_client_connects_a_github_app_through_the_browser_of_the_owner() {
         assert_eq!(page(get(&new)).await.0, 404);
     })
     .await;
+}
+
+/// The browser waits for the App and goes on to the choice of its
+/// repositories. Without the App it gets the page that tells so.
+#[tokio::test(flavor = "current_thread")]
+async fn the_browser_of_the_owner_goes_on_to_the_choice_of_the_repositories() {
+    for state in [State::Done, State::Failed] {
+        Server::run(async |server| {
+            let get = |path: &str| server.request(Method::GET, path);
+            let started = done(&server, "connect_github_app", &json!({})).await;
+            let start = start_path(&started, &server.own_origin());
+            let right = created_path(&state_on(&page(get(&start)).await.1));
+            let ending = async {
+                while server.current.get().is_none() {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                if state == State::Done {
+                    connect_example(server.root.path());
+                }
+                end(&server.current, state);
+            };
+            let (answer, ()) = tokio::join!(get(&right).send(), ending);
+            let answer = answer.unwrap();
+            let status = answer.status().as_u16();
+            let to = answer.headers().get(header::LOCATION).cloned();
+            let text = answer.text().await.unwrap();
+            assert!(!text.contains(CODE), "{text}");
+            if state == State::Done {
+                assert_eq!(status, 303);
+                let install = "https://github.com/apps/example-app/installations/new";
+                assert_eq!(to.unwrap(), install);
+            } else {
+                assert_eq!((status, to), (502, None));
+                assert!(text.contains("was not connected"), "{text}");
+            }
+        })
+        .await;
+    }
 }
 
 /// A client that reaches the service through its address outside of the

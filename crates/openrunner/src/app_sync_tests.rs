@@ -28,6 +28,8 @@ const REPO_B: &str = "https://github.com/example-owner/repo-b";
 const FAST: Pace = Pace {
     first: Duration::ZERO,
     interval: Duration::from_hours(1),
+    soon: Duration::from_secs(5),
+    soon_looks: 3,
     between: Duration::from_millis(1),
     tries: 3,
 };
@@ -278,6 +280,8 @@ struct Fake {
     store: Registrations,
     reads: Reads,
     read_count: Cell<usize>,
+    /// Whether the owner has installed the App nowhere.
+    is_nowhere: Cell<bool>,
     /// The number that GitHub gives the next registration.
     next_id: Cell<u64>,
     /// How many starts find another operation running.
@@ -326,6 +330,12 @@ impl Work for &Fake {
     async fn read(&self) -> Result<Option<Selection>, String> {
         tokio::task::yield_now().await;
         self.read_count.set(self.read_count.get() + 1);
+        if self.is_nowhere.get() {
+            return Ok(Some(Selection {
+                token: None,
+                repositories: Vec::new(),
+            }));
+        }
         let mut reads = self.reads.borrow_mut();
         let read = if reads.len() > 1 {
             reads.pop_front().unwrap()
@@ -388,6 +398,7 @@ struct Machine {
     log: Rc<RefCell<Console>>,
     turn: watch::Sender<bool>,
     seen: Seen,
+    asked: Rc<Notify>,
 }
 
 impl Machine {
@@ -397,6 +408,7 @@ impl Machine {
             store: Registrations::new(root.path()),
             reads: RefCell::new(reads.iter().cloned().collect()),
             read_count: Cell::new(0),
+            is_nowhere: Cell::new(false),
             next_id: Cell::new(40),
             busy: Cell::new(0),
             refusal: RefCell::new(None),
@@ -410,6 +422,7 @@ impl Machine {
             log: Rc::default(),
             turn: watch::Sender::new(true),
             seen: Seen::default(),
+            asked: Rc::default(),
         }
     }
 
@@ -425,6 +438,7 @@ impl Machine {
             machine: MACHINE.to_owned(),
             is_on: self.turn.subscribe(),
             seen: Rc::clone(&self.seen),
+            asked: Rc::clone(&self.asked),
             clock: || UNIX_EPOCH + Duration::from_secs(1_700_000_000),
             told: BTreeSet::new(),
         }
@@ -697,6 +711,76 @@ async fn nothing_is_read_while_the_setting_is_off_and_a_look_comes_when_it_is_tu
         ended = following => panic!("the following ended: {ended:?}"),
         () = turning => {}
     }
+}
+
+/// Runs `owner` while the looks of `machine` follow each other.
+async fn while_following(machine: &Machine, owner: impl Future<Output = ()>) {
+    tokio::select! {
+        ended = machine.sync().follow(FAST, &machine.log) => {
+            panic!("the following ended: {ended:?}")
+        }
+        () = owner => {}
+    }
+}
+
+/// The owner connects the App and chooses its repositories in one go, so
+/// the registrations must not wait for the usual look.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_new_app_gets_its_registrations_seconds_after_the_choice() {
+    let machine = Machine::new(&[Ok(None), Ok(Some(vec![REPO_A]))]);
+    while_following(&machine, async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(*machine.seen.borrow(), None);
+        machine.fake.is_nowhere.set(true);
+        tokio::time::sleep(Duration::from_secs(6)).await;
+        let seen = machine.seen.borrow().clone().unwrap();
+        assert_eq!((seen.repositories, seen.failure), (None, None));
+        assert_eq!(machine.registrations(), [] as [&str; 0]);
+        machine.fake.is_nowhere.set(false);
+        tokio::time::sleep(Duration::from_secs(12)).await;
+        assert_eq!(machine.registrations(), ["example-host-repo-a"]);
+    })
+    .await;
+}
+
+/// GitHub must not be asked every few seconds for an App that its owner
+/// never installs.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn an_app_that_stays_uninstalled_is_soon_read_at_the_usual_pace() {
+    let machine = Machine::new(&[Ok(None)]);
+    machine.fake.is_nowhere.set(true);
+    while_following(&machine, async {
+        tokio::time::sleep(Duration::from_mins(50)).await;
+        // The first look and the three that may follow so soon.
+        assert_eq!(machine.fake.read_count.get(), 4);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_look_that_is_asked_for_comes_at_once_and_many_requests_do_not_pile_up() {
+    let machine = Machine::new(&[Ok(Some(vec![REPO_A])), Ok(Some(vec![REPO_A, REPO_B]))]);
+    while_following(&machine, async {
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        assert_eq!(machine.fake.read_count.get(), 1);
+        for _ in 0..50 {
+            machine.asked.notify_one();
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+        // The first request starts a look, and the others wait for one more.
+        assert_eq!(machine.fake.read_count.get(), 3);
+        assert_eq!(
+            machine.registrations(),
+            ["example-host-repo-a", "example-host-repo-b"]
+        );
+
+        // The setting stays the choice of the admin.
+        machine.turn.send_replace(false);
+        machine.asked.notify_one();
+        tokio::time::sleep(Duration::from_hours(3)).await;
+        assert_eq!(machine.fake.read_count.get(), 3);
+    })
+    .await;
 }
 
 // What GitHub tells about the App. The requests and answers are those of

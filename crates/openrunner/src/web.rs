@@ -68,6 +68,8 @@ const TEXT_PART: u64 = 256 * 1024;
 pub(crate) const HEADER_LIMIT: Duration = Duration::from_secs(10);
 /// How long a request may take from its headers to its answer.
 const REQUEST_LIMIT: Duration = Duration::from_secs(30);
+/// How long the browser waits for the App that GitHub registered.
+const TAKING_LIMIT: Duration = Duration::from_secs(5);
 /// The wait after a connection could not be taken, since the next one may
 /// fail at once too.
 pub(crate) const ACCEPT_WAIT: Duration = Duration::from_secs(1);
@@ -434,6 +436,8 @@ enum Guarded {
     Operation,
     Start(Start),
     ConnectApp,
+    /// Reads the repositories of the GitHub App at once.
+    ReadApp,
 }
 
 /// A path that starts an operation.
@@ -464,7 +468,11 @@ impl Target {
             Self::Guarded(Guarded::Settings) => "GET, PUT",
             Self::Open(Open::Login | Open::Logout | Open::Preferences)
             | Self::Guarded(
-                Guarded::Cancel(_) | Guarded::Restart | Guarded::Start(_) | Guarded::ConnectApp,
+                Guarded::Cancel(_)
+                | Guarded::Restart
+                | Guarded::Start(_)
+                | Guarded::ConnectApp
+                | Guarded::ReadApp,
             ) => "POST",
             Self::Open(Open::Page | Open::Asset(_))
             | Self::Guarded(
@@ -495,6 +503,7 @@ impl Guarded {
             ["registrations", "remove"] => Some(Self::Start(Start::RemoveRegistration)),
             ["github-app", "connect"] => Some(Self::ConnectApp),
             ["github-app", "created"] => Some(Self::Start(Start::App)),
+            ["github-app", "read"] => Some(Self::ReadApp),
             ["jobs"] => Some(Self::Jobs),
             ["job-choices"] => Some(Self::JobChoices),
             ["jobs", id] => Some(Self::Job(id.to_owned())),
@@ -559,7 +568,7 @@ async fn route(request: Request<Incoming>, site: &Site) -> Result<Answer, Refusa
         return answer_mcp(request, site).await;
     }
     check_source(&request, site)?;
-    if let Some(answer) = app_page(&request, site)? {
+    if let Some(answer) = app_page(&request, site).await? {
         return Ok(answer);
     }
     if !site.access.has_login() {
@@ -578,7 +587,7 @@ async fn route(request: Request<Incoming>, site: &Site) -> Result<Answer, Refusa
 /// session: the one of the page that sends the form, and the one of the
 /// form in the answer of GitHub. Without a form that is out, no address
 /// leads to a page.
-fn app_page<B>(request: &Request<B>, site: &Site) -> Result<Option<Answer>, Refusal> {
+async fn app_page<B>(request: &Request<B>, site: &Site) -> Result<Option<Answer>, Refusal> {
     const UNKNOWN: (StatusCode, Told) = (StatusCode::NOT_FOUND, Told::Unknown);
     let path = request.uri().path();
     let start = path.strip_prefix(app_connect::START);
@@ -594,16 +603,26 @@ fn app_page<B>(request: &Request<B>, site: &Site) -> Result<Option<Answer>, Refu
         form.map_or(UNKNOWN, |form| (StatusCode::OK, Told::Start(form)))
     } else {
         let created = request.uri().query().and_then(Created::of_query);
-        created.map_or(UNKNOWN, |created| taken(created, site))
+        match created {
+            Some(created) => taken(created, site).await,
+            None => UNKNOWN,
+        }
     };
     Ok(Some(told.answer(status, request.headers())))
 }
 
-/// Starts to take the App that GitHub `created`, and tells the browser how
-/// that went.
-fn taken(created: Created, site: &Site) -> (StatusCode, Told) {
+/// Takes the App that GitHub `created`, and tells the browser how that went.
+/// A GitHub that is slow keeps the browser only for [`TAKING_LIMIT`].
+async fn taken(created: Created, site: &Site) -> (StatusCode, Told) {
     match site.manager.finish_connect(created) {
-        Ok(_) => (StatusCode::OK, Told::Taking),
+        Ok(started) => {
+            let ended = site.manager.connected(started.id);
+            match tokio::time::timeout(TAKING_LIMIT, ended).await {
+                Ok(Some(app)) => (StatusCode::OK, Told::Connected(app)),
+                Ok(None) => (StatusCode::BAD_GATEWAY, Told::Failed),
+                Err(_) => (StatusCode::OK, Told::Taking),
+            }
+        }
         Err(OperationError::State) => (StatusCode::NOT_FOUND, Told::Unknown),
         // The form stays out, so the same address is good again.
         Err(OperationError::Busy) => (StatusCode::SERVICE_UNAVAILABLE, Told::Busy),
@@ -670,6 +689,10 @@ async fn carry_out(
         // The answer comes before the operation ends.
         Guarded::Start(start) => operation(Some(&started(start, request, manager).await?)),
         Guarded::ConnectApp => connect_app(request.headers(), manager),
+        Guarded::ReadApp => {
+            manager.read_app();
+            Ok(json_answer(&json!({})))
+        }
         Guarded::Session => Ok(json_answer(&json!({ "user": user }))),
         Guarded::Status => serialized(Ok(manager.status())),
         Guarded::Jobs => {

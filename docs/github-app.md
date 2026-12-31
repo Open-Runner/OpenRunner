@@ -11,19 +11,23 @@ Registrations that you add with a token work as before, next to the ones of the 
 3. **The server adds the registrations**: The service reads every 5 minutes which repositories the App may see. It adds a registration for each repository that has none on this server.
 4. **Use it**: A job with `runs-on: [self-hosted, openrunner]` in such a repository runs on this server.
 
-The first read comes 20 seconds after the start of the service. A new repository gets its registration 5 minutes after you choose it, at the latest.
+The first read comes 20 seconds after the start of the service. While you connect the App, the service reads every 5 seconds, so the registrations are there soon after you choose the repositories. It does so for 10 minutes at most. After that, a new repository gets its registration 5 minutes after you choose it, at the latest.
 
 ## Connecting the Server
 
 Connect a server once. Use one of these three ways.
 
-- **Web interface**: Open the **Registrations** page and select **Connect to GitHub**. GitHub sends the browser back to the page when the App is created.
+- **Web interface**: Open the **Registrations** page and select **Connect to GitHub**.
 - **Command line**: Run [`openrunner app connect`](cli.md#openrunner-app-connect) on the server and open the address that it prints.
 - **MCP**: The tool `connect_github_app` gives an address. Open it in a browser that reaches the service under the same address as the AI client.
 
 The address of the command and of the tool is good for one hour and for one use.
 
-When the App is connected, the server shows the address where you choose its repositories. You can change the choice later on GitHub: **Settings**, **Applications**, **Installed GitHub Apps**, and then **Configure** next to the App.
+GitHub asks you two things, one after the other: to create the App, and to choose its repositories. The server takes the browser from the first page to the second one. Select the repositories there and select **Install**. Until you do, the **Registrations** page and [`openrunner status`](cli.md#openrunner-status) tell that one step is left and show the address of that page.
+
+You can change the choice later on GitHub: **Settings**, **Applications**, **Installed GitHub Apps**, and then **Configure** next to the App.
+
+When you connect the App in the web interface under an address with `https`, GitHub brings you back to the **Registrations** page after each choice, and the server reads the repositories at once. In the other cases you stay on GitHub, and the server finds the change by itself. The MCP tool `read_github_app` asks for a read at once too.
 
 ## What the Server Does with Your Choice
 

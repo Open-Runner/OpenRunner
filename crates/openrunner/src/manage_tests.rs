@@ -251,6 +251,15 @@ fn the_status_tells_which_github_app_the_server_has() {
     let line =
         "Its repositories were not read at 2026-01-02T03:09:05.000Z: GitHub answered 401\\nmore.";
     assert!(lines(&status).contains(&line.to_owned()), "{status:?}");
+    // An App that is installed nowhere leaves the owner one step.
+    manager.app_read().replace(Some(LastRead {
+        at: "2026-01-02T03:14:05.000Z".to_owned(),
+        repositories: None,
+        failure: None,
+    }));
+    let line = "One step is left: choose its repositories at \
+                https://github.com/apps/example-app/installations/new";
+    assert!(lines(&manager.status()).contains(&line.to_owned()));
     manager.app_read().replace(None);
 
     fs::write(root.path().join("github-app.json"), "{}").unwrap();

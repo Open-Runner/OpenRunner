@@ -104,13 +104,17 @@ pub struct Pending(RefCell<Option<Out>>);
 
 impl Pending {
     /// The form for the server `machine`; GitHub sends the browser back to
-    /// `redirect`. It takes the place of the form before it.
+    /// `redirect`, and again after each choice of repositories when that
+    /// address is one with HTTPS. An address of this host may lead nowhere
+    /// when the owner changes the choice later, so the App does not keep
+    /// it. The form takes the place of the one before it.
     ///
     /// # Errors
     ///
     /// Fails when the system gives no random bytes.
     pub fn open(&self, machine: &str, redirect: &str) -> Result<Form, PasswordError> {
-        let (state, form) = form(machine, redirect)?;
+        let setup = redirect.starts_with("https://").then_some(redirect);
+        let (state, form) = form(machine, redirect, setup)?;
         self.0.replace(Some(Out {
             state,
             since: Instant::now(),
@@ -129,7 +133,7 @@ impl Pending {
     ///
     /// Fails when the system gives no random bytes.
     pub fn open_page(&self, machine: &str, origin: &str) -> Result<String, PasswordError> {
-        let (state, form) = form(machine, &format!("{origin}{CREATED}"))?;
+        let (state, form) = form(machine, &format!("{origin}{CREATED}"), None)?;
         let secret = token::random()?;
         let address = format!("{origin}{START}{secret}");
         self.0.replace(Some(Out {
@@ -175,11 +179,17 @@ fn is_same(known: &str, given: &str) -> bool {
     verify_slices_are_equal(known.as_bytes(), given.as_bytes()).is_ok()
 }
 
-/// A new secret and the form with it for the server `machine`.
-fn form(machine: &str, redirect: &str) -> Result<(String, Form), PasswordError> {
+/// A new secret and the form with it for the server `machine`. GitHub sends
+/// the browser to `redirect` with the code, and to `setup` after the owner
+/// chose the repositories.
+fn form(
+    machine: &str,
+    redirect: &str,
+    setup: Option<&str>,
+) -> Result<(String, Form), PasswordError> {
     let state = token::random()?;
     let name = name(machine, &token::random()?);
-    let manifest = json!({
+    let mut manifest = json!({
         "name": name,
         "url": HOME,
         // No event is sent, but a manifest must name where one would go.
@@ -188,6 +198,10 @@ fn form(machine: &str, redirect: &str) -> Result<(String, Form), PasswordError> 
         "public": false,
         "default_permissions": { "administration": "write", "metadata": "read" },
     });
+    if let Some(setup) = setup {
+        manifest["setup_url"] = json!(setup);
+        manifest["setup_on_update"] = json!(true);
+    }
     let form = Form {
         action: format!("{REGISTER}?state={state}"),
         manifest: manifest.to_string(),

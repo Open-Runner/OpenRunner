@@ -3,7 +3,7 @@
 import { get, post } from "./api.js";
 import { ask } from "./ask.js";
 import { el, icon, loading, nameTab, show } from "./dom.js";
-import { answerOf, giveAnswer } from "./github_app.js";
+import { answerOf, giveAnswer, hasChosen, installAddress } from "./github_app.js";
 import { jobView } from "./job.js";
 import { jobsView, statusView } from "./jobs.js";
 import { registrationsView } from "./registrations.js";
@@ -42,9 +42,11 @@ let unsavedSection = "";
  * code in it is a secret, so the address loses it at once.
  */
 let created = answerOf(location.search);
+/** Whether GitHub sent the browser back after the choice of repositories. */
+let chosen = hasChosen(location.search);
 /** A text that the notice shows until the reader goes to another view. */
 let lasting = null;
-if (created) {
+if (created || chosen) {
   history.replaceState(null, "", `${location.pathname}#/registrations`);
 }
 
@@ -331,18 +333,32 @@ function frame(user) {
 }
 
 /**
- * Shows the page of the signed in `user`. The answer of GitHub goes to the
- * server first, once, and the page tells when the server refused it.
+ * Shows the page of the signed in `user`. What GitHub sent the browser back
+ * with goes to the server, once.
  */
 async function enter(user) {
   const answer = created;
+  const wantsRead = chosen;
   created = null;
+  chosen = false;
   frame(user);
-  if (!answer) {
-    return;
+  if (answer) {
+    await connect(answer);
+  } else if (wantsRead) {
+    await post("/api/github-app/read", {});
   }
+}
+
+const answerWait = () => new Promise((resolve) => setTimeout(resolve, ANSWER_WAIT));
+
+/**
+ * Gives the server the `answer` of GitHub and goes on to the choice of the
+ * repositories, unless the reader has typed something here by then. The page
+ * tells when the server refused the answer.
+ */
+async function connect(answer) {
   const refused = await giveAnswer(answer, {
-    wait: () => new Promise((resolve) => setTimeout(resolve, ANSWER_WAIT)),
+    wait: answerWait,
     waiting: () => {
       lasting = t("app.waiting");
       say(lasting);
@@ -356,6 +372,13 @@ async function enter(user) {
   }
   lasting = refused && errorText(refused);
   say(lasting);
+  if (refused) {
+    return;
+  }
+  const install = await installAddress({ wait: answerWait, tries: ANSWER_TRIES });
+  if (install && !unsaved()) {
+    location.assign(install);
+  }
 }
 
 async function start() {

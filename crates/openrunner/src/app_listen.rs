@@ -109,8 +109,8 @@ fn invitation(start: &str, port: u16) -> String {
          From another computer, open a tunnel to this server first and keep it open. Write \
          the name that you use for this server with ssh in the place of SERVER:\n\n  \
          ssh -L {port}:127.0.0.1:{port} SERVER\n\n\
-         GitHub registers an App for this server in your account and sends the browser back \
-         to this address. The command ends then, or after one hour.\n"
+         GitHub registers an App for this server in your account and then lets you choose its \
+         repositories. The command ends when the App is registered, or after one hour.\n"
     )
 }
 
@@ -121,7 +121,7 @@ struct Ends {
 }
 
 /// Serves the pages until the code of the App was exchanged and the browser
-/// has the page that tells so.
+/// has the answer to it.
 async fn serve(listener: &TcpListener, flow: &Rc<Flow>, ends: &mut Ends) -> Ended {
     let mut connections = JoinSet::new();
     let ended = loop {
@@ -135,14 +135,20 @@ async fn serve(listener: &TcpListener, flow: &Rc<Flow>, ends: &mut Ends) -> Ende
     };
     // The style that the pages before the end asked for.
     while ends.styled.try_recv().is_ok() {}
-    let last = last_page(listener, flow, &mut ends.styled, &mut connections);
+    let last = async {
+        // A connected App sends the browser on to GitHub, so it shows no page.
+        if ended.is_err() {
+            last_style(listener, flow, &mut ends.styled, &mut connections).await;
+        }
+        while connections.join_next().await.is_some() {}
+    };
     tokio::time::timeout(LAST_ANSWER, last).await.ok();
     ended
 }
 
-/// Serves the browser that reads the page that tells the end: that page
-/// asks for its style on a connection of its own.
-async fn last_page(
+/// Serves the browser that reads the page that tells the end, until that
+/// page asks for its style on a connection of its own.
+async fn last_style(
     listener: &TcpListener,
     flow: &Rc<Flow>,
     styled: &mut mpsc::UnboundedReceiver<()>,
@@ -157,7 +163,6 @@ async fn last_page(
             }
         }
     }
-    while connections.join_next().await.is_some() {}
 }
 
 /// Serves the connection that was accepted.

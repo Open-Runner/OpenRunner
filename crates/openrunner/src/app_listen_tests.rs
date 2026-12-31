@@ -10,6 +10,7 @@ use std::path::Path;
 
 use openrunner_testkit::TlsMock;
 use reqwest::RequestBuilder;
+use reqwest::redirect::Policy;
 use serde_json::Value;
 use tempfile::TempDir;
 use tokio::task::LocalSet;
@@ -144,7 +145,9 @@ async fn command<T>(
             assert!(tries < 500, "the command wrote no address");
             tokio::time::sleep(Duration::from_millis(10)).await;
         };
-        let client = Client::builder().no_proxy().build().unwrap();
+        // The way to GitHub is looked at, not taken.
+        let client = Client::builder().no_proxy().redirect(Policy::none());
+        let client = client.build().unwrap();
         browse(Browser { client, start }).await
     };
     let running = async {
@@ -185,20 +188,19 @@ async fn the_command_keeps_the_app_that_github_sent_the_browser_back_with() {
         assert!(style.contains("font"), "{style}");
 
         let state = browser.state().await;
-        let answer = shown(browser.get(&Browser::created(CODE, &state))).await;
-        // The page that tells the end asks for its style after the command
-        // has its answer.
-        let (status, style) = shown(browser.get("/github-app/page.css")).await;
-        assert_eq!(status, 200);
-        assert!(style.contains("font"), "{style}");
-        (browser.origin().to_owned(), answer)
+        // The browser goes on to the choice of the repositories by itself.
+        let answer = browser.get(&Browser::created(CODE, &state)).send();
+        let answer = answer.await.unwrap();
+        assert_eq!(answer.status(), 303);
+        assert_eq!(answer.headers()[header::LOCATION], INSTALL);
+        assert_eq!(answer.headers()["referrer-policy"], "no-referrer");
+        (browser.origin().to_owned(), answer.text().await.unwrap())
     })
     .await;
 
     assert!(connected);
-    assert_eq!(page.0, 200);
-    assert!(page.1.contains(INSTALL), "{}", page.1);
-    assert!(!page.1.contains(CODE));
+    assert!(page.contains(INSTALL), "{page}");
+    assert!(!page.contains(CODE));
     assert_eq!(
         AppStore::new(github.0.path()).app().unwrap(),
         Some(example_app())
@@ -280,8 +282,7 @@ async fn a_request_that_is_not_the_answer_to_the_form_changes_nothing() {
         let local = format!("localhost{port}");
         let named = browser.get(start).header(header::HOST, &local);
         assert_eq!(shown(named).await.0, 200);
-        assert_eq!(shown(browser.get(&right)).await.0, 200);
-        assert_eq!(shown(browser.get("/github-app/page.css")).await.0, 200);
+        assert_eq!(shown(browser.get(&right)).await.0, 303);
     })
     .await;
 

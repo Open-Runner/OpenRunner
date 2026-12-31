@@ -50,6 +50,26 @@ fn the_form_registers_a_private_app_that_may_manage_the_registrations() {
     assert_eq!(form.name, name);
 }
 
+/// GitHub keeps the address with the App and sends the browser there after
+/// each choice of repositories. The port of a tunnel or of the command is
+/// gone by then, so only an address with HTTPS may be kept.
+#[test]
+fn only_an_app_of_a_server_with_an_address_of_its_own_brings_the_owner_back() {
+    let pending = Pending::default();
+    let manifest = manifest_of(&pending.open("example-host", ORIGIN).unwrap());
+    assert_eq!(manifest["setup_url"], "https://runner.example.com/");
+    assert_eq!(manifest["setup_on_update"], true);
+
+    let local = pending.open("example-host", "http://127.0.0.1:8123/");
+    let address = pending.open_page("example-host", LOCAL).unwrap();
+    let page = pending.page(secret_of(&address)).unwrap();
+    for form in [local.unwrap(), page] {
+        let manifest = manifest_of(&form);
+        assert_eq!(manifest.get("setup_url"), None);
+        assert_eq!(manifest.get("setup_on_update"), None);
+    }
+}
+
 #[test]
 fn every_form_has_its_own_secret_and_its_own_name() {
     let pending = Pending::default();

@@ -206,6 +206,7 @@ JSON ile ayarlanan istemciler genellikle şu biçimi kullanır:
 | `change_settings`     | Evet                 | `config.toml` ayarlarını değiştirir                                                          |
 | `add_registration`    | Evet                 | Repository, organization veya enterprise ekler                                               |
 | `connect_github_app`  | Evet                 | Servisi kendisine ait bir [GitHub App](github-app.tr.md)'e bağlayan sayfanın adresini verir  |
+| `read_github_app`     | Evet                 | GitHub App için seçilen repoları hemen okur                                                  |
 | `remove_registration` | Evet                 | Kaydı ve `config.toml` içindeki kendi ayarlarını siler                                       |
 | `install_update`      | Evet                 | `get_status` tool'unun gösterdiği yeni sürümü yükler                                         |
 | `get_operation`       | Hayır                | Son kayıt ekleme, kayıt silme veya sürüm yükleme işleminin sonucunu gösterir                 |

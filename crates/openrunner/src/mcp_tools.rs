@@ -37,7 +37,7 @@ impl Tool {
 }
 
 /// Every tool, in the order a client gets them.
-pub(crate) const TOOLS: [Tool; 14] = [
+pub(crate) const TOOLS: [Tool; 15] = [
     Tool {
         name: "get_status",
         description: "Shows the service: its version, a newer version if one is known, whether it \
@@ -231,8 +231,19 @@ pub(crate) const TOOLS: [Tool; 14] = [
                       a browser that reaches the service under the same address as you do. Its \
                       page registers the App in the GitHub account of the owner, and GitHub \
                       sends the browser back to the service, which takes the App then: ask \
-                      get_operation for the result. The address is good for one hour, and a new \
-                      call ends the address before it.",
+                      get_operation for the result. The browser goes on to GitHub, where the \
+                      owner chooses the repositories of the App. The address is good for one \
+                      hour, and a new call ends the address before it.",
+        reads: false,
+        input: nothing,
+    },
+    Tool {
+        name: "read_github_app",
+        description: "Asks the service to read at once which repositories the owner chose for its \
+                      GitHub App, which it does every 5 minutes by itself while github_app_sync \
+                      is on. Call it after the owner changed the choice. get_status shows the \
+                      last read: without a failure and without a number of repositories the App \
+                      is installed nowhere, and the owner must open 'install' first.",
         reads: false,
         input: nothing,
     },
@@ -349,6 +360,10 @@ pub(crate) async fn carry_out(
         }
         "connect_github_app" => read(arguments)
             .and_then(|Nothing {}| Ok(json!({ "url": manager.start_connect_page(origin)? }))),
+        "read_github_app" => read(arguments).map(|Nothing {}| {
+            manager.read_app();
+            json!({ "reading": true })
+        }),
         "install_update" => read(arguments).and_then(|Nothing {}| started(&manager.update()?)),
         "get_operation" => read(arguments)
             .and_then(|Nothing {}| shown(json!({ "operation": manager.operation() }))),

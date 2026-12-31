@@ -11,19 +11,23 @@ Token ile eklediğiniz kayıtlar, App'in kayıtlarının yanında eskisi gibi ç
 3. **Sunucu kayıtları ekler**: Servis, App'in hangi repoları görebildiğini 5 dakikada bir okur. Bu sunucuda kaydı olmayan her repo için bir kayıt ekler.
 4. **Kullanma**: Böyle bir repoda `runs-on: [self-hosted, openrunner]` yazan job bu sunucuda çalışır.
 
-İlk okuma, servis başladıktan 20 saniye sonra yapılır. Yeni seçtiğiniz bir reponun kaydı en geç 5 dakika içinde eklenir.
+İlk okuma, servis başladıktan 20 saniye sonra yapılır. Siz App'i bağlarken servis 5 saniyede bir okur, bu yüzden kayıtlar repoları seçmenizden hemen sonra eklenir. Bu sık okuma en fazla 10 dakika sürer. Ondan sonra, yeni seçtiğiniz bir reponun kaydı en geç 5 dakika içinde eklenir.
 
 ## Sunucuyu Bağlama
 
 Sunucuyu bir kez bağlayın. Şu üç yoldan birini kullanın.
 
-- **Web arayüzü**: **Kayıtlar** sayfasını açın ve **GitHub'a bağlan** düğmesini seçin. App oluşturulunca GitHub tarayıcıyı sayfaya geri gönderir.
+- **Web arayüzü**: **Kayıtlar** sayfasını açın ve **GitHub'a bağlan** düğmesini seçin.
 - **Komut satırı**: Sunucuda [`openrunner app connect`](cli.tr.md#openrunner-app-connect) komutunu çalıştırın ve yazdırdığı adresi açın.
 - **MCP**: `connect_github_app` tool'u bir adres verir. Adresi, servise yapay zekâ istemcisiyle aynı adresten ulaşan bir tarayıcıda açın.
 
 Komutun ve tool'un verdiği adres bir saat geçerlidir ve bir kez kullanılır.
 
-App bağlanınca sunucu, repoları seçeceğiniz adresi gösterir. Seçimi sonradan GitHub'da değiştirebilirsiniz: **Settings**, **Applications**, **Installed GitHub Apps**, ardından App'in yanındaki **Configure**.
+GitHub sizden art arda iki şey ister: App'i oluşturmanızı ve repolarını seçmenizi. Sunucu, tarayıcıyı ilk sayfadan ikincisine kendisi götürür. Orada repoları seçin ve **Install** düğmesine basın. Siz bunu yapana kadar **Kayıtlar** sayfası ve [`openrunner status`](cli.tr.md#openrunner-status) bir adım kaldığını yazar ve o sayfanın adresini gösterir.
+
+Seçimi sonradan GitHub'da değiştirebilirsiniz: **Settings**, **Applications**, **Installed GitHub Apps**, ardından App'in yanındaki **Configure**.
+
+App'i web arayüzünde, `https` kullanan bir adresten bağladıysanız GitHub sizi her seçimden sonra **Kayıtlar** sayfasına geri getirir ve sunucu repoları hemen okur. Diğer durumlarda GitHub'da kalırsınız ve sunucu değişikliği kendisi bulur. MCP'nin `read_github_app` tool'u da hemen okunmasını ister.
 
 ## Sunucu Seçiminizle Ne Yapar
 

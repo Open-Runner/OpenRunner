@@ -7,7 +7,7 @@ use std::time::{Duration, SystemTime};
 use openrunner_protocol::github::Secret;
 use openrunner_protocol::timestamp::millisecond_utc;
 use serde::Serialize;
-use tokio::sync::oneshot;
+use tokio::sync::{Notify, oneshot};
 
 use crate::app_connect::{Created, Form, Pending};
 use crate::app_sync::{LastRead, Seen as AppRead};
@@ -21,11 +21,14 @@ use crate::history_reader::{
 use crate::list::{NONE, columns};
 use crate::listener::Host;
 use crate::live::{Link, Live, Seen};
-use crate::operation::{Addition, Operation, OperationError, Operations, Outcome, Removal};
+use crate::operation::{Addition, Operation, OperationError, Operations, Outcome, Removal, State};
 use crate::registrations::Registrations;
 use crate::restart::{RestartError, Restarter};
 use crate::serve::one_line;
 use crate::settings::{SettingsChange, SettingsError, SettingsStore, SettingsView};
+
+/// How often the end of a connection with a GitHub App is looked for.
+const CONNECT_CHECK: Duration = Duration::from_millis(100);
 
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct RegistrationStatus {
@@ -81,12 +84,16 @@ impl AppLink {
         match self {
             Self::None => None,
             Self::Connected {
-                slug, owner, read, ..
+                slug,
+                owner,
+                install,
+                read,
             } => Some(format!(
                 "The GitHub App {} of {} is connected.\n{}",
                 one_line(slug),
                 one_line(owner),
-                read.as_ref().map_or_default(read_text)
+                read.as_ref()
+                    .map_or_default(|read| read_text(read, install))
             )),
             Self::Broken { reason } => Some(format!(
                 "The GitHub App cannot be used: {}.\n",
@@ -96,8 +103,9 @@ impl AppLink {
     }
 }
 
-/// The line of the status about the last read of the repositories.
-fn read_text(read: &LastRead) -> String {
+/// The line of the status about the last read of the repositories, which the
+/// owner chooses at `install`.
+fn read_text(read: &LastRead, install: &str) -> String {
     let at = one_line(&read.at);
     match (&read.failure, read.repositories) {
         (Some(failure), _) => format!(
@@ -105,7 +113,7 @@ fn read_text(read: &LastRead) -> String {
             one_line(failure)
         ),
         (None, Some(count)) => format!("It may see {count} repositories, read at {at}.\n"),
-        (None, None) => String::new(),
+        (None, None) => format!("One step is left: choose its repositories at {install}\n"),
     }
 }
 
@@ -188,6 +196,8 @@ pub struct Manager {
     connecting: Pending,
     /// The last read of the repositories of the GitHub App.
     app_read: AppRead,
+    /// Tells the one that reads them to read at once.
+    app_asked: Rc<Notify>,
 }
 
 impl Manager {
@@ -214,7 +224,21 @@ impl Manager {
             operations,
             connecting: Pending::default(),
             app_read: AppRead::default(),
+            app_asked: Rc::default(),
         }
+    }
+
+    /// What tells the one that reads the repositories of the GitHub App to
+    /// read at once.
+    #[must_use]
+    pub fn app_asked(&self) -> Rc<Notify> {
+        Rc::clone(&self.app_asked)
+    }
+
+    /// Asks for a read of the repositories of the GitHub App. Requests that
+    /// come while one waits or runs lead to one more read together.
+    pub fn read_app(&self) {
+        self.app_asked.notify_one();
     }
 
     /// Where the one that reads the repositories of the GitHub App tells
@@ -328,6 +352,17 @@ impl Manager {
         let started = self.operations.connect(created.code)?;
         self.connecting.end();
         Ok(started)
+    }
+
+    /// Waits until the connection with the number `id` that
+    /// [`Self::finish_connect`] started has ended, and gives the App; none
+    /// when the server did not get it.
+    pub async fn connected(&self, id: u64) -> Option<ConnectedApp> {
+        let runs = |it: Operation| it.id == id && it.state == State::Running;
+        while self.operation().is_some_and(runs) {
+            tokio::time::sleep(CONNECT_CHECK).await;
+        }
+        self.operations.apps().app().ok().flatten()
     }
 
     fn github_app(&self) -> AppLink {

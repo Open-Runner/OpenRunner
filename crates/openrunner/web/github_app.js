@@ -1,6 +1,6 @@
 /** The GitHub App of the server: which one it has and how it gets one. */
 
-import { post, report } from "./api.js";
+import { get, post, report } from "./api.js";
 import { el } from "./dom.js";
 import { isRunning } from "./operation.js";
 import { dateTime, errorText, t } from "./texts.js";
@@ -13,6 +13,32 @@ export function answerOf(search) {
   const values = new URLSearchParams(search);
   const [code, state] = [values.get("code"), values.get("state")];
   return code && state ? { code, state } : null;
+}
+
+/**
+ * Whether GitHub sent the browser back with the query `search` after the
+ * owner chose the repositories. Anyone can write that query, so its values
+ * are never used: it only leads to a new read.
+ */
+export function hasChosen(search) {
+  return new URLSearchParams(search).has("installation_id");
+}
+
+/**
+ * The address that chooses the repositories of the App that the server now
+ * takes. Asks again after `wait()`, `tries` times at most, while the server
+ * works on it. Resolves to null when the server has no App then.
+ */
+export async function installAddress({ wait, tries, read = get }) {
+  for (let left = tries; left > 0; left -= 1) {
+    const { operation } = await read("/api/operation");
+    if (!isRunning(operation)) {
+      const { github_app: app } = await read("/api/status");
+      return app.state === "connected" ? app.install : null;
+    }
+    await wait();
+  }
+  return null;
 }
 
 /**
@@ -34,7 +60,8 @@ export function aboutApp(app, operation) {
 /**
  * What the reader is told about the last time the server read the
  * repositories of the App `app`: the text and its values, with the time as
- * the server gave it. Null while there was no read.
+ * the server gave it. A read without a failure and without a number found
+ * the App installed nowhere. Null while there was no read.
  */
 export function aboutRead(app) {
   const read = app.state === "connected" ? app.read : null;
@@ -43,6 +70,9 @@ export function aboutRead(app) {
   }
   if (read.failure) {
     return { about: "app.read_failed", values: { at: read.at, reason: read.failure } };
+  }
+  if (read.repositories === null) {
+    return { about: "app.nowhere", values: { at: read.at } };
   }
   return { about: "app.read", values: { at: read.at, count: read.repositories } };
 }

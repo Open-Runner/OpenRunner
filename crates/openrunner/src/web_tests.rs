@@ -3,6 +3,7 @@ use std::net::SocketAddr;
 use std::path::Path;
 use std::time::SystemTime;
 
+use reqwest::redirect::Policy;
 use reqwest::{Client, RequestBuilder};
 use tempfile::TempDir;
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
@@ -18,7 +19,8 @@ use crate::history::{History, Limits, Recorder, Verdict};
 use crate::job::{Canceller, Stop};
 use crate::listener::tests::hosting;
 use crate::live::{Link, Live};
-use crate::operation::tests::offline;
+use crate::operation::tests::{end, offline};
+use crate::operation::{Current, State};
 use crate::password::tests::Console;
 use crate::restart::{Restarter, StartCheck};
 use crate::settings::tests::store;
@@ -42,6 +44,7 @@ const REMOVE: &str = "/api/registrations/remove";
 const UPDATE: &str = "/api/update";
 const CONNECT: &str = "/api/github-app/connect";
 const CREATED: &str = "/api/github-app/created";
+const READ: &str = "/api/github-app/read";
 /// A code as GitHub gives one for a registered App.
 const CODE: &str = "0123456789abcdef0123456789abcdef01234567";
 const TOKEN: &str = "registration-value-for-tests";
@@ -68,6 +71,8 @@ struct Server {
     requested: watch::Receiver<bool>,
     terminal: Rc<RefCell<Console>>,
     updates: Rc<Updates>,
+    /// The operation that nobody carries out.
+    current: Current,
     /// The directory of the process.
     root: TempDir,
 }
@@ -99,10 +104,13 @@ impl Server {
         let store = Rc::new(store(&root.path().join(CONFIG), config));
         let updates = updates(root.path(), Rc::clone(&store), Client::new());
         // Nobody carries the operations out, so a started one goes on.
-        let (operations, _worker) = offline(root.path(), Rc::clone(&store), Rc::clone(&updates));
+        let (operations, worker) = offline(root.path(), Rc::clone(&store), Rc::clone(&updates));
+        // The way to GitHub is looked at, not taken.
+        let client = Client::builder().no_proxy().redirect(Policy::none());
         let server = Self {
             address: listener.local_addr().unwrap(),
-            client: Client::builder().no_proxy().build().unwrap(),
+            client: client.build().unwrap(),
+            current: worker.current(),
             history: jobs.history.clone(),
             live: Rc::clone(&jobs.live),
             requested,
@@ -625,7 +633,11 @@ async fn only_the_admin_connects_a_github_app_and_only_with_the_answer_to_its_fo
     Server::run(async |server| {
         let pair = server.cookie().await;
         let answer = |state: &str| json!({ "code": CODE, "state": state });
-        for (path, body) in [(CONNECT, json!({})), (CREATED, answer("x"))] {
+        for (path, body) in [
+            (CONNECT, json!({})),
+            (CREATED, answer("x")),
+            (READ, json!({})),
+        ] {
             let refused = refusal(server.ask(path, &body)).await;
             assert_eq!(refused, refused_with(401, "signed_out"), "{path}");
             assert_eq!(server.get(path, &pair).await.0, 405, "{path}");
@@ -634,6 +646,7 @@ async fn only_the_admin_connects_a_github_app_and_only_with_the_answer_to_its_fo
         assert_eq!(status["github_app"], json!({ "state": "none" }));
 
         let ask = |path: &str, body: &Value| server.ask(path, body).header(header::COOKIE, &pair);
+        assert_eq!(send(ask(READ, &json!({}))).await.0, 200);
         let form = async || {
             let (status, _, form) = send(ask(CONNECT, &json!({}))).await;
             assert_eq!(status, 200);
