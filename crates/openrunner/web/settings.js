@@ -3,6 +3,7 @@
 import { get, put, repeat, report } from "./api.js";
 import { ask } from "./ask.js";
 import { el, loading, replaceAddress, show } from "./dom.js";
+import { HERE, isFleet, placeOfKey, places } from "./servers.js";
 import { errorText, settingName, t } from "./texts.js";
 
 const WAIT = 3000;
@@ -88,13 +89,16 @@ const SWITCHES = [
 
 /**
  * The part of `view` that one form changes: the values of `registration`, or
- * without a name the settings of the server.
+ * without a name the settings of the server. `place` is the server.
  */
-export function partOf(view, registration) {
+export function partOf(view, registration, place = HERE) {
   const mode = view.settings.find(({ key }) => key === "execution_mode");
+  // Its programs start on the member, so only the member itself changes them.
+  const locked = place.isHere ? [] : ["extra_env"];
+  const own = [...new Set([...view.registrations_locked, ...locked])];
   const modes = view.modes ?? mode?.kind.choice ?? [];
   return registration
-    ? { ...view, modes, settings: [], registrations: view.registrations.filter(({ name }) => name === registration) }
+    ? { ...view, modes, settings: [], registrations_locked: own, registrations: view.registrations.filter(({ name }) => name === registration) }
     : { ...view, modes, registrations: [] };
 }
 
@@ -154,11 +158,14 @@ export function stateFor(view, kept) {
   return kept && kept.view.revision !== view.revision ? kept.view : view;
 }
 
-/** The questions before a change that can close this page to the reader. */
-export function risksOf({ settings }) {
+/**
+ * The questions before a change that can close this page to the reader. The
+ * page of another server stays open.
+ */
+export function risksOf({ settings }, place = HERE) {
   return [
-    "web_url" in settings && "settings.ask.web_url",
-    settings.web_listen === "" && "settings.ask.web_listen",
+    place.isHere && "web_url" in settings && "settings.ask.web_url",
+    place.isHere && settings.web_listen === "" && "settings.ask.web_listen",
   ].filter(Boolean);
 }
 
@@ -399,7 +406,7 @@ class Form {
   #restart() {
     const waiting = this.#view.needs_restart;
     const text = () => t("settings.restart", { names: waiting.map(settingName).join(", ") });
-    const link = () => el("a", { href: "#/system" }, t("restart.title"));
+    const link = () => el("a", { href: this.#page.place.href("/system") }, t("restart.title"));
     return waiting.length > 0 && el("p", { class: "notice" }, text(), " ", link());
   }
 
@@ -414,7 +421,7 @@ class Form {
     const part = el("section", {}, el("h2", {}, name), ...rows);
     const click = () => {
       this.#choose(group);
-      replaceAddress(`#/settings?${new URLSearchParams({ group })}`);
+      replaceAddress(this.#page.place.href(`/settings?${new URLSearchParams({ group })}`));
     };
     const button = el("button", { type: "button", class: "chip", on: { click } }, name);
     this.#groups.set(group, { part, button });
@@ -437,7 +444,15 @@ class Form {
       return fieldRow(id, field, made);
     });
     this.#registrations.set(registration.name, controls);
-    return el("div", {}, ...rows, lockNote(this.#view.registrations_locked.length > 0));
+    return el("div", {}, ...rows, ...this.#lockNotes());
+  }
+
+  /** Why some of the values of a registration cannot be changed. */
+  #lockNotes() {
+    const isFar = !this.#page.place.isHere;
+    const byVariable = this.#view.registrations_locked.some((key) => !isFar || key !== "extra_env");
+    const far = isFar && el("p", { class: "muted" }, t("settings.only_there"));
+    return [lockNote(byVariable), far];
   }
 
   #values() {
@@ -456,13 +471,13 @@ class Form {
       this.#done.textContent = t("settings.same");
       return;
     }
-    const risks = risksOf(change).map((key) => t(key));
+    const risks = risksOf(change, this.#page.place).map((key) => t(key));
     if (risks.length > 0 && !(await ask(risks.join(" "), t("settings.save"), this.#page.signal))) {
       return;
     }
     this.#button.disabled = true;
     try {
-      const saved = await put("/api/settings", change);
+      const saved = await put(this.#page.place.api("/settings"), change);
       this.#page.show(saved).saved();
     } catch (error) {
       this.#fail(error, change);
@@ -525,21 +540,22 @@ class Form {
  * group `group` and the setting `key`. `unsaved` gives what is typed and not
  * saved, or null.
  */
-export function settingsForm(signal, { registration, group, key }, kept = null) {
+export function settingsForm(signal, { registration, group, key, place }, kept = null) {
   const element = el("div", {}, loading(t("loading")));
   let form = null;
   const page = {
     signal,
     group,
+    place,
     show(view) {
-      form = new Form(partOf(view, registration), page);
+      form = new Form(partOf(view, registration, place), page);
       show(element, form.element);
       return form;
     },
     /** Shows the state of the server; only what was typed in `typed` stays. */
     load(typed = null) {
       repeat(signal, WAIT, async () => {
-        const next = page.show(stateFor(await get("/api/settings", signal), typed));
+        const next = page.show(stateFor(await get(place.api("/settings"), signal), typed));
         if (typed) {
           next.fill(typed.values);
         } else if (key) {
@@ -553,10 +569,26 @@ export function settingsForm(signal, { registration, group, key }, kept = null) 
   return { element, unsaved: () => (form ? form.unsaved() : kept) };
 }
 
-/** Shows the settings of the server that `query` asks for; see `settingsForm`. */
-export function settingsView(root, signal, query, kept = null) {
+/** The choice of the server whose settings are shown. */
+function placeChoice(place) {
+  const change = () => {
+    location.hash = placeOfKey(select.value).href("/settings");
+  };
+  const options = places().map(({ key, name, isConnected }) =>
+    el("option", { value: key, selected: key === place.key, disabled: !isConnected }, name),
+  );
+  const select = el("select", { id: "settings-place", "aria-label": t("servers.one"), on: { change } }, ...options);
+  return isFleet() && select;
+}
+
+/**
+ * Shows the settings of the server `place` that `query` asks for; see
+ * `settingsForm`.
+ */
+export function settingsView(root, signal, { place, query }, kept = null) {
   const asked = Object.fromEntries(new URLSearchParams(query));
-  const form = settingsForm(signal, { group: asked.group, key: asked.key }, kept);
-  show(root, el("h1", {}, t("menu.settings")), form.element);
+  const form = settingsForm(signal, { group: asked.group, key: asked.key, place }, kept);
+  const title = el("header", { class: "page-head" }, el("h1", {}, t("menu.settings")), placeChoice(place));
+  show(root, title, form.element);
   return form.unsaved;
 }

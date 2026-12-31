@@ -15,6 +15,7 @@ import {
   textFor,
   tokenControls,
 } from "./registrations.js";
+import { isFleet, serverName } from "./servers.js";
 import { settingsForm } from "./settings.js";
 import { details, known } from "./steps.js";
 import { t } from "./texts.js";
@@ -43,7 +44,7 @@ function removalToken(server, controls) {
 }
 
 /** Asks for the token and removes the registration; `signal` ends it. */
-export function askToRemove({ name, busy, server_type: server }, signal, started) {
+export function askToRemove({ name, busy, server_type: server }, place, signal, started) {
   const failure = failureLine();
   const local = control(el("input", { type: "checkbox", id: "remove-local" }));
   const controls = new Map(tokenControls("remove", "token.removal"));
@@ -59,7 +60,7 @@ export function askToRemove({ name, busy, server_type: server }, signal, started
     const values = local.read() ? new Map() : readAll(controls);
     const body = { registration: name, local: local.read(), ...requestOf(values) };
     try {
-      const { operation } = await post("/api/registrations/remove", body);
+      const { operation } = await post(place.api("/registrations/remove"), body);
       dialog.close();
       started(operation);
     } catch (error) {
@@ -94,9 +95,10 @@ export function askToRemove({ name, busy, server_type: server }, signal, started
   dialog.showModal();
 }
 
-function head(registration) {
+function head(registration, place) {
+  const server = serverName(place);
   const [title, name] = registrationName(registration);
-  const place = placeOf(registration.url);
+  const address = placeOf(registration.url);
   const { link, busy, failure, job } = registration;
   const does = doing(registration);
   return [
@@ -108,28 +110,30 @@ function head(registration) {
         class: `dot dot-${busy && link === "connected" ? "busy" : link}`,
         "aria-hidden": "true",
       }),
-      job ? el("a", { href: `#/jobs/${job}` }, does) : el("span", {}, does),
+      job ? el("a", { href: place.href(`/jobs/${job}`) }, does) : el("span", {}, does),
       name,
-      place?.href && el("a", { href: place.href, rel: "noreferrer" }, t("registration.open")),
+      server,
+      address?.href && el("a", { href: address.href, rel: "noreferrer" }, t("registration.open")),
     ),
     failure && el("p", { class: hasProblem(registration) ? "failure" : "notice" }, failure),
   ];
 }
 
-/** The last jobs of the registration `name` in `root`. */
-function showJobs(root, name, signal) {
+/** The last jobs of the registration `name` of the server `place` in `root`. */
+function showJobs(root, name, place, signal) {
   const query = new URLSearchParams({ registration: name });
+  const all = new URLSearchParams([...(isFleet() ? [["server", place.key]] : []), ...query]);
   // The filter reads the record of each job, so it is asked for less often.
   repeat(signal, 10000, async () => {
-    const page = await get(`/api/jobs?${query}`, signal);
-    const jobs = page.jobs.slice(0, RECENT);
+    const page = await get(place.api(`/jobs?${query}`), signal);
+    const jobs = page.jobs.slice(0, RECENT).map((job) => ({ ...job, place }));
     const draw = (steps) =>
       refresh(
         root,
         el("h2", {}, t("status.recent")),
         jobList(jobs, steps),
         page.total > jobs.length &&
-          el("a", { class: "more", href: `#/jobs?${query}` }, t("registration.all_jobs")),
+          el("a", { class: "more", href: `#/jobs?${all}` }, t("registration.all_jobs")),
       );
     draw(known(jobs));
     draw(await details(jobs, signal));
@@ -137,14 +141,14 @@ function showJobs(root, name, signal) {
 }
 
 /**
- * Shows the registration `name` with what was typed in its settings before,
+ * Shows the registration `name` of the server `place` with what was typed in its settings before,
  * `kept`. Returns the function that gives what is typed and not saved.
  */
-export function registrationView(root, signal, name, kept = null) {
+export function registrationView(root, signal, { name, place }, kept = null) {
   const result = el("p", { class: "result", role: "status", hidden: true });
   const info = el("div", {});
   const jobs = el("section", {});
-  const settings = settingsForm(signal, { registration: name }, kept);
+  const settings = settingsForm(signal, { registration: name, place }, kept);
   const back = el("a", { class: "back", href: "#/registrations" }, t("menu.registrations"));
   let operation = null;
   let registration = null;
@@ -153,7 +157,7 @@ export function registrationView(root, signal, name, kept = null) {
     {
       type: "button",
       class: "button danger",
-      on: { click: () => askToRemove(registration, signal, update) },
+      on: { click: () => askToRemove(registration, place, signal, update) },
     },
     t("registration.remove"),
   );
@@ -167,8 +171,8 @@ export function registrationView(root, signal, name, kept = null) {
   nameTab(name);
   repeat(signal, WAIT, async () => {
     const [status, answer] = await Promise.all([
-      get("/api/status", signal),
-      get("/api/operation", signal),
+      get(place.api("/status"), signal),
+      get(place.api("/operation"), signal),
     ]);
     update(latest(operation, answer.operation));
     registration = status.registrations.find((one) => one.name === name);
@@ -177,11 +181,11 @@ export function registrationView(root, signal, name, kept = null) {
       show(root, back, el("h1", {}, name), result, text);
       return isRunning(operation);
     }
-    refresh(info, ...head(registration));
+    refresh(info, ...head(registration, place));
     if (!root.contains(top)) {
       const own = el("section", {}, el("h2", {}, t("registration.settings")), settings.element);
       show(root, back, top, result, jobs, own);
-      showJobs(jobs, name, signal);
+      showJobs(jobs, name, place, signal);
     }
     return true;
   });

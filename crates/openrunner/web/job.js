@@ -6,6 +6,7 @@ import { build, el, icon, nameTab, refresh, show } from "./dom.js";
 import { facts, repositoryName } from "./jobs.js";
 import { showLog } from "./log.js";
 import { markdown } from "./markdown.js";
+import { isFleet } from "./servers.js";
 import { stateIcon, stateOf, stepLine, stepState, took } from "./steps.js";
 import { dateTime, errorText, SERVERS, t } from "./texts.js";
 
@@ -67,7 +68,7 @@ class StepRow {
   #body = el("div", { class: "step-body", hidden: true });
 
   constructor(job, id, page) {
-    this.#address = (kind) => `/api/jobs/${job}/${kind}/${encodeURIComponent(id)}`;
+    this.#address = (kind) => `${job}/${kind}/${encodeURIComponent(id)}`;
     this.#page = page;
     const click = () => {
       this.#chosen = true;
@@ -162,22 +163,23 @@ class StepRow {
   }
 }
 
-function about(job) {
+function about(job, place) {
   const record = job.record;
   const run = [record.workflow, record.run_number && `#${record.run_number}`];
-  const registration = `#/registrations/${encodeURIComponent(record.registration)}`;
+  const registration = place.href(`/registrations/${encodeURIComponent(record.registration)}`);
   return facts([
     ["job.workflow", run.filter(Boolean).join(" ")],
     ["job.attempt", record.run_attempt === "1" ? null : record.run_attempt],
     ["job.ref", record.ref.replace(/^refs\/(heads|tags)\//, "")],
     ["job.commit", record.sha.slice(0, 7)],
     ["job.event", record.event],
+    ["servers.one", isFleet() && place.name],
     ["job.registration", el("a", { href: registration }, record.registration)],
     ["job.started", dateTime(record.started_at)],
   ]);
 }
 
-function head(job) {
+function head(job, place) {
   const state = stateOf(job);
   if (!job.record) {
     return [
@@ -194,7 +196,7 @@ function head(job) {
       el("span", {}, job.record.name),
       el("span", { class: "job-took" }, took(job.record, job.running)),
     ),
-    about(job),
+    about(job, place),
   ];
 }
 
@@ -220,15 +222,15 @@ function runLink({ record }) {
   );
 }
 
-/** Cancels the job `id`; it is there while the job runs. */
+/** Cancels the job at `path`; it is there while the job runs. */
 class Cancel {
   #address;
   #signal;
   #button = el("button", { type: "button", class: "button danger", on: { click: () => this.#ask() } });
   #failure = el("p", { class: "failure", role: "alert", hidden: true });
 
-  constructor(id, signal) {
-    this.#address = `/api/jobs/${id}/cancel`;
+  constructor(path, signal) {
+    this.#address = `${path}/cancel`;
     this.#signal = signal;
     this.#asked(false);
     this.element = el("div", { class: "cancel", hidden: true }, this.#button, this.#failure);
@@ -260,10 +262,10 @@ class Cancel {
   }
 }
 
-/** The job `id`; null when the history does not have it. */
-async function read(id, signal) {
+/** The job at `path`; null when the history does not have it. */
+async function read(path, signal) {
   try {
-    return await get(`/api/jobs/${id}`, signal);
+    return await get(path, signal);
   } catch (error) {
     if (error.code === "not_found") {
       return null;
@@ -275,17 +277,20 @@ async function read(id, signal) {
 /** The rows of the steps of one job in `list`. */
 class Steps {
   #list;
+  #path;
   #rows = new Map();
   #signal;
 
-  constructor(list, signal) {
+  /** `path` is the one of the job. */
+  constructor(list, path, signal) {
     this.#list = list;
+    this.#path = path;
     this.#signal = signal;
   }
 
   update(job) {
     for (const [index, step] of (job.record?.steps ?? []).entries()) {
-      const row = this.#row(job.id, step.id);
+      const row = this.#row(step.id);
       // Only a step that is new or has moved, since a move takes the focus.
       const there = this.#list.children[index] ?? null;
       if (there !== row.element) {
@@ -300,18 +305,20 @@ class Steps {
     this.#rows.get(id)?.reveal();
   }
 
-  #row(job, step) {
+  #row(step) {
     if (!this.#rows.has(step)) {
-      this.#rows.set(step, new StepRow(job, step, this.#signal));
+      this.#rows.set(step, new StepRow(this.#path, step, this.#signal));
     }
     return this.#rows.get(step);
   }
 }
 
-export function jobView(root, signal, id) {
+/** Shows the job `id` of the server `place`. */
+export function jobView(root, signal, id, place) {
+  const path = place.api(`/jobs/${id}`);
   const info = el("div", { class: "job-info" });
   // Beside the information, which is drawn again while the job runs.
-  const cancel = new Cancel(id, signal);
+  const cancel = new Cancel(path, signal);
   const run = el("div", {});
   const errors = el("div", {});
   const top = el(
@@ -340,9 +347,9 @@ export function jobView(root, signal, id) {
     el("h2", {}, t("job.steps")),
     el("label", {}, times, t("log.times")),
   );
-  const steps = new Steps(list, signal);
+  const steps = new Steps(list, path, signal);
   repeat(signal, WAIT, async () => {
-    const job = await read(id, signal);
+    const job = await read(path, signal);
     if (job === null) {
       show(root, el("h1", {}, t("menu.jobs")), el("p", { class: "empty" }, t("job.missing")));
       return false;
@@ -350,12 +357,12 @@ export function jobView(root, signal, id) {
     if (!root.contains(top)) {
       show(root, top, line, errors, bar, list);
     }
-    refresh(info, ...head(job));
+    refresh(info, ...head(job, place));
     refresh(run, runLink(job));
     refresh(errors, errorsOf(job));
     line.hidden = !job.record?.steps.length;
     if (!line.hidden) {
-      refresh(line, stepLine(job, (step) => `#/jobs/${id}/${step.id}`));
+      refresh(line, stepLine(job, (step) => place.href(`/jobs/${id}/${step.id}`)));
     }
     nameTab(job.record?.name || job.id);
     cancel.update(job);

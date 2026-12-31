@@ -3,6 +3,8 @@
 import { get, report } from "./api.js";
 import { el, icon } from "./dom.js";
 import { placeOf } from "./jobs.js";
+import { together } from "./registrations.js";
+import { HERE, places } from "./servers.js";
 import { groupOf, SETTINGS } from "./settings.js";
 import { settingName, t } from "./texts.js";
 
@@ -14,15 +16,41 @@ function plain(text) {
   return text.toLocaleLowerCase("en").replaceAll("ı", "i").replaceAll("i̇", "i");
 }
 
+/** The registrations of one address, which can be on more than one server. */
+function registrationEntry(group) {
+  const [{ name, url, place = HERE }] = group;
+  const text = placeOf(url)?.text ?? name;
+  const query = new URLSearchParams({ q: text });
+  return {
+    kind: "registration",
+    text,
+    also: group.map((one) => one.name).join(" "),
+    href:
+      group.length > 1
+        ? `#/registrations?${query}`
+        : place.href(`/registrations/${encodeURIComponent(name)}`),
+  };
+}
+
+/** The registrations of every server that answers. */
+async function allRegistrations(signal) {
+  const asked = places().filter(({ isConnected }) => isConnected);
+  const answers = await Promise.allSettled(
+    asked.map(async (place) => {
+      const { registrations } = await get(place.api("/status"), signal);
+      return registrations.map((one) => ({ ...one, place }));
+    }),
+  );
+  if (answers[0].status === "rejected") {
+    throw answers[0].reason;
+  }
+  return answers.flatMap(({ value }) => value ?? []);
+}
+
 /** What `status` and `choices` have, as entries that the reader can look for. */
 export function entriesOf(status, choices) {
   return [
-    ...status.registrations.map(({ name, url }) => ({
-      kind: "registration",
-      text: placeOf(url)?.text ?? name,
-      also: name,
-      href: `#/registrations/${encodeURIComponent(name)}`,
-    })),
+    ...together(status.registrations).map(registrationEntry),
     ...choices.repositories.map((repository) => ({
       kind: "jobs",
       text: repository,
@@ -112,11 +140,11 @@ export function searchField(signal) {
   };
   const load = async () => {
     try {
-      const [status, choices] = await Promise.all([
-        get("/api/status", signal),
+      const [registrations, choices] = await Promise.all([
+        allRegistrations(signal),
         get("/api/job-choices", signal),
       ]);
-      entries = entriesOf(status, choices);
+      entries = entriesOf({ registrations }, choices);
       if (input.value) {
         draw();
       }

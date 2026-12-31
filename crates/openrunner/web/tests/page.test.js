@@ -17,12 +17,14 @@ import { LineReader, Outline, styled } from "../log_lines.js";
 import { markdown } from "../markdown.js";
 import { reasonOf, sorted } from "../now.js";
 import { latest, told } from "../operation.js";
-import { askedFrom, chosenOf, requestOf, textFor } from "../registrations.js";
+import { canUpdate } from "../fleet.js";
+import { askedFrom, chosenOf, requestOf, textFor, together } from "../registrations.js";
 import { entriesOf, matches } from "../search.js";
-import { aboutAll, askedFor, ordered, placeOf, queryOf } from "../jobs.js";
+import { addressOf, isFleet, keepServers, Place, placeOfKey, places } from "../servers.js";
+import { aboutAll, askedFor, merged, ordered, placeOf, queryOf } from "../jobs.js";
 import { changeOf, grouped, groupOf, partOf, refusedValue, risksOf, SETTINGS, stateFor } from "../settings.js";
 import { focusOf, windowOf } from "../steps.js";
-import { aboutUpdate } from "../system.js";
+import { aboutUpdate, accountsOf, ruleOf, ruleValue } from "../system.js";
 import { tailReader } from "../tail.js";
 import { TEXTS, ago, clock, elapsed } from "../texts.js";
 
@@ -568,9 +570,9 @@ test("only connected registrations are told to be connected", () => {
 // The address is shared and typed by hand, and the server refuses a state
 // that it does not know.
 test("the filter of the jobs is in the address and a wrong part of it is left out", () => {
-  const asked = { page: 2, state: "failure", repository: "octo-org/api", registration: "a & b" };
+  const asked = { page: 2, server: "here", state: "failure", repository: "octo-org/api", registration: "a & b" };
   assert.deepEqual(askedFor(queryOf(asked)), asked);
-  const none = { page: 1, state: "", repository: "", registration: "" };
+  const none = { page: 1, server: "", state: "", repository: "", registration: "" };
   assert.equal(queryOf(none), "");
   for (const wrong of [undefined, "page=0&state=broken", "page=x&state=", "page=-1", "page=1.5"]) {
     assert.deepEqual(askedFor(wrong), none, wrong);
@@ -1097,6 +1099,97 @@ test("the search finds registrations, repositories and settings", () => {
   }
 });
 
+/** The members of the center in the tests. */
+const FAR = new Place("m 1");
+const MEMBERS = {
+  name: "center",
+  servers: [
+    { id: "m 1", name: "build-1", connected: true, rule: { kind: "all" } },
+    { id: "m2", name: "build-2", connected: false, rule: { kind: "private" } },
+  ],
+};
+
+test("an address names one server and the others stay as they were", () => {
+  for (const hash of ["#/jobs/7", "#/registrations/a%2Fb?x=1", "", "#/servers", "#/at/m2/unknown/7"]) {
+    assert.ok(addressOf(hash).place.isHere, hash);
+  }
+  assert.equal(addressOf("#/registrations/a%2Fb?x=1").name, "a/b");
+  const { place, section, name, query } = addressOf(`${FAR.href("/jobs/7")}?a=b`);
+  assert.deepEqual([place.id, section, name, query], ["m 1", "jobs", "7", "a=b"]);
+  // A wrong address must not break the page.
+  assert.equal(addressOf("#/at/%/jobs/%").place.isHere, true);
+  assert.equal(FAR.api("/jobs/7"), "/api/servers/m%201/jobs/7");
+  assert.equal(new Place().api("/jobs/7"), "/api/jobs/7");
+});
+
+test("the servers of a center are told apart by their names", () => {
+  assert.equal(isFleet(), false);
+  try {
+    assert.equal(keepServers(MEMBERS), true);
+    // Only other members or names draw the page again.
+    const later = structuredClone(MEMBERS);
+    later.servers[1].connected = true;
+    assert.equal(keepServers(later), false);
+    assert.deepEqual(places().map(({ name }) => name), ["center", "build-1", "build-2"]);
+    assert.equal(placeOfKey("here").isHere, true);
+    assert.equal(placeOfKey("m2").isConnected, true);
+    assert.equal(placeOfKey("gone"), null);
+  } finally {
+    keepServers({ name: "", servers: [] });
+  }
+});
+
+test("the jobs of all servers are in one list, the running ones first", () => {
+  const at = (id, finished_at, running = false) => ({ id, running, record: { finished_at } });
+  const parts = [
+    ["one", { jobs: [at("r1", null, true), at("a", "2026-01-02T03:00:00.000Z")] }],
+    ["two", { jobs: [at("r2", null, true), at("b", "2026-01-02T04:00:00.000Z")] }],
+  ];
+  const all = merged(parts);
+  assert.deepEqual(all.slice(2).map(({ id, place }) => [id, place]), [["b", "two"], ["a", "one"]]);
+  assert.ok(all.slice(0, 2).every(({ running }) => running));
+});
+
+test("a repository on two servers is one row and one result", () => {
+  const [api, ...rest] = REGISTRATIONS;
+  const far = { ...api, name: "build-1-api", url: `${api.url.toUpperCase()}/`, place: FAR };
+  const groups = together([api, ...rest, far]);
+  assert.deepEqual(groups.map((group) => group.map(({ name }) => name)), [
+    ["srv-api", "build-1-api"],
+    ["srv-ızgara"],
+    ["srv-web"],
+  ]);
+  assert.equal(together([{ name: "x", url: null }, { name: "y", url: null }]).length, 2);
+  globalThis.document = { documentElement: { lang: "en" } };
+  try {
+    const entries = entriesOf({ registrations: [api, far] }, { repositories: [] });
+    const [found] = matches(entries, "build-1-api");
+    assert.equal(found.href, "#/registrations?q=octo-org%2Fapi");
+    const [alone] = matches(entriesOf({ registrations: [far] }, { repositories: [] }), "build-1");
+    assert.equal(alone.href, "#/at/m%201/registrations/build-1-api");
+  } finally {
+    delete globalThis.document;
+  }
+});
+
+test("a rule is chosen from what the servers have and nothing is typed", () => {
+  for (const rule of [{ kind: "all" }, { kind: "private" }, { kind: "account", account: "octo-org" }]) {
+    assert.deepEqual(ruleOf(ruleValue(rule)), rule);
+  }
+  const rule = { kind: "account", account: "an-owner" };
+  assert.deepEqual(accountsOf(REGISTRATIONS, rule), ["an-owner", "octo-org"]);
+  assert.deepEqual(accountsOf([{ url: null }, { url: "https://github.com/octo-org" }], { kind: "all" }), []);
+});
+
+test("only a server that can install a newer version is updated with the others", () => {
+  const status = { new_version: "2.0.0", can_update: true, restarting: false };
+  assert.equal(canUpdate({ status, operation: null }), true);
+  for (const more of [{ new_version: null }, { can_update: false }, { restarting: true }]) {
+    assert.equal(canUpdate({ status: { ...status, ...more }, operation: null }), false);
+  }
+  assert.equal(canUpdate({ status, operation: { state: "running" } }), false);
+});
+
 test("the list of registrations is limited by a group and a text", () => {
   const names = (query) => chosenOf(REGISTRATIONS, askedFrom(query)).map(({ name }) => name);
   assert.deepEqual(names(""), ["srv-web", "srv-api", "srv-ızgara"]);
@@ -1108,13 +1201,20 @@ test("the list of registrations is limited by a group and a text", () => {
 
 test("a form changes the server or one registration only", () => {
   const mode = { key: "execution_mode", kind: { choice: ["auto", "host"] }, value: "auto" };
-  const view = { revision: "r", settings: [mode], registrations: [{ name: "a" }, { name: "b" }] };
+  const registrations = [{ name: "a" }, { name: "b" }];
+  const view = { revision: "r", settings: [mode], registrations_locked: ["cpus"], registrations };
   const server = partOf(view);
   assert.deepEqual([server.settings, server.registrations], [[mode], []]);
   const one = partOf(view, "b");
   assert.deepEqual([one.settings, one.registrations, one.modes], [[], [{ name: "b" }], ["auto", "host"]]);
   // What was typed before is a part already.
   assert.deepEqual(partOf(one, "b"), one);
+  // Only a server itself may change what its jobs start.
+  assert.deepEqual(one.registrations_locked, ["cpus"]);
+  assert.deepEqual(partOf(view, "b", FAR).registrations_locked, ["cpus", "extra_env"]);
+  // The page of another server stays open whatever its own page does.
+  const closing = { settings: { web_url: "", web_listen: "" } };
+  assert.deepEqual([risksOf(closing).length, risksOf(closing, FAR)], [2, []]);
 });
 
 test("each setting has a name in both languages and a group", () => {

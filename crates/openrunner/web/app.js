@@ -3,6 +3,7 @@
 import { get, post } from "./api.js";
 import { ask } from "./ask.js";
 import { el, icon, loading, nameTab, nextTheme, show } from "./dom.js";
+import { fleetView } from "./fleet.js";
 import { answerOf, giveAnswer, hasChosen, installAddress } from "./github_app.js";
 import { jobView } from "./job.js";
 import { jobsView } from "./jobs.js";
@@ -10,6 +11,7 @@ import { nowView } from "./now.js";
 import { registrationView } from "./registration.js";
 import { additionView, registrationsView } from "./registrations.js";
 import { searchField } from "./search.js";
+import { addressOf, followServers, isFleet, keepServers } from "./servers.js";
 import { settingsView } from "./settings.js";
 import { systemView } from "./system.js";
 import { errorText, language, t, TEXTS } from "./texts.js";
@@ -19,8 +21,10 @@ const MENU = [
   ["#/jobs", "menu.jobs"],
   ["#/registrations", "menu.registrations"],
   ["#/settings", "menu.settings"],
-  ["#/system", "menu.system"],
 ];
+
+/** The last entry: this server, or all of them. */
+const lastEntry = () => (isFleet() ? ["#/servers", "menu.servers"] : ["#/system", "menu.system"]);
 
 /** The entries of the menu for pages that it does not name. */
 const PARENTS = { add: "registrations" };
@@ -208,33 +212,26 @@ async function signOut() {
 
 const VIEWS = {
   "": ({ main }) => nowView(main, view.signal),
-  jobs: ({ main, name, query }) =>
+  jobs: ({ main, name, place, query }) =>
     name
-      ? jobView(main, view.signal, encodeURIComponent(name))
+      ? jobView(main, view.signal, encodeURIComponent(name), place)
       : jobsView(main, view.signal, query),
-  registrations: ({ main, name, query, kept }) =>
+  registrations: ({ main, name, place, query, kept }) =>
     name
-      ? registrationView(main, view.signal, name, kept)
+      ? registrationView(main, view.signal, { name, place }, kept)
       : registrationsView(main, view.signal, query),
-  add: ({ main, kept }) => additionView(main, view.signal, kept),
-  settings: ({ main, query, kept }) => settingsView(main, view.signal, query, kept),
-  system: ({ main }) => systemView(main, view.signal),
+  add: ({ main, place, kept }) => additionView(main, view.signal, place, kept),
+  settings: ({ main, place, query, kept }) => settingsView(main, view.signal, { place, query }, kept),
+  servers: ({ main }) => fleetView(main, view.signal),
+  system: ({ main, place }) => systemView(main, view.signal, place),
 };
-
-/** The name in a part of an address; none when it cannot be read. */
-function decoded(part = "") {
-  try {
-    return decodeURIComponent(part);
-  } catch {
-    return "";
-  }
-}
 
 /** The menu entry of the section `section`, marked as the one that is open. */
 function mark(links, section) {
   let current = null;
+  const parent = section === "system" && isFleet() ? "servers" : PARENTS[section];
   for (const link of links) {
-    if (link.getAttribute("href") === `#/${PARENTS[section] ?? section}`) {
+    if (link.getAttribute("href") === `#/${parent ?? section}`) {
       link.setAttribute("aria-current", "page");
       current = link;
     } else {
@@ -254,8 +251,7 @@ function route(main, links, kept) {
   unsaved = () => null;
   lasting = null;
   say(null);
-  const [path, query] = location.hash.replace(/^#?\/?/, "").split("?");
-  const [section, part] = path.split("/");
+  const { path, query, section, name, place } = addressOf(location.hash);
   const isKnown = Object.hasOwn(VIEWS, section);
   const title = mark(links, section)?.textContent ?? t("error.not_found");
   nameTab(title);
@@ -264,10 +260,10 @@ function route(main, links, kept) {
     return;
   }
   // The name of a page about one thing is not known yet.
-  main.replaceChildren(...(part ? [] : [el("h1", {}, title)]), loading(t("loading")));
+  main.replaceChildren(...(name ? [] : [el("h1", {}, title)]), loading(t("loading")));
   const own = path === unsavedPath ? kept : null;
   unsavedPath = path;
-  const typed = VIEWS[section]({ main, name: decoded(part), query, kept: own });
+  const typed = VIEWS[section]({ main, name, place, query, kept: own });
   unsaved = typeof typed === "function" ? typed : () => null;
 }
 
@@ -338,7 +334,7 @@ function frame(user) {
   bar = new AbortController();
   // It takes the focus when the reader goes to another view.
   const main = el("main", { id: "main", tabindex: "-1" });
-  const links = MENU.map(([href, key]) => el("a", { href }, t(key)));
+  const links = [...MENU, lastEntry()].map(([href, key]) => el("a", { href }, t(key)));
   const top = el(
     "header",
     { class: "top" },
@@ -360,6 +356,7 @@ function frame(user) {
   window.onhashchange = follow;
   draw = () => frame(user);
   route(main, links, unsaved());
+  followServers(bar.signal, () => draw());
 }
 
 /**
@@ -371,6 +368,7 @@ async function enter(user) {
   const wantsRead = chosen;
   created = null;
   chosen = false;
+  keepServers(await get("/api/servers"));
   frame(user);
   if (answer) {
     await connect(answer);

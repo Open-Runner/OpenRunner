@@ -81,13 +81,14 @@ function seen(signal) {
 /**
  * Runs `work` until it returns false or `signal` ends it, with `wait`
  * milliseconds between two runs and none while the page is hidden. A failure
- * is reported and the work is tried again.
+ * goes to `tell`, as null does after a run that worked, and the work is tried
+ * again.
  */
-export async function repeat(signal, wait, work) {
+export async function repeat(signal, wait, work, tell = report) {
   while (!signal.aborted) {
     try {
       const again = await work();
-      report(null);
+      tell(null);
       if (again === false) {
         return;
       }
@@ -95,7 +96,7 @@ export async function repeat(signal, wait, work) {
       if (signal.aborted) {
         return;
       }
-      report(error);
+      tell(error);
     }
     await sleep(wait, signal);
     await seen(signal);

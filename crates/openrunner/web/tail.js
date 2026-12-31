@@ -62,12 +62,13 @@ export class Tail {
     this.#signal = signal;
   }
 
-  /** Shows what the step `step` of the job `job` wrote last; null clears it. */
-  async update(job, step) {
+  /** Shows what the step `step` wrote last; null clears it. `logs` is where the
+   * logs of its job are. */
+  async update(logs, step) {
     if (step !== this.#step) {
       this.#step = step;
       this.#shown = null;
-      const path = `/api/jobs/${job}/logs/${encodeURIComponent(step)}`;
+      const path = `${logs}/${encodeURIComponent(step)}`;
       this.#read = step && tailReader(path, LINES, this.#signal);
     }
     if (this.#read) {

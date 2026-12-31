@@ -2,6 +2,7 @@
 
 import { get } from "./api.js";
 import { el, icon } from "./dom.js";
+import { HERE } from "./servers.js";
 import { duration, t } from "./texts.js";
 
 /** The milliseconds that the icon of a running job takes for one turn. */
@@ -154,19 +155,27 @@ export function smallLine({ record, running } = {}) {
 
 const ended = new Map();
 
-/** The job `id` with its steps; one that ended is asked for once. */
-async function detailOf({ id, running }, signal) {
-  if (!running && ended.has(id)) {
-    return ended.get(id);
+/** What tells a job from each other one, also from those of other servers. */
+export function keyOf({ id, place = HERE }) {
+  return `${place.key}/${id}`;
+}
+
+/** `job` with its steps; one that ended is asked for once. */
+async function detailOf(job, signal) {
+  const { id, running, place = HERE } = job;
+  const key = keyOf(job);
+  if (!running && ended.has(key)) {
+    return ended.get(key);
   }
-  const job = await get(`/api/jobs/${encodeURIComponent(id)}`, signal);
-  if (!job.running) {
-    ended.set(id, job);
+  const read = await get(place.api(`/jobs/${encodeURIComponent(id)}`), signal);
+  const detail = { ...read, id, place };
+  if (!detail.running) {
+    ended.set(key, detail);
     if (ended.size > KEPT) {
       ended.delete(ended.keys().next().value);
     }
   }
-  return job;
+  return detail;
 }
 
 /** Null for a job that has left the history since the list was read. */
@@ -181,18 +190,18 @@ async function found(job, signal) {
   }
 }
 
-/** The jobs of a list with their steps, by their ids. */
+/** The jobs of a list with their steps, by their keys. */
 export async function details(jobs, signal) {
   const all = new Map();
   for (let start = 0; start < jobs.length; start += AT_ONCE) {
     const part = jobs.slice(start, start + AT_ONCE);
     const read = await Promise.all(part.map((job) => found(job, signal)));
-    read.filter(Boolean).forEach((job) => all.set(job.id, job));
+    read.filter(Boolean).forEach((job) => all.set(keyOf(job), job));
   }
   return all;
 }
 
 /** Those of `jobs` whose steps are known already. */
 export function known(jobs) {
-  return new Map(jobs.filter(({ id }) => ended.has(id)).map(({ id }) => [id, ended.get(id)]));
+  return new Map(jobs.map(keyOf).filter((key) => ended.has(key)).map((key) => [key, ended.get(key)]));
 }

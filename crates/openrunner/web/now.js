@@ -2,8 +2,9 @@
 
 import { get, repeat } from "./api.js";
 import { el, icon, refresh, show } from "./dom.js";
-import { aboutAll, jobList, repositoryName } from "./jobs.js";
-import { details, focusOf, stateIcon, stateOf, stepLine, stepState, took } from "./steps.js";
+import { aboutAll, jobList, merged, repositoryName } from "./jobs.js";
+import { gather, isFleet, missingLine, serverName } from "./servers.js";
+import { details, focusOf, keyOf, stateIcon, stateOf, stepLine, stepState, took } from "./steps.js";
 import { Tail } from "./tail.js";
 import { ago, dateTime, t } from "./texts.js";
 
@@ -57,12 +58,13 @@ class Panel {
   #time = el("span", { class: "panel-time" });
   #line = el("div", {});
   #tail;
+  #job;
 
   constructor(job, signal) {
     this.#tail = new Tail(signal);
-    const { record, id } = job;
-    const link = el("a", { href: `#/jobs/${id}` }, repositoryName(record.repository));
-    this.#name.append(link, this.#about);
+    const { record, id, place } = job;
+    const link = el("a", { href: place.href(`/jobs/${id}`) }, repositoryName(record.repository));
+    this.#name.append(link, this.#about, serverName(place) || "");
     this.element = el(
       "section",
       { class: "panel" },
@@ -72,7 +74,8 @@ class Panel {
   }
 
   /** Shows `job`; `hasLog` tells whether the end of the log is there too. */
-  async update(job, hasLog) {
+  update(job, hasLog) {
+    this.#job = job;
     const { name, finished_at: end } = job.record;
     this.#about.textContent = end ? t("now.last", { name, ago: ago(end) }) : name;
     this.#time.textContent = took(job.record, job.running) ?? "";
@@ -84,8 +87,13 @@ class Panel {
     if (!this.#tail.element.isConnected) {
       this.element.append(this.#tail.element);
     }
-    const step = job.record.steps.find((one) => stepState(one, job.running) === "running");
-    await this.#tail.update(job.id, step?.id ?? null);
+  }
+
+  /** Reads what the job wrote since the last time. */
+  async read() {
+    const { id, place, record, running } = this.#job;
+    const step = record.steps.find((one) => stepState(one, running) === "running");
+    await this.#tail.update(place.api(`/jobs/${id}/logs`), step?.id ?? null);
   }
 }
 
@@ -93,28 +101,43 @@ class Panel {
 class Panels {
   #signal;
   #made = new Map();
+  /** The panel whose log is shown. */
+  #read = null;
   element = el("div", { class: "panels" });
 
   constructor(signal) {
     this.#signal = signal;
   }
 
-  async update(jobs) {
-    for (const [id, panel] of this.#made) {
-      if (!jobs.some((job) => job.id === id)) {
+  /** Takes away the panels of all jobs but `jobs`. */
+  #keepOnly(jobs) {
+    const keys = new Set(jobs.map(keyOf));
+    for (const [key, panel] of this.#made) {
+      if (!keys.has(key)) {
         panel.element.remove();
-        this.#made.delete(id);
+        this.#made.delete(key);
       }
     }
+  }
+
+  update(jobs) {
+    this.#keepOnly(jobs);
     for (const [index, job] of jobs.entries()) {
-      const panel = this.#made.get(job.id) ?? new Panel(job, this.#signal);
-      this.#made.set(job.id, panel);
+      const panel = this.#made.get(keyOf(job)) ?? new Panel(job, this.#signal);
+      this.#made.set(keyOf(job), panel);
+      panel.update(job, job.running && index === 0);
       const there = this.element.children[index] ?? null;
       if (there !== panel.element) {
         this.element.insertBefore(panel.element, there);
       }
     }
-    await Promise.all(jobs.map((job, index) => this.#made.get(job.id).update(job, job.running && index === 0)));
+    const [first] = jobs;
+    this.#read = first?.running ? this.#made.get(keyOf(first)) : null;
+  }
+
+  /** Follows the log of the first job. */
+  async read() {
+    await this.#read?.read();
   }
 }
 
@@ -132,8 +155,9 @@ function badRow(job, detail) {
       el(
         "p",
         { class: "row-name" },
-        el("a", { href: `#/jobs/${job.id}` }, repositoryName(record.repository)),
+        el("a", { href: job.place.href(`/jobs/${job.id}`) }, repositoryName(record.repository)),
         el("span", { class: "muted" }, record.name),
+        serverName(job.place),
       ),
       el("p", { class: "reason" }, about || t(`state.${stateOf(job)}`)),
     ),
@@ -168,7 +192,7 @@ function problemRow(registrations) {
 function needsLook(registrations, jobs, known) {
   const rows = [
     problemRow(registrations),
-    ...jobs.slice(0, LISTED).map((job) => badRow(job, known.get(job.id))),
+    ...jobs.slice(0, LISTED).map((job) => badRow(job, known.get(keyOf(job)))),
   ].filter(Boolean);
   return (
     rows.length > 0 &&
@@ -186,20 +210,21 @@ function endedJobs(jobs, known, total) {
   );
 }
 
-/** What the reader has to know about the service before the jobs. */
-function notices(status) {
+/** What the reader has to know about the server `place` before the jobs. */
+function notices([place, { status }]) {
   const { new_version: version, restarting, hold } = status;
+  const line = (kind, ...text) =>
+    el("p", { class: kind }, isFleet() && [place.name, ": "].join(""), ...text);
   return [
-    restarting && el("p", { class: "notice" }, t("restart.waiting")),
-    hold && el("p", { class: "notice" }, t(`hold.${hold.reason}`, hold)),
+    restarting && line("notice", t("restart.waiting")),
+    hold && line("notice", t(`hold.${hold.reason}`, hold)),
     version &&
       !restarting &&
-      el(
-        "p",
-        { class: "notice news" },
+      line(
+        "notice news",
         t("update.available", { version }),
         " ",
-        el("a", { href: "#/system" }, t("update.open")),
+        el("a", { href: place.href("/system") }, t(isFleet() ? "servers.open" : "update.open")),
       ),
   ];
 }
@@ -228,43 +253,64 @@ function runningOf(jobs) {
     .toSorted((a, b) => began(a).localeCompare(began(b)));
 }
 
+/** What one server tells for this page, with the steps of its first jobs. */
+async function partOf(place, signal) {
+  const [status, page] = await Promise.all([
+    get(place.api("/status"), signal),
+    get(place.api("/jobs?page=1"), signal),
+  ]);
+  const jobs = page.jobs.map((job) => ({ ...job, place }));
+  const { bad, rest } = sorted(jobs);
+  const shown = [
+    ...runningOf(jobs).slice(0, PANELS),
+    ...bad.slice(0, LISTED),
+    ...rest.slice(0, LISTED + 1),
+  ];
+  return { status, jobs, total: page.total, steps: await details(shown, signal) };
+}
+
 export function nowView(root, signal) {
   const title = el("h1", {});
-  const told = el("div", {});
+  const notes = el("div", {});
   const lists = el("div", { class: "columns" });
   const more = el("div", {});
   const panels = new Panels(signal);
+  let isNewView = false;
 
-  repeat(signal, WAIT, async () => {
-    const [status, page] = await Promise.all([
-      get("/api/status", signal),
-      get("/api/jobs?page=1", signal),
-    ]);
-    const running = runningOf(page.jobs);
-    const { bad, rest } = sorted(page.jobs);
+  gather(signal, WAIT, (place) => partOf(place, signal), (parts, missing) => {
+    const jobs = merged(parts);
+    const running = runningOf(jobs);
+    const { bad, rest } = sorted(jobs);
     // A quiet server shows its last job, unless that one needs a look.
     const last = running.length === 0 && rest[0]?.record ? rest.splice(0, 1) : [];
-    const shown = [...running.slice(0, PANELS), ...last];
-    const listed = [...bad.slice(0, LISTED), ...rest.slice(0, LISTED)];
-    const known = await details([...shown, ...listed], signal);
+    const known = new Map(parts.flatMap(([, { steps }]) => [...steps]));
+    const total = parts.reduce((sum, [, part]) => sum + part.total, 0);
+    const registrations = parts.flatMap(([, { status }]) => status.registrations);
 
     title.textContent = titleOf(running.length);
-    refresh(told, ...notices(status));
+    refresh(notes, missingLine(missing), ...parts.flatMap(notices));
     refresh(
       more,
       running.length > PANELS &&
         el("a", { class: "more", href: "#/jobs?state=running" }, t("now.all_running")),
     );
-    const isNew = status.registrations.length === 0 && page.total === 0;
+    const isNew = registrations.length === 0 && total === 0;
     refresh(
       lists,
       ...(isNew
         ? [noRegistration()]
-        : [needsLook(status.registrations, bad, known), endedJobs(rest, known, page.total)]),
+        : [needsLook(registrations, bad, known), endedJobs(rest, known, total)]),
     );
     if (!root.contains(lists)) {
-      show(root, title, told, panels.element, more, lists);
+      show(root, title, notes, panels.element, more, lists);
+      isNewView = true;
     }
-    await panels.update(shown.map(({ id }) => known.get(id)).filter((job) => job?.record));
+    const shown = [...running.slice(0, PANELS), ...last].map((job) => known.get(keyOf(job)));
+    panels.update(shown.filter((job) => job?.record));
+    if (isNewView) {
+      isNewView = false;
+      // On its own, since the log of a slow server must not hold the page back.
+      repeat(signal, WAIT, () => panels.read(), () => {});
+    }
   });
 }

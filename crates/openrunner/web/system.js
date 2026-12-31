@@ -1,10 +1,12 @@
-/** The system page: what the service runs on, its update and its restart. */
+/** The page of one server: what it runs on, its update and its restart. */
 
 import { get, post, repeat } from "./api.js";
 import { ask } from "./ask.js";
-import { el, refresh, show } from "./dom.js";
-import { facts } from "./jobs.js";
+import { el, nameTab, refresh, show } from "./dom.js";
+import { addButton } from "./fleet.js";
+import { facts, placeOf } from "./jobs.js";
 import { isRunning, latest, showResult } from "./operation.js";
+import { isFleet } from "./servers.js";
 import { dateTime, errorText, t } from "./texts.js";
 
 const WAIT = 3000;
@@ -17,6 +19,20 @@ function serviceFacts(status) {
     ["status.system", `${status.os} ${status.architecture}`],
     ["status.started", dateTime(status.started_at)],
   ]);
+}
+
+/** What a server that does not answer told of itself last. */
+function lastFacts({ about, seen_at: seen }) {
+  return facts([
+    ["status.version", about?.version],
+    ["status.system", about && `${about.os} ${about.architecture}`],
+    ["servers.seen", seen && dateTime(seen)],
+  ]);
+}
+
+/** The text `key`, or its own one for another server than the one of this page. */
+function textAt(place, key) {
+  return !place.isHere && t(`${key}.far`) ? `${key}.far` : key;
 }
 
 /** What the reader is told about a restart in this state of the service. */
@@ -108,21 +124,137 @@ class Action {
   }
 }
 
-export function systemView(root, signal) {
+/** The rule of a member as the value of a list. */
+export function ruleValue({ kind, account }) {
+  return kind === "account" ? `account:${account}` : kind;
+}
+
+/** The rule that `value` stands for, as the server takes it. */
+export function ruleOf(value) {
+  const [kind, account] = value.split(":");
+  return account === undefined ? { kind } : { kind, account };
+}
+
+/** The accounts whose repositories the servers of this page have. */
+export function accountsOf(registrations, rule) {
+  const owners = registrations
+    .map(({ url }) => placeOf(url)?.text.split("/") ?? [])
+    .filter((parts) => parts.length === 2)
+    .map(([owner]) => owner);
+  const all = rule.kind === "account" ? [rule.account, ...owners] : owners;
+  return [...new Set(all)].sort((a, b) => a.localeCompare(b));
+}
+
+/** The choice of the repositories that the member `place` takes. */
+function ruleSection(place, signal) {
+  const done = el("p", { class: "muted", role: "status" });
+  const failure = el("p", { class: "failure", role: "alert", hidden: true });
+  const change = async () => {
+    failure.hidden = true;
+    done.textContent = "";
+    try {
+      await post("/api/servers/rule", { id: place.id, rule: ruleOf(select.value) });
+      done.textContent = t("servers.rule.saved");
+    } catch (error) {
+      failure.textContent = errorText(error.code);
+      failure.hidden = false;
+    }
+  };
+  const select = el("select", { id: "server-rule", "aria-label": t("servers.rule"), on: { change } });
+  const fill = (accounts) => {
+    const chosen = ruleValue(place.member.rule);
+    const options = [
+      ["all", t("servers.rule.all")],
+      ["private", t("servers.rule.private")],
+      ...accounts.map((account) => [`account:${account}`, t("servers.rule.account", { account })]),
+    ];
+    select.replaceChildren(
+      ...options.map(([value, text]) => el("option", { value, selected: value === chosen }, text)),
+    );
+  };
+  fill(accountsOf([], place.member.rule));
+  repeat(signal, WAIT, async () => {
+    const { registrations } = await get("/api/status", signal);
+    fill(accountsOf(registrations, place.member.rule));
+    return false;
+  });
+  const about = el("p", {}, t("servers.rule.about"));
+  return el("section", { class: "action" }, el("h2", {}, t("servers.rule")), about, select, done, failure);
+}
+
+/** The removal of the member `place`, which leads back to the list. */
+function removalSection(place, signal) {
+  const removal = new Action(signal, "servers.remove", "danger", async () => {
+    await post("/api/servers/remove", { id: place.id });
+    location.hash = "#/servers";
+  });
+  removal.tell("servers.remove.about", true, { name: place.name });
+  return removal.element;
+}
+
+/** What a server without members tells about more servers. */
+function moreServers({ center }, signal) {
+  if (center.state === "joined") {
+    const text = t(center.connected ? "servers.joined" : "servers.joined_offline", center);
+    return el("section", { class: "action" }, el("h2", {}, t("servers.center")), el("p", {}, text));
+  }
+  if (center.state === "broken") {
+    const text = t("servers.broken", center);
+    return el("section", { class: "action" }, el("h2", {}, t("servers.center")), el("p", {}, text));
+  }
+  return el(
+    "section",
+    { class: "action" },
+    el("h2", {}, t("servers.more")),
+    el("p", {}, t("servers.more.about")),
+    addButton(signal, "button"),
+  );
+}
+
+/** The top of the page of `place`, with the ways to its other pages. */
+function heading(place) {
+  if (!isFleet()) {
+    return [el("h1", {}, t("menu.system"))];
+  }
+  const jobs = `#/jobs?${new URLSearchParams({ server: place.key })}`;
+  return [
+    el("a", { class: "back", href: "#/servers" }, t("menu.servers")),
+    el("h1", {}, place.name),
+    place.isConnected && el(
+      "p",
+      { class: "server-links" },
+      el("a", { href: jobs }, t("menu.jobs")),
+      el("a", { href: place.href("/settings") }, t("menu.settings")),
+      el("a", { href: place.href("/add") }, t("registrations.add")),
+    ),
+  ];
+}
+
+/** Shows the server `place`. */
+export function systemView(root, signal, place) {
+  if (!place.isHere && !place.member) {
+    show(root, el("h1", {}, t("menu.servers")), el("p", { class: "empty" }, t("error.unknown_server")));
+    return;
+  }
+  if (isFleet()) {
+    nameTab(place.name);
+  }
   const info = el("div", {});
+  const others = el("div", {});
+  const state = el("p", { class: "notice", hidden: true });
   const result = el("p", { class: "result", role: "status", hidden: true });
   let status = null;
   let operation = null;
 
   const restart = new Action(signal, "restart", "danger", async () => {
-    await post("/api/restart", {});
+    await post(place.api("/restart"), {});
     restart.tell("restart.waiting", false);
   });
   const update = new Action(
     signal,
     "update",
     "primary",
-    async () => follow((await post("/api/update", {})).operation),
+    async () => follow((await post(place.api("/update"), {})).operation),
     result,
   );
   const follow = (answer) => {
@@ -131,21 +263,57 @@ export function systemView(root, signal) {
     showResult(result, last);
     const isFree = !status.restarting && !isRunning(operation) && last?.state !== "done";
     const isOpen = isFree && Boolean(status.new_version) && status.can_update;
-    update.tell(aboutUpdate(status, last), isOpen, { version: status.new_version });
+    const about = aboutUpdate(status, last);
+    update.tell(about && textAt(place, about), isOpen, { version: status.new_version });
   };
-
-  repeat(signal, WAIT, async () => {
+  /** Shows whether the server answers; its own controls need that. */
+  const reach = (isReached) => {
+    state.hidden = isReached;
+    state.textContent = isReached ? "" : t("servers.offline");
+    [update, restart].forEach(({ element }) => (element.hidden = !isReached));
+  };
+  const [rule, removal] = place.isHere ? [] : [ruleSection(place, signal), removalSection(place, signal)];
+  const parts = [...heading(place), state, info, update.element, rule, restart.element, removal, others];
+  const read = async () => {
     const [now, answer] = await Promise.all([
-      get("/api/status", signal),
-      get("/api/operation", signal),
+      get(place.api("/status"), signal),
+      get(place.api("/operation"), signal),
     ]);
     status = now;
     refresh(info, serviceFacts(status));
     [update, restart].forEach((action) => action.follow(status.registrations));
     follow(answer.operation);
-    restart.tell(aboutRestart(status), !status.restarting && status.can_restart);
+    restart.tell(textAt(place, aboutRestart(status)), !status.restarting && status.can_restart);
+    reach(true);
     if (!root.contains(info)) {
-      show(root, el("h1", {}, t("menu.system")), info, update.element, restart.element);
+      show(root, ...parts);
+      if (!isFleet()) {
+        show(others, moreServers(status, signal));
+      }
     }
-  });
+  };
+  if (place.isHere) {
+    repeat(signal, WAIT, read);
+    return;
+  }
+  // The page is there at once, also while the server does not answer.
+  const lose = (error) => {
+    if (error && place.member) {
+      refresh(info, lastFacts(place.member));
+      reach(false);
+    }
+  };
+  lose(!place.isConnected);
+  show(root, ...parts);
+  repeat(
+    signal,
+    WAIT,
+    async () => {
+      if (!place.isConnected) {
+        throw new Error("offline");
+      }
+      await read();
+    },
+    lose,
+  );
 }

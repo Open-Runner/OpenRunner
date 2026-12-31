@@ -1042,6 +1042,87 @@ input:not([type="checkbox"]) {
   margin: 14px 0 0;
 }
 
+.server-name {
+  padding: 0 8px;
+  border-radius: 6px;
+  background: var(--panel);
+  color: var(--muted);
+  font-size: 14px;
+  white-space: nowrap;
+}
+
+.row:hover .server-name,
+.panel .server-name {
+  background: var(--page);
+}
+
+.row-group > details > summary {
+  list-style: none;
+  cursor: pointer;
+}
+
+.row-group > details > summary::-webkit-details-marker {
+  display: none;
+}
+
+.row-group .row-name {
+  font-weight: 600;
+}
+
+.row-group > details[open] > summary > .icon-chevron {
+  transform: rotate(90deg);
+}
+
+.row-group .rows {
+  margin: 0 0 8px 22px;
+}
+
+.row-group .rows .row-name .muted {
+  font-weight: 400;
+}
+
+.lost {
+  margin-top: 16px;
+}
+
+.older {
+  margin-top: 16px;
+  text-align: center;
+}
+
+.head-buttons,
+.server-links {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px 16px;
+}
+
+.server-links {
+  margin: -8px 0 24px;
+}
+
+.update-mark {
+  color: var(--accent);
+}
+
+.code-steps {
+  display: grid;
+  gap: 12px;
+}
+
+.code-steps .ask-buttons {
+  margin-top: 8px;
+}
+
+.command {
+  display: block;
+  padding: 10px 12px;
+  border-radius: 10px;
+  background: var(--panel);
+  overflow-wrap: anywhere;
+  user-select: all;
+}
+
 .state {
   display: inline-flex;
   flex: none;
@@ -1860,6 +1941,11 @@ fieldset {
     min-width: 0;
     max-width: none;
     text-align: left;
+  }
+
+  .row > .update-mark {
+    grid-row: 3;
+    grid-column: 2 / -1;
   }
 
   .row > .small-line {

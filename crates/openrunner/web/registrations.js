@@ -1,10 +1,11 @@
 /** The registrations page with its search, and the page that adds one. */
 
 import { get, post, repeat, report } from "./api.js";
-import { el, replaceAddress, show } from "./dom.js";
+import { el, icon, refresh, replaceAddress, show } from "./dom.js";
 import { appView } from "./github_app.js";
-import { hasProblem, ordered, placeOf, registrationRow } from "./jobs.js";
+import { hasProblem, ordered, placeOf, registrationName, registrationRow } from "./jobs.js";
 import { isRunning, latest, showResult } from "./operation.js";
+import { gather, isFleet, missingLine, placeOfKey, places } from "./servers.js";
 import { errorText, SERVERS, t } from "./texts.js";
 
 const WAIT = 2000;
@@ -127,8 +128,21 @@ export function fail(line, error) {
   line.hidden = false;
 }
 
+/** The choice of the server that gets the registration; each has its own page. */
+function placeRow(place) {
+  const change = () => {
+    location.hash = placeOfKey(select.value).href("/add");
+  };
+  const options = places()
+    .filter(({ isConnected }) => isConnected)
+    .map(({ key, name }) => el("option", { value: key, selected: key === place.key }, name));
+  const select = el("select", { id: "add-place", on: { change } }, ...options);
+  return isFleet() && row("add.place", null, { element: select });
+}
+
 /** The form for a new registration. */
 class Addition {
+  #place;
   #started;
   #controls;
   /** The id of the operation that this form started and that still runs. */
@@ -138,8 +152,12 @@ class Addition {
   #failure = failureLine();
   #button = el("button", { class: "button primary" }, t("registrations.add"));
 
-  /** Calls `started` with the operation that the form starts. */
-  constructor(started) {
+  /**
+   * Adds to the server `place` and calls `started` with the operation that
+   * the form starts.
+   */
+  constructor(place, started) {
+    this.#place = place;
     this.#started = started;
     const servers = Object.entries(SERVERS).map(([value, name]) => el("option", { value }, name));
     const change = () => this.#show();
@@ -163,6 +181,7 @@ class Addition {
     this.element = el(
       "form",
       { class: "settings-form", on: { submit: (event) => this.#submit(event) } },
+      placeRow(place),
       row("add.server", null, made("server_type")),
       part("url", row),
       row("token.kind", null, made("kind")),
@@ -234,7 +253,7 @@ class Addition {
     this.#button.disabled = true;
     try {
       const body = requestOf(readAll(this.#controls));
-      const { operation } = await post("/api/registrations/add", body);
+      const { operation } = await post(this.#place.api("/registrations/add"), body);
       this.#sent = operation.id;
       this.#started(operation);
     } catch (error) {
@@ -268,6 +287,50 @@ export function chosenOf(registrations, { group, text }) {
   return sorted.filter(({ name, url }) =>
     [name, placeOf(url)?.text ?? ""].some((one) => one.toLowerCase().includes(wanted)),
   );
+}
+
+/**
+ * `registrations` as groups with the same address, in the order given. One
+ * without an address is alone.
+ */
+export function together(registrations) {
+  const groups = new Map();
+  for (const one of registrations) {
+    const key = one.url?.replace(/\/+$/, "").toLowerCase() ?? one;
+    groups.set(key, [...(groups.get(key) ?? []), one]);
+  }
+  return [...groups.values()];
+}
+
+/** The state that a group of registrations is shown with, the worst first. */
+function dotOf(group) {
+  const [first] = ordered(group).sorted;
+  return first.busy && first.link === "connected" ? "busy" : first.link;
+}
+
+/**
+ * The registrations of one address on more than one server as a row that
+ * opens. `opened` has the addresses of the open ones.
+ */
+function groupRow(group, opened) {
+  const [{ url }] = group;
+  const [title] = registrationName(group[0]);
+  const toggle = () => (details.open ? opened.add(url) : opened.delete(url));
+  const names = group.map(({ place }) => place.name).join(", ");
+  const details = el(
+    "details",
+    { open: opened.has(url), on: { toggle } },
+    el(
+      "summary",
+      { class: "row" },
+      el("span", { class: `dot dot-${dotOf(group)}`, "aria-hidden": "true" }),
+      el("span", { class: "row-main row-name" }, title),
+      el("span", { class: "row-state muted", title: names }, t("servers.count", { count: group.length })),
+      icon("chevron"),
+    ),
+    el("ul", { class: "rows" }, ...group.map((one) => registrationRow(one, true))),
+  );
+  return el("li", { class: "row-group" }, details);
 }
 
 /** The part above the list that limits it; `changed` draws the list again. */
@@ -308,7 +371,7 @@ class Limits {
   /** Counts the registrations of each group; an empty group is not offered. */
   update(registrations) {
     for (const [group, button] of this.#buttons) {
-      const count = registrations.filter(GROUPS[group]).length;
+      const count = together(registrations.filter(GROUPS[group])).length;
       const isChosen = group === this.#asked.group;
       button.textContent = t(`registrations.show.${group}`, { count });
       button.hidden = count === 0 && !isChosen;
@@ -329,14 +392,16 @@ class Limits {
 }
 
 /** The registrations that the reader asked for, as many as are shown. */
-function listOf(registrations, asked, most, more) {
-  const chosen = chosenOf(registrations, asked);
+function listOf(registrations, asked, { most, more, opened }) {
+  const chosen = together(chosenOf(registrations, asked));
   if (chosen.length === 0) {
     const key = registrations.length === 0 ? "registrations.none" : "registrations.no_match";
     return [el("p", { class: "empty" }, t(key))];
   }
   return [
-    el("ul", { class: "rows" }, ...chosen.slice(0, most).map(registrationRow)),
+    el("ul", { class: "rows" }, ...chosen.slice(0, most).map((group) =>
+      group.length > 1 ? groupRow(group, opened) : registrationRow(group[0]),
+    )),
     chosen.length > most &&
       el(
         "button",
@@ -351,6 +416,8 @@ export function registrationsView(root, signal, query) {
   const result = el("p", { class: "result", role: "status", hidden: true });
   const list = el("div", {});
   const app = appView();
+  const lost = el("div", { class: "lost" });
+  const opened = new Set();
   let registrations = [];
   let operation = null;
   let most = AT_ONCE;
@@ -361,7 +428,8 @@ export function registrationsView(root, signal, query) {
       most += AT_ONCE;
       draw();
     };
-    list.replaceChildren(...listOf(registrations, limits.asked, most, more).filter(Boolean));
+    const shape = { most, more, opened };
+    list.replaceChildren(...listOf(registrations, limits.asked, shape).filter(Boolean));
   };
   const limits = new Limits(query, () => {
     most = AT_ONCE;
@@ -375,38 +443,56 @@ export function registrationsView(root, signal, query) {
   );
 
   let shown = "";
-  repeat(signal, WAIT, async () => {
+  const load = async (place) => {
     const [status, answer] = await Promise.all([
-      get("/api/status", signal),
-      get("/api/operation", signal),
+      get(place.api("/status"), signal),
+      get(place.api("/operation"), signal),
     ]);
-    registrations = status.registrations;
-    operation = latest(operation, answer.operation);
+    return { status, operation: answer.operation };
+  };
+  gather(signal, WAIT, load, (parts, missing) => {
+    const [[, own]] = parts;
+    registrations = parts.flatMap(([place, { status }]) =>
+      status.registrations.map((one) => ({ ...one, place })),
+    );
+    operation = latest(operation, own.operation);
     showResult(result, operation?.kind === "update" ? null : operation);
-    app.update(status.github_app, operation);
+    // The App of its center chooses the repositories of a member.
+    app.element.hidden = own.status.center.state === "joined";
+    app.update(own.status.github_app, operation);
+    refresh(lost, missingLine(missing));
     limits.element.hidden = registrations.length === 0;
     // The list stays as it is, with its focus, until something changes.
-    const next = JSON.stringify([registrations, document.documentElement.lang]);
+    const names = places().map(({ name }) => name);
+    const next = JSON.stringify([registrations, names, document.documentElement.lang]);
     if (next !== shown) {
       shown = next;
-      const focused = list.contains(document.activeElement) && document.activeElement;
-      draw();
-      const href = focused && focused.getAttribute("href");
-      if (href) {
-        list.querySelector(`a[href="${CSS.escape(href)}"]`)?.focus();
-      }
+      drawAgain();
     }
     if (!root.contains(list)) {
-      show(root, title, result, app.element, limits.element, list);
+      show(root, title, result, app.element, lost, limits.element, list);
     }
   });
+  /** Draws the list and gives the focus back to the row that had it. */
+  function drawAgain() {
+    const focused = list.contains(document.activeElement) ? document.activeElement : null;
+    const href = focused?.getAttribute("href");
+    const summaries = () => [...list.querySelectorAll("summary")];
+    const text = summaries().includes(focused) && focused.textContent;
+    draw();
+    if (href) {
+      list.querySelector(`a[href="${CSS.escape(href)}"]`)?.focus();
+    } else if (text) {
+      summaries().find(({ textContent }) => textContent === text)?.focus();
+    }
+  }
 }
 
 /**
- * Shows the form for a new registration with what was typed before, `kept`.
+ * Shows the form for a new registration on the server `place` with what was typed before, `kept`.
  * Returns the function that gives what is typed and not used, or null.
  */
-export function additionView(root, signal, kept = null) {
+export function additionView(root, signal, place, kept = null) {
   const result = el("p", { class: "result", role: "status", hidden: true });
   let operation = null;
   // Only what this page started, since the result of an older one is known.
@@ -416,7 +502,7 @@ export function additionView(root, signal, kept = null) {
     showResult(result, operation?.id === started || isRunning(operation) ? operation : null);
     form.update(operation);
   };
-  const form = new Addition((next) => {
+  const form = new Addition(place, (next) => {
     started = next.id;
     update(next);
     result.scrollIntoView({ block: "nearest" });
@@ -428,7 +514,7 @@ export function additionView(root, signal, kept = null) {
   const back = el("a", { class: "back", href: "#/registrations" }, t("menu.registrations"));
   show(root, back, el("h1", {}, t("registrations.add")), result, form.element);
   repeat(signal, WAIT, async () => {
-    update(latest(operation, (await get("/api/operation", signal)).operation));
+    update(latest(operation, (await get(place.api("/operation"), signal)).operation));
   });
   return () => form.unsaved();
 }

@@ -2,7 +2,8 @@
 
 import { get, repeat } from "./api.js";
 import { el, icon, loading, refresh, show } from "./dom.js";
-import { details, known, smallLine, stateIcon, stateOf, took } from "./steps.js";
+import { gather, HERE, isFleet, missingLine, placeOfKey, places, serverName } from "./servers.js";
+import { details, keyOf, known, smallLine, stateIcon, stateOf, took } from "./steps.js";
 import { ago, dateTime, t } from "./texts.js";
 
 const WAIT = 3000;
@@ -23,7 +24,8 @@ export function repositoryName(repository) {
 }
 
 function jobRow(job, detail) {
-  const { id, record, running } = job;
+  const { id, record, running, place = HERE } = job;
+  const href = place.href(`/jobs/${id}`);
   const state = stateOf(job);
   if (!record) {
     return el(
@@ -33,7 +35,7 @@ function jobRow(job, detail) {
       el(
         "div",
         { class: "row-main" },
-        el("a", { href: `#/jobs/${id}` }, id),
+        el("a", { href }, id),
         el("p", { class: "muted" }, t("job.unreadable")),
       ),
       icon("chevron"),
@@ -46,8 +48,9 @@ function jobRow(job, detail) {
     el(
       "p",
       { class: "row-main row-name" },
-      el("a", { href: `#/jobs/${id}` }, repositoryName(record.repository || record.name)),
+      el("a", { href }, repositoryName(record.repository || record.name)),
       el("span", { class: "muted" }, record.name),
+      serverName(place),
     ),
     smallLine(detail),
     el("span", { class: "row-took muted" }, took(record, running)),
@@ -60,11 +63,11 @@ function jobRow(job, detail) {
   );
 }
 
-/** The rows of `jobs`; `known` has the jobs with their steps by their ids. */
+/** The rows of `jobs`; `known` has the jobs with their steps by their keys. */
 export function jobList(jobs, known) {
   return jobs.length === 0
     ? el("p", { class: "empty" }, t("jobs.none"))
-    : el("ul", { class: "rows" }, ...jobs.map((job) => jobRow(job, known.get(job.id))));
+    : el("ul", { class: "rows" }, ...jobs.map((job) => jobRow(job, known.get(keyOf(job)))));
 }
 
 /**
@@ -99,10 +102,15 @@ export function doing({ link, busy }) {
   return t(link === "connected" ? (busy ? "status.job" : "status.idle") : `link.${link}`);
 }
 
-/** A registration as a row that leads to its page. */
-export function registrationRow(registration) {
-  const [title, name] = registrationName(registration);
-  const href = `#/registrations/${encodeURIComponent(registration.name)}`;
+/**
+ * A registration as a row that leads to its page. In a group of one address
+ * only the server tells it from the others.
+ */
+export function registrationRow(registration, isInGroup = false) {
+  const names = registrationName(registration);
+  const [title, name] = isInGroup ? [registration.place.name, names[1]] : names;
+  const { place = HERE } = registration;
+  const href = place.href(`/registrations/${encodeURIComponent(registration.name)}`);
   const { link, busy, failure } = registration;
   return el(
     "li",
@@ -111,7 +119,7 @@ export function registrationRow(registration) {
     el(
       "div",
       { class: "row-main" },
-      el("p", { class: "row-name" }, el("a", { href }, title), name),
+      el("p", { class: "row-name" }, el("a", { href }, title), name, !isInGroup && serverName(place)),
       failure && el("p", { class: "field-failure" }, failure),
     ),
     el("span", { class: "row-state muted" }, doing(registration)),
@@ -167,7 +175,7 @@ export function aboutAll(registrations) {
 const STATES = ["failure", "success", "cancelled", "skipped", "running", "cut", "abandoned"];
 
 /** The parts of a filter, in the order of the page. */
-const PARTS = ["state", "repository", "registration"];
+const PARTS = ["server", "state", "repository", "registration"];
 
 /** The page and the filter that the query `query` of the address asks for. */
 export function askedFor(query) {
@@ -176,6 +184,7 @@ export function askedFor(query) {
   const state = values.get("state");
   return {
     page: Number.isInteger(page) && page > 0 ? page : 1,
+    server: values.get("server") ?? "",
     state: STATES.includes(state) ? state : "",
     repository: values.get("repository") ?? "",
     registration: values.get("registration") ?? "",
@@ -201,6 +210,9 @@ class Filter {
   constructor(asked) {
     this.#asked = asked;
     this.#selects = new Map(PARTS.map((part) => [part, this.#select(part)]));
+    this.#fill("server", isFleet() ? places().map(({ key }) => key) : [], (key) =>
+      placeOfKey(key)?.name ?? key,
+    );
     this.#fill("state", STATES, (state) => t(`state.${state}`));
     this.#fill("repository", []);
     this.#fill("registration", []);
@@ -258,25 +270,99 @@ function noMatch() {
   return el("div", { class: "empty" }, el("p", {}, t("jobs.no_match")), all);
 }
 
+/** The jobs of a list of all servers that are shown. */
+const TOGETHER = 50;
+
+/** The time by which a job has its place in a list. */
+const timeOf = ({ record }) => record?.finished_at ?? record?.started_at ?? "";
+
+/**
+ * The jobs of all `parts`, pairs of a server and its page of jobs: those that
+ * run first and then those that ended last.
+ */
+export function merged(parts) {
+  const jobs = parts.flatMap(([place, { jobs }]) => jobs.map((job) => ({ ...job, place })));
+  return jobs.toSorted(
+    (a, b) => Number(b.running) - Number(a.running) || timeOf(b).localeCompare(timeOf(a)),
+  );
+}
+
+/** The names of all lists in `choices`, each one once. */
+function united(choices) {
+  const all = (key) => [...new Set(choices.flatMap((one) => one[key]))].sort();
+  return { repositories: all("repositories"), registrations: all("registrations") };
+}
+
+/** Fills `filter` with the names that the servers of `chosen` have. */
+function offerChoices(filter, chosen, signal) {
+  repeat(signal, WAIT, async () => {
+    const asked = chosen.map((place) => get(place.api("/job-choices"), signal));
+    const answers = await Promise.allSettled(asked);
+    // What another server does not tell is left out.
+    if (answers[0].status === "rejected") {
+      throw answers[0].reason;
+    }
+    filter.offer(united(answers.flatMap(({ value }) => value ?? [])));
+    return false;
+  });
+}
+
+/** The jobs of the server `place`, page by page. */
+function jobsOf(place, asked, list, signal) {
+  const isFiltered = PARTS.some((part) => part !== "server" && asked[part]);
+  const query = queryOf({ ...asked, server: "" });
+  repeat(signal, isFiltered ? WAIT_FILTERED : WAIT, async () => {
+    const page = await get(place.api(`/jobs?${query}`), signal);
+    const jobs = page.jobs.map((job) => ({ ...job, place }));
+    const draw = (steps) => {
+      const shown = isFiltered && page.total === 0 ? noMatch() : jobList(jobs, steps);
+      refresh(list, shown, pager(page, asked));
+    };
+    // The steps of a list that is new take a while.
+    draw(known(jobs));
+    draw(await details(jobs, signal));
+  });
+}
+
+/** The last jobs of every server in one list. */
+function allJobs(asked, list, signal) {
+  const isFiltered = PARTS.some((part) => asked[part]);
+  const query = queryOf({ ...asked, page: 1 });
+  const load = async (place) => {
+    const page = await get(place.api(`/jobs?${query}`), signal);
+    const jobs = page.jobs.map((job) => ({ ...job, place }));
+    return { jobs, total: page.total, steps: await details(jobs, signal) };
+  };
+  gather(signal, isFiltered ? WAIT_FILTERED : WAIT, load, (parts, missing) => {
+    const jobs = merged(parts);
+    const steps = new Map(parts.flatMap(([, part]) => [...part.steps]));
+    const total = parts.reduce((sum, [, part]) => sum + part.total, 0);
+    const shown = jobs.slice(0, TOGETHER);
+    refresh(
+      list,
+      missingLine(missing),
+      isFiltered && total === 0 ? noMatch() : jobList(shown, steps),
+      total > shown.length && el("p", { class: "muted older" }, t("jobs.older_of_server")),
+    );
+  });
+}
+
 /** The jobs that the query `query` of the address asks for. */
 export function jobsView(root, signal, query) {
   const asked = askedFor(query);
-  const isFiltered = PARTS.some((part) => asked[part]);
   const filter = new Filter(asked);
   const list = el("div", {}, loading(t("loading")));
   show(root, el("h1", {}, t("menu.jobs")), filter.element, list);
-  repeat(signal, WAIT, async () => {
-    filter.offer(await get("/api/job-choices", signal));
-    return false;
-  });
-  repeat(signal, isFiltered ? WAIT_FILTERED : WAIT, async () => {
-    const page = await get(`/api/jobs?${queryOf(asked)}`, signal);
-    const draw = (steps) => {
-      const jobs = isFiltered && page.total === 0 ? noMatch() : jobList(page.jobs, steps);
-      refresh(list, jobs, pager(page, asked));
-    };
-    // The steps of a list that is new take a while.
-    draw(known(page.jobs));
-    draw(await details(page.jobs, signal));
-  });
+  const place = isFleet() ? placeOfKey(asked.server) : HERE;
+  if (asked.server && !place) {
+    show(list, noMatch());
+    return;
+  }
+  const chosen = place ? [place] : places().filter(({ isConnected }) => isConnected);
+  offerChoices(filter, chosen, signal);
+  if (place) {
+    jobsOf(place, asked, list, signal);
+  } else {
+    allJobs(asked, list, signal);
+  }
 }
