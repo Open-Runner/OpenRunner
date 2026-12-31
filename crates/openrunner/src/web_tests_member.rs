@@ -2,7 +2,7 @@
 
 use openrunner_protocol::github::{GitHubUrl, Secret};
 use openrunner_protocol::http::upgrade_builder;
-use openrunner_protocol::link::{self, Answer, Serve};
+use openrunner_protocol::link::{self, Answer, Serve, UNKNOWN_CALL};
 use openrunner_protocol::websocket::UpgradeError;
 use openrunner_testkit::TlsMock;
 use url::Url;
@@ -30,6 +30,15 @@ struct Hostile(Value);
 impl Serve for Hostile {
     fn serve(&self, _name: &str, _body: Value) -> impl Future<Output = Answer> {
         std::future::ready(Ok(self.0.clone()))
+    }
+}
+
+/// A member of a version that knows none of the calls of this one.
+struct Old;
+
+impl Serve for Old {
+    fn serve(&self, _name: &str, _body: Value) -> impl Future<Output = Answer> {
+        std::future::ready(Err(UNKNOWN_CALL.to_owned()))
     }
 }
 
@@ -496,6 +505,27 @@ async fn a_hostile_answer_of_a_member_reaches_no_session_of_the_page() {
                 .await;
         }
         assert_eq!(server.session(&cookie).await.0, 200);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn an_older_member_stays_connected_and_the_reader_is_told_to_update_it() {
+    Server::run(async |server| {
+        let cookie = server.cookie().await;
+        server
+            .with_member(&Old, async |id| {
+                let path = format!("/api/servers/{id}/status");
+                for _ in 0..2 {
+                    let asked = server.get(&path, &cookie).await;
+                    assert_eq!(asked, (409, json!({ "error": "server_too_old" })));
+                }
+                assert!(server.center.servers().unwrap()[0].connected);
+                let there = json!({ "server": "build-1" });
+                let refused = refused_by(&server, "get_status", &there).await;
+                assert_eq!(refused, json!({ "error": "server_too_old" }));
+            })
+            .await;
     })
     .await;
 }
