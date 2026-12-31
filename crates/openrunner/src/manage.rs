@@ -519,6 +519,12 @@ impl Manager {
         self.history.page(page, filter).await
     }
 
+    /// Keeps the jobs that start from now on in the history, also without a
+    /// web interface of this server.
+    pub fn record_jobs(&self) {
+        self.history.turn_on();
+    }
+
     /// The repositories and the registrations of the jobs in the history.
     ///
     /// # Errors

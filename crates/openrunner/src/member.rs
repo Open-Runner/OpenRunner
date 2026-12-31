@@ -25,6 +25,7 @@ use crate::config::{LogLevel, https_origin};
 use crate::files::{self, FileError};
 use crate::manage::Manager;
 use crate::serve::one_line;
+use crate::web;
 
 const FILE: &str = "center.json";
 
@@ -77,11 +78,16 @@ struct Stored {
     /// The origin of its web interface.
     url: String,
     token: String,
+    /// The name of this server at the center.
+    name: String,
 }
 
 /// The center in use.
 pub struct Joining {
     pub url: String,
+    /// The name of this server at the center, which no other server of it
+    /// has.
+    pub name: String,
     token: Secret,
 }
 
@@ -131,13 +137,15 @@ impl Membership {
         Ok(Some(Joining {
             url: https_origin(&stored.url).map_err(|_| broken())?,
             token: Secret::new(stored.token),
+            name: stored.name,
         }))
     }
 
-    fn save(&self, url: &str, token: String) -> Result<(), MemberError> {
+    fn save(&self, url: &str, name: &str, token: String) -> Result<(), MemberError> {
         let stored = Stored {
             url: url.to_owned(),
             token,
+            name: name.to_owned(),
         };
         let text = serde_json::to_string(&stored).map_err(|_| MemberError::Answer)?;
         Ok(files::write_sealed_for_owner(&self.path, text.as_bytes())?)
@@ -168,7 +176,7 @@ pub async fn join<T: Terminal>(
         name: name.to_owned(),
     };
     let joined = send(client, &[&url, center::JOIN_PATH].concat(), &join).await?;
-    membership.save(&url, joined.token)?;
+    membership.save(&url, name, joined.token)?;
     terminal.write(&format!(
         "This server belongs to the center {url} now, under the name {name}. The running service connects to it by itself.\n"
     ))?;
@@ -213,7 +221,8 @@ async fn send(client: &Client, url: &str, join: &Join) -> Result<Joined, MemberE
         Some("wrong_code") => MemberError::Code,
         Some("invalid_name") => MemberError::Name(join.name.clone()),
         Some("name_taken") => MemberError::Taken(join.name.clone()),
-        Some("not_found") => MemberError::Answer,
+        // An OpenRunner without these paths or without a login.
+        Some("not_found" | "wrong_origin") => MemberError::Answer,
         _ => MemberError::Refused(status),
     })
 }
@@ -260,17 +269,16 @@ impl<S: Serve> Following<S> {
         let mut wait = self.waits.first;
         let mut told: Option<String> = None;
         loop {
-            let started = Instant::now();
-            let failure = match self.membership.read() {
+            let (failure, held) = match self.membership.read() {
                 Ok(None) => {
                     (wait, told) = (self.waits.first, None);
                     tokio::time::sleep(self.waits.look).await;
                     continue;
                 }
                 Ok(Some(center)) => self.connection(&center, terminal).await?,
-                Err(error) => error.to_string(),
+                Err(error) => (error.to_string(), Duration::ZERO),
             };
-            if started.elapsed() >= self.waits.longest {
+            if held >= self.waits.longest {
                 (wait, told) = (self.waits.first, None);
             }
             // The same failure again is a detail.
@@ -287,28 +295,31 @@ impl<S: Serve> Following<S> {
         }
     }
 
-    /// Holds one connection to `center` until it ends, and gives the reason.
+    /// Holds one connection to `center` until it ends, and gives the reason
+    /// and how long it was open.
     async fn connection<T: Terminal>(
         &self,
         center: &Joining,
         terminal: &Rc<RefCell<T>>,
-    ) -> io::Result<String> {
+    ) -> io::Result<(String, Duration)> {
         let Some(url) = center.link() else {
-            return Ok("its address is not one".to_owned());
+            return Ok(("its address is not one".to_owned(), Duration::ZERO));
         };
         let opened = match link::connect(&self.client, &url, &center.token).await {
             Ok(opened) => opened,
-            Err(error) => return Ok(reason(&error)),
+            Err(error) => return Ok((reason(&error), Duration::ZERO)),
         };
+        let started = Instant::now();
         let line = format!("Connected to the center {}", center.url);
         terminal.borrow_mut().log(LogLevel::Info, &line)?;
         // The caller lives as long as the connection.
         let (_caller, calls) = link::caller();
         let ended = opened.run(&self.served, calls, Pace::USUAL).await;
-        Ok(ended.map_or_else(
+        let reason = ended.map_or_else(
             |error: LinkError| reason(&error),
             |()| "the center closed it".to_owned(),
-        ))
+        );
+        Ok((reason, started.elapsed()))
     }
 }
 
@@ -324,14 +335,17 @@ fn reason(error: &dyn std::error::Error) -> String {
 }
 
 /// What the center may ask of this server.
-pub struct OfCenter {
+pub struct OfCenter<T> {
     pub manager: Rc<Manager>,
+    pub terminal: Rc<RefCell<T>>,
 }
 
-impl Serve for OfCenter {
-    fn serve(&self, name: &str, _body: Value) -> impl Future<Output = Answer> {
-        std::future::ready(match name {
+impl<T: Terminal> Serve for OfCenter<T> {
+    async fn serve(&self, name: &str, body: Value) -> Answer {
+        match name {
             HELLO => {
+                // The center shows the jobs of this server.
+                self.manager.record_jobs();
                 let status = self.manager.status();
                 Ok(json!({
                     "protocol": PROTOCOL,
@@ -340,8 +354,17 @@ impl Serve for OfCenter {
                     "architecture": status.architecture,
                 }))
             }
+            web::REQUEST => {
+                let (answer, failure) = web::answer_center(body, &self.manager).await;
+                if let Some(failure) = failure {
+                    let line = format!("A request of the center failed: {failure}");
+                    let logged = self.terminal.borrow_mut().log(LogLevel::Error, &line);
+                    logged.map_err(|_| "internal".to_owned())?;
+                }
+                Ok(answer)
+            }
             _ => Err(UNKNOWN_CALL.to_owned()),
-        })
+        }
     }
 }
 

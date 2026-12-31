@@ -135,7 +135,15 @@ fn each_path_of_the_web_interface_has_its_tools() {
             // The browser of the owner brings the answer of GitHub to the
             // path that takes the App. The choices are for the lists of the
             // page: get_status and list_jobs give the same names.
-            Guarded::Session | Guarded::Start(Start::App) | Guarded::JobChoices => &[],
+            // The code of a new server needs the password of the admin, so no
+            // token gives one out.
+            Guarded::Session
+            | Guarded::Start(Start::App)
+            | Guarded::JobChoices
+            | Guarded::ServerCode
+            | Guarded::Servers
+            | Guarded::RemoveServer
+            | Guarded::OfServer(..) => &[],
             Guarded::Status => &["get_status"],
             Guarded::Jobs => &["list_jobs"],
             Guarded::Job(_) => &["get_job"],
@@ -171,6 +179,10 @@ fn each_path_of_the_web_interface_has_its_tools() {
         Guarded::ConnectApp,
         Guarded::ReadApp,
         Guarded::Start(Start::App),
+        Guarded::Servers,
+        Guarded::ServerCode,
+        Guarded::RemoveServer,
+        Guarded::OfServer(text(), Box::new(Guarded::Status)),
     ]
     .iter()
     .flat_map(tools)

@@ -107,6 +107,30 @@ async fn a_call_without_an_answer_ends_in_time_and_the_connection_stays() {
     .await;
 }
 
+// A call that never ends gives its place back, else a few of them would
+// use up what one side may run.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn calls_that_never_end_give_their_places_back() {
+    let (one, other) = streams();
+    let mut peer = hostile(other).await;
+    let (_caller, calls) = caller();
+    let accepted = Link::accepted(one).await;
+    let asks = async {
+        for id in 0..2 * RUNNING_LIMIT {
+            if id == RUNNING_LIMIT {
+                tokio::time::sleep(ANSWER_LIMIT + Duration::from_secs(1)).await;
+            }
+            let call = format!(r#"{{"kind":"call","id":{id},"name":"never"}}"#);
+            peer.send(Message::text(call)).await.unwrap();
+        }
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    };
+    tokio::select! {
+        ended = accepted.run(&Echo, calls, Pace::USUAL) => panic!("it ended: {ended:?}"),
+        () = asks => {}
+    }
+}
+
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn an_idle_connection_stays_open() {
     connected(async |center, _member| {

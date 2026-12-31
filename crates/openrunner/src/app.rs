@@ -917,10 +917,35 @@ async fn follow_app<T: Terminal>(
     sync.follow(Pace::USUAL, terminal).await
 }
 
+/// Tells whether an admin sees a new version: here, or at the center that
+/// this server may get while it runs.
+fn shown_to_admin(has_web: bool, membership: Option<Membership>) -> Box<dyn Fn() -> bool> {
+    Box::new(move || has_web || membership.as_ref().is_some_and(Membership::is_taken))
+}
+
+/// What keeps the connection to the center. Only the process that owns the
+/// data directory is the member.
+fn as_member<T: Terminal>(
+    membership: Option<Membership>,
+    jobs: &JobSettings,
+    manager: &Rc<Manager>,
+    terminal: &Rc<RefCell<T>>,
+) -> Option<Following<OfCenter<T>>> {
+    membership.map(|membership| Following {
+        membership,
+        client: jobs.feed_client.clone(),
+        served: OfCenter {
+            manager: Rc::clone(manager),
+            terminal: Rc::clone(terminal),
+        },
+        waits: member::Waits::USUAL,
+    })
+}
+
 /// Keeps the connection to the center of this server; a process without
 /// `following` never does.
 async fn follow_center<T: Terminal>(
-    following: Option<Following<OfCenter>>,
+    following: Option<Following<OfCenter<T>>>,
     terminal: &Rc<RefCell<T>>,
 ) -> io::Result<()> {
     match following {
@@ -1099,20 +1124,13 @@ fn serve_until_stopped<T: Terminal + 'static>(
             jobs.clock,
             terminal,
         );
-        // Only the process that owns the data directory is the member.
-        let membership = watched.membership.map(|membership| Following {
-            membership,
-            client: jobs.feed_client.clone(),
-            served: OfCenter {
-                manager: Rc::clone(&manager),
-            },
-            waits: member::Waits::USUAL,
-        });
+        let is_shown = shown_to_admin(listen.web.is_some(), watched.membership.clone());
+        let membership = as_member(watched.membership, &jobs, &manager, terminal);
         let auto_update = AutoUpdate {
             manager: Rc::clone(&manager),
             updates: watched.updates,
             is_on: watched.updates_itself,
-            is_shown: listen.web.is_some(),
+            is_shown,
         };
         let servers = Servers::bind(listen, &jobs.metrics, manager).await?;
         servers.announce(terminal)?;

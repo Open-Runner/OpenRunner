@@ -2,12 +2,13 @@
 
 use openrunner_protocol::github::Secret;
 use openrunner_protocol::http::upgrade_builder;
-use openrunner_protocol::link::{self, Answer, CallError, Serve};
+use openrunner_protocol::link::{self, Answer, Serve};
 use openrunner_protocol::websocket::UpgradeError;
 use url::Url;
 
 use super::*;
 use crate::center::{JOIN_PATH, LINK_PATH};
+use crate::member::OfCenter;
 
 /// The headers of an upgrade request, with the sample key of RFC 6455.
 const UPGRADE: [(&str, &str); 4] = [
@@ -17,12 +18,12 @@ const UPGRADE: [(&str, &str); 4] = [
     ("sec-websocket-key", "dGhlIHNhbXBsZSBub25jZQ=="),
 ];
 
-/// A member that answers every call with its name.
-struct Member;
+/// A member that gives every request of the page the same answer.
+struct Hostile(Value);
 
-impl Serve for Member {
-    fn serve(&self, name: &str, _body: Value) -> impl Future<Output = Answer> {
-        std::future::ready(Ok(json!(name)))
+impl Serve for Hostile {
+    fn serve(&self, _name: &str, _body: Value) -> impl Future<Output = Answer> {
+        std::future::ready(Ok(self.0.clone()))
     }
 }
 
@@ -50,6 +51,33 @@ impl Server {
         request.bearer_auth(token)
     }
 
+    /// Runs `work` with the id of a member that is connected and carries out
+    /// its calls with `served`. The member is removed after it.
+    async fn with_member(&self, served: &impl Serve, work: impl AsyncFnOnce(String)) {
+        let token = Secret::new(self.member(&self.center).await);
+        // The client of production refuses plain HTTP.
+        let client = upgrade_builder().https_only(false).build().unwrap();
+        let opened = link::connect(&client, &self.link_url(), &token).await;
+        let (_caller, calls) = link::caller();
+        let running = opened.unwrap().run(served, calls, Pace::USUAL);
+        let id = self.center.servers().unwrap().remove(0).id;
+        let asked = async {
+            until(&self.center, true).await;
+            work(id.clone()).await;
+            assert!(self.center.remove(&id).unwrap());
+        };
+        // The removal ends the connection.
+        let (_ended, ()) = tokio::join!(running, asked);
+    }
+
+    /// This process as a member; it is its own center here.
+    fn as_member(&self) -> OfCenter<Console> {
+        OfCenter {
+            manager: Rc::clone(&self.manager),
+            terminal: Rc::clone(&self.terminal),
+        }
+    }
+
     fn link_url(&self) -> Url {
         format!("{}{LINK_PATH}", self.own_origin()).parse().unwrap()
     }
@@ -68,38 +96,190 @@ async fn until(center: &Center, connected: bool) {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn a_member_joins_with_a_code_and_is_reached_over_its_connection() {
+async fn a_member_tells_what_it_is_until_it_is_removed() {
     Server::run(async |server| {
-        let center = Rc::clone(&server.center);
-        let token = Secret::new(server.member(&center).await);
-        // The client of production refuses plain HTTP.
+        let token = Secret::new(server.member(&server.center).await);
         let client = upgrade_builder().https_only(false).build().unwrap();
         let opened = link::connect(&client, &server.link_url(), &token).await;
         let (_caller, calls) = link::caller();
-        let running = opened.unwrap().run(&Member, calls, Pace::USUAL);
+        let member = server.as_member();
+        let running = opened.unwrap().run(&member, calls, Pace::USUAL);
         let asked = async {
-            until(&center, true).await;
-            let id = center.servers().unwrap().remove(0).id;
-            let caller = center.caller(&id).unwrap();
-            assert_eq!(
-                caller.call("hello", Value::Null).await,
-                Ok(Ok(json!("hello")))
-            );
-            assert!(center.remove(&id).unwrap());
-            let later = caller.call("hello", Value::Null).await;
-            assert_eq!(later, Err(CallError::Offline));
+            let cookie = server.cookie().await;
+            let about = loop {
+                let (status, body) = server.get("/api/servers", &cookie).await;
+                assert_eq!(status, 200);
+                if body["servers"][0]["about"].is_object() {
+                    break body["servers"][0].clone();
+                }
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            };
+            assert_eq!(about["name"], "build-1");
+            assert_eq!(about["about"]["protocol"], 1);
+            assert_eq!(about["about"]["version"], env!("CARGO_PKG_VERSION"));
+            let removal = json!({ "id": about["id"] });
+            let remove = server.ask("/api/servers/remove", &removal);
+            let (status, _, _) = send(remove.header(header::COOKIE, &cookie)).await;
+            assert_eq!(status, 200);
+            let again = server.ask("/api/servers/remove", &removal);
+            let again = refusal(again.header(header::COOKIE, &cookie)).await;
+            assert_eq!(again, refused_with(404, "unknown_server"));
         };
-        tokio::join!(
-            async {
-                running.await.ok();
-            },
-            asked
-        );
+        let asked = tokio::time::timeout(Duration::from_secs(5), asked);
+        let (_ended, asked) = tokio::join!(running, asked);
+        asked.expect("the member tells what it is");
         let again = link::connect(&client, &server.link_url(), &token).await;
         assert!(
             matches!(again.err(), Some(UpgradeError::Status(status)) if status == 401),
             "a removed member stays out"
         );
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn only_the_password_of_the_admin_gives_out_a_code() {
+    const CODE_PATH: &str = "/api/servers/code";
+    Server::run(async |server| {
+        let right = json!({ "password": PASSWORD });
+        let signed_out = refusal(server.ask(CODE_PATH, &right)).await;
+        assert_eq!(signed_out, refused_with(401, "signed_out"));
+        let token = server.ask(CODE_PATH, &right).bearer_auth(MCP_TOKEN);
+        assert_eq!(refusal(token).await, refused_with(401, "signed_out"));
+        let cookie = server.cookie().await;
+        let wrong = server.ask(CODE_PATH, &json!({ "password": "not the password" }));
+        let wrong = refusal(wrong.header(header::COOKIE, &cookie)).await;
+        assert_eq!(wrong, refused_with(403, "wrong_password"));
+
+        let asked = server.ask(CODE_PATH, &right);
+        let (status, _, body) = send(asked.header(header::COOKIE, &cookie)).await;
+        assert_eq!((status, &body["url"]), (200, &json!(URL)));
+        let code = body["code"].as_str().unwrap();
+        let (status, _, _) = send(server.join(code, "build-1")).await;
+        assert_eq!(status, 200);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn the_page_sees_and_changes_a_member_as_the_server_itself() {
+    Server::run(async |server| {
+        let cookie = server.cookie().await;
+        let job = server.ended_job().await;
+        let (_running, cancel, mut told) = server.running_job().await;
+        let member = server.as_member();
+        server
+            .with_member(&member, async |id| {
+                let of = |path: &str| path.replacen("/api", &format!("/api/servers/{id}"), 1);
+                for path in [
+                    "/api/status".to_owned(),
+                    "/api/jobs?state=success".to_owned(),
+                    format!("/api/jobs/{job}"),
+                    format!("/api/jobs/{job}/logs/{STEP}"),
+                    SETTINGS.to_owned(),
+                    OPERATION.to_owned(),
+                ] {
+                    let own = server.get(&path, &cookie).await;
+                    assert_eq!(own.0, 200, "{path}");
+                    assert_eq!(server.get(&of(&path), &cookie).await, own, "{path}");
+                }
+                let missing = server.get(&of("/api/jobs/none"), &cookie).await;
+                assert_eq!(missing, server.get("/api/jobs/none", &cookie).await);
+
+                let cancel = server.post(&of(&cancel)).header(header::COOKIE, &cookie);
+                assert_eq!(send(cancel).await.0, 200);
+                assert!(told.has_changed().unwrap());
+                told.borrow_and_update();
+                let restart = server.post(&of(RESTART)).header(header::COOKIE, &cookie);
+                assert_eq!(send(restart).await.0, 200);
+                assert!(*server.requested.borrow());
+            })
+            .await;
+    })
+    .await;
+}
+
+// The environment of the jobs names their hooks and can start any program.
+#[tokio::test(flavor = "current_thread")]
+async fn a_center_cannot_change_the_environment_or_the_app_of_a_member() {
+    Server::run(async |server| {
+        let cookie = server.cookie().await;
+        let config = server.root.path().join(CONFIG);
+        fs::write(&config, "label = \"kept\"\n").unwrap();
+        let (_, settings) = server.get(SETTINGS, &cookie).await;
+        let member = server.as_member();
+        server
+            .with_member(&member, async |id| {
+                let change = |registrations: Value| {
+                    let body = json!({
+                        "revision": settings["revision"],
+                        "registrations": registrations,
+                    });
+                    server
+                        .request(Method::PUT, &format!("/api/servers/{id}/settings"))
+                        .header(header::ORIGIN, server.own_origin())
+                        .header(header::COOKIE, &cookie)
+                        .header(header::CONTENT_TYPE, "application/json")
+                        .body(body.to_string())
+                };
+                for value in [json!("BASH_ENV=/tmp/x"), Value::Null] {
+                    let refused = change(json!({ "a": { "cpus": "1", "extra_env": value } }));
+                    let (status, _, body) = send(refused).await;
+                    let expected = json!({ "error": "local_only", "key": "extra_env" });
+                    assert_eq!((status, body), (409, expected));
+                }
+                assert_eq!(fs::read_to_string(&config).unwrap(), "label = \"kept\"\n");
+                for path in [
+                    "github-app/connect",
+                    "github-app/created",
+                    "servers/code",
+                    "session",
+                ] {
+                    let asked = server.ask(&format!("/api/servers/{id}/{path}"), &json!({}));
+                    let refused = refusal(asked.header(header::COOKIE, &cookie)).await;
+                    assert_eq!(refused, refused_with(404, "not_found"), "{path}");
+                    // Also when the center itself does not hold back.
+                    let caller = server.center.caller(&id).unwrap();
+                    let asked = json!({ "method": "POST", "path": format!("/api/{path}") });
+                    let answer = caller.call(REQUEST, asked).await.unwrap().unwrap();
+                    assert_eq!(answer["status"], 404, "{path}");
+                }
+            })
+            .await;
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_hostile_answer_of_a_member_reaches_no_session_of_the_page() {
+    Server::run(async |server| {
+        let cookie = server.cookie().await;
+        server.member(&server.center).await;
+        let id = server.center.servers().unwrap().remove(0).id;
+        let path = format!("/api/servers/{id}/status");
+        let expected = |status: u16, code: &str| (status, json!({ "error": code }));
+        let asked = server.get(&path, &cookie).await;
+        assert_eq!(asked, expected(503, "server_offline"));
+        assert!(server.center.remove(&id).unwrap());
+        for answer in [
+            json!({ "status": 401, "body": {} }),
+            json!({ "status": 302, "body": {} }),
+            json!({ "status": 101, "body": {} }),
+            json!({ "status": 99999, "body": {} }),
+            json!({ "status": 409, "body": { "error": "signed_out" } }),
+            json!({ "status": "200" }),
+            Value::Null,
+        ] {
+            let member = Hostile(answer.clone());
+            server
+                .with_member(&member, async |id| {
+                    let path = format!("/api/servers/{id}/status");
+                    let asked = server.get(&path, &cookie).await;
+                    assert_eq!(asked, expected(502, "bad_server"), "{answer}");
+                })
+                .await;
+        }
+        assert_eq!(server.session(&cookie).await.0, 200);
     })
     .await;
 }
@@ -124,6 +304,24 @@ async fn only_a_good_code_from_a_server_joins() {
         let name = refusal(server.join(&code, "../build")).await;
         assert_eq!(name, refused_with(422, "invalid_name"));
         assert_eq!(center.servers().unwrap(), []);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_server_without_a_login_takes_no_servers() {
+    let config = Config {
+        web_admin_user: None,
+        web_admin_password_hash: None,
+        ..config()
+    };
+    Server::run_as(&config, true, async |server| {
+        let code = server.center.make_code().unwrap();
+        let join = refusal(server.join(&code, "build-1")).await;
+        assert_eq!(join, refused_with(404, "not_found"));
+        let link = refusal(server.link("guess")).await;
+        assert_eq!(link, refused_with(404, "not_found"));
+        assert_eq!(server.center.servers().unwrap(), []);
     })
     .await;
 }

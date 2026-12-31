@@ -16,7 +16,7 @@ use tokio::sync::oneshot;
 use tokio::time::Instant;
 
 use crate::files::{self, Access, FileError};
-use crate::member::Membership;
+use crate::member::{HELLO, Membership};
 use crate::password::PasswordError;
 use crate::token::{self, TokenHash};
 
@@ -87,6 +87,32 @@ pub struct ServerView {
     pub id: String,
     pub name: String,
     pub connected: bool,
+    /// What it told of itself; none before it did.
+    pub about: Option<About>,
+}
+
+/// What a member tells of itself when it connects.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
+pub struct About {
+    /// The number of the calls that it knows.
+    pub protocol: u32,
+    pub version: String,
+    pub os: String,
+    pub architecture: String,
+}
+
+impl About {
+    /// The answer of a member, if it is one that can be shown.
+    fn of(answer: Value) -> Option<Self> {
+        let about: Self = serde_json::from_value(answer).ok()?;
+        let is_short = |text: &String| {
+            text.len() <= NAME_LIMIT && text.bytes().all(|byte| byte.is_ascii_graphic())
+        };
+        let is_shown = [&about.version, &about.os, &about.architecture]
+            .into_iter()
+            .all(is_short);
+        is_shown.then_some(about)
+    }
 }
 
 struct Code {
@@ -99,6 +125,7 @@ struct Online {
     /// Tells it from a later connection of the same member.
     number: u64,
     caller: Caller,
+    about: Option<About>,
     /// The connection ends when this is dropped.
     _open: oneshot::Sender<()>,
 }
@@ -263,6 +290,7 @@ impl Center {
         let online = self.online.borrow();
         let view = |member: Member| ServerView {
             connected: online.contains_key(&member.id),
+            about: online.get(&member.id).and_then(|it| it.about.clone()),
             id: member.id,
             name: member.name,
         };
@@ -293,7 +321,8 @@ impl Center {
         self.last.set(number);
         let online = Online {
             number,
-            caller,
+            caller: caller.clone(),
+            about: None,
             _open: open,
         };
         self.online.borrow_mut().insert(id.to_owned(), online);
@@ -305,9 +334,25 @@ impl Center {
         let link = Link::accepted(stream).await;
         tokio::select! {
             ended = link.run(&OfMember, calls, pace) => ended,
+            () = self.greet(id, number, &caller) => Ok(()),
             // The member was removed or has a newer connection.
             _ = closed => Ok(()),
         }
+    }
+}
+
+impl Center {
+    /// Asks the member `id` what it is and keeps the answer beside the
+    /// connection `number`. It does not end, so that it ends no connection.
+    async fn greet(&self, id: &str, number: u64, caller: &Caller) {
+        if let Ok(Ok(answer)) = caller.call(HELLO, Value::Null).await {
+            let mut online = self.online.borrow_mut();
+            let entry = online.get_mut(id).filter(|it| it.number == number);
+            if let Some(entry) = entry {
+                entry.about = About::of(answer);
+            }
+        }
+        std::future::pending::<()>().await;
     }
 }
 

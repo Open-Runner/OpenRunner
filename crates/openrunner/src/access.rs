@@ -122,6 +122,23 @@ impl Access {
         self.open_session().map(Some)
     }
 
+    /// Whether `password` is the one of the admin. A wrong one waits as a
+    /// wrong login does.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the password cannot be checked.
+    pub async fn confirms(&self, password: String) -> Result<bool, PasswordError> {
+        let Some(known) = self.credentials.borrow().clone() else {
+            return Ok(false);
+        };
+        let is_right = self.matches(&known, &known.user, password).await?;
+        if !is_right {
+            tokio::time::sleep(REFUSAL_WAIT).await;
+        }
+        Ok(is_right)
+    }
+
     /// The password is checked for a wrong user too, so that the time of the
     /// answer does not tell which of them was wrong.
     async fn matches(

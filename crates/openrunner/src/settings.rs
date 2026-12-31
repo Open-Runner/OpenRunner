@@ -368,7 +368,7 @@ fn kept_by_registrations(config: &Config) -> [&BTreeMap<String, bool>; 2] {
 
 /// The one of them that is a table in the file: environment variables. A
 /// change and the view have it as text with a line `NAME=value` for each.
-const EXTRA_ENV: &str = "extra_env";
+pub(crate) const EXTRA_ENV: &str = "extra_env";
 
 fn address_text(address: Option<std::net::SocketAddr>) -> String {
     address.map_or_default(|address| address.to_string())

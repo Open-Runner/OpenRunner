@@ -75,6 +75,7 @@ struct Server {
     updates: Rc<Updates>,
     /// The operation that nobody carries out.
     current: Current,
+    manager: Rc<Manager>,
     /// The servers that this one manages.
     center: Rc<Center>,
     /// The directory of the process.
@@ -120,6 +121,7 @@ impl Server {
             client: client.build().unwrap(),
             current: worker.current(),
             center: Rc::clone(manager.center()),
+            manager: Rc::clone(&manager),
             history,
             live,
             requested,

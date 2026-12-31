@@ -24,7 +24,7 @@ pub struct AutoUpdate {
     pub is_on: watch::Receiver<bool>,
     /// Whether the admin is shown a new version. The process looks for one
     /// then also while the setting is off.
-    pub is_shown: bool,
+    pub is_shown: Box<dyn Fn() -> bool>,
 }
 
 impl AutoUpdate {
@@ -42,8 +42,12 @@ impl AutoUpdate {
     ) -> io::Result<()> {
         tokio::time::sleep(looks.first).await;
         loop {
-            if !self.is_shown {
-                turned(&mut self.is_on).await;
+            // A server can get an admin that sees it while the process runs.
+            while !(self.is_shown)() && !*self.is_on.borrow() {
+                tokio::select! {
+                    () = turned(&mut self.is_on) => {}
+                    () = tokio::time::sleep(looks.first) => {}
+                }
             }
             let found = self.look(terminal).await?;
             let is_on = *self.is_on.borrow_and_update();

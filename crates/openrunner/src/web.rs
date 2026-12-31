@@ -10,6 +10,7 @@
 
 use std::cell::RefCell;
 use std::convert::Infallible;
+use std::error::Error;
 use std::fmt;
 use std::io;
 use std::net::SocketAddr;
@@ -19,14 +20,14 @@ use std::str::FromStr;
 use std::time::Duration;
 
 use http_body_util::{BodyExt, Full, LengthLimitError, Limited};
-use hyper::body::{Bytes, Incoming};
+use hyper::body::{Body, Bytes, Incoming};
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
 use hyper::upgrade::OnUpgrade;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
-use openrunner_protocol::link::Pace;
+use openrunner_protocol::link::{CallError, Caller, Pace};
 use openrunner_protocol::websocket;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
@@ -48,7 +49,7 @@ use crate::mcp;
 use crate::operation::{Operation, OperationError};
 use crate::restart::RestartError;
 use crate::serve::turned;
-use crate::settings::SettingsError;
+use crate::settings::{EXTRA_ENV, SettingsError};
 use crate::web_page::{
     self, Asset, LANGUAGE_COOKIE, Language, Preferences, THEME_COOKIE, Theme, asset,
 };
@@ -217,6 +218,20 @@ impl From<CenterError> for Refusal {
     }
 }
 
+const WRONG_PASSWORD: Refusal = Refusal::new(StatusCode::FORBIDDEN, "wrong_password");
+const UNKNOWN_SERVER: Refusal = Refusal::new(StatusCode::NOT_FOUND, "unknown_server");
+const SERVER_OFFLINE: Refusal = Refusal::new(StatusCode::SERVICE_UNAVAILABLE, "server_offline");
+const SERVER_TIMEOUT: Refusal = Refusal::new(StatusCode::GATEWAY_TIMEOUT, "server_timeout");
+const SERVER_TOO_OLD: Refusal = Refusal::new(StatusCode::CONFLICT, "server_too_old");
+const BAD_SERVER: Refusal = Refusal::new(StatusCode::BAD_GATEWAY, "bad_server");
+/// Tells that a center may not change this on a member.
+pub(crate) const LOCAL_ONLY: Refusal = Refusal {
+    status: StatusCode::CONFLICT,
+    code: "local_only",
+    key: Some(EXTRA_ENV),
+    header: None,
+    failure: None,
+};
 const WRONG_CODE: Refusal = Refusal::new(StatusCode::UNAUTHORIZED, "wrong_code");
 const INVALID_NAME: Refusal = Refusal::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid_name");
 const NAME_TAKEN: Refusal = Refusal::new(StatusCode::CONFLICT, "name_taken");
@@ -475,6 +490,11 @@ pub(crate) fn text_answer(kind: &'static str, text: impl Into<Bytes>) -> Answer 
     answer
 }
 
+/// The body of a request, from a client or from the center.
+trait Sent: Body<Error: Into<Box<dyn Error + Send + Sync>>> {}
+
+impl<B: Body<Error: Into<Box<dyn Error + Send + Sync>>>> Sent for B {}
+
 /// What a path stands for.
 enum Target {
     /// It is there for everyone.
@@ -507,6 +527,13 @@ enum Guarded {
     ConnectApp,
     /// Reads the repositories of the GitHub App at once.
     ReadApp,
+    /// The servers that this one manages.
+    Servers,
+    /// Makes the code with which a server joins.
+    ServerCode,
+    RemoveServer,
+    /// A path of the server with this id.
+    OfServer(String, Box<Self>),
 }
 
 /// A path that starts an operation.
@@ -534,26 +561,9 @@ impl Target {
     /// The methods it takes, as the `Allow` header names them.
     fn methods(&self) -> &'static str {
         match self {
-            Self::Guarded(Guarded::Settings) => "GET, PUT",
-            Self::Open(Open::Login | Open::Logout | Open::Preferences)
-            | Self::Guarded(
-                Guarded::Cancel(_)
-                | Guarded::Restart
-                | Guarded::Start(_)
-                | Guarded::ConnectApp
-                | Guarded::ReadApp,
-            ) => "POST",
-            Self::Open(Open::Page | Open::Asset(_))
-            | Self::Guarded(
-                Guarded::Session
-                | Guarded::Status
-                | Guarded::Jobs
-                | Guarded::JobChoices
-                | Guarded::Job(_)
-                | Guarded::Log(..)
-                | Guarded::Summary(..)
-                | Guarded::Operation,
-            ) => "GET",
+            Self::Guarded(guarded) => guarded.methods(),
+            Self::Open(Open::Login | Open::Logout | Open::Preferences) => "POST",
+            Self::Open(Open::Page | Open::Asset(_)) => "GET",
         }
     }
 }
@@ -579,7 +589,67 @@ impl Guarded {
             ["jobs", id, "cancel"] => Some(Self::Cancel(id.to_owned())),
             ["jobs", id, "logs", step] => Some(Self::Log(id.to_owned(), step.to_owned())),
             ["jobs", id, "summaries", step] => Some(Self::Summary(id.to_owned(), step.to_owned())),
+            ["servers"] => Some(Self::Servers),
+            ["servers", "code"] => Some(Self::ServerCode),
+            ["servers", "remove"] => Some(Self::RemoveServer),
+            ["servers", id, ref rest @ ..] => {
+                let path = ["/api/", &rest.join("/")].concat();
+                let asked = Self::of(&path).filter(Self::is_for_center)?;
+                Some(Self::OfServer(id.to_owned(), Box::new(asked)))
+            }
             _ => None,
+        }
+    }
+
+    /// Whether a center may ask a member for it.
+    fn is_for_center(&self) -> bool {
+        match self {
+            Self::Status
+            | Self::Jobs
+            | Self::JobChoices
+            | Self::Job(_)
+            | Self::Log(..)
+            | Self::Summary(..)
+            | Self::Cancel(_)
+            | Self::Restart
+            | Self::Settings
+            | Self::Operation
+            | Self::Start(Start::AddRegistration | Start::RemoveRegistration | Start::Update) => {
+                true
+            }
+            // A member has no user, no App and no members of its own there.
+            Self::Session
+            | Self::Start(Start::App)
+            | Self::ConnectApp
+            | Self::ReadApp
+            | Self::Servers
+            | Self::ServerCode
+            | Self::RemoveServer
+            | Self::OfServer(..) => false,
+        }
+    }
+
+    /// The methods it takes, as the `Allow` header names them.
+    fn methods(&self) -> &'static str {
+        match self {
+            Self::OfServer(_, asked) => asked.methods(),
+            Self::Settings => "GET, PUT",
+            Self::Cancel(_)
+            | Self::Restart
+            | Self::Start(_)
+            | Self::ConnectApp
+            | Self::ReadApp
+            | Self::ServerCode
+            | Self::RemoveServer => "POST",
+            Self::Session
+            | Self::Status
+            | Self::Jobs
+            | Self::JobChoices
+            | Self::Job(_)
+            | Self::Log(..)
+            | Self::Summary(..)
+            | Self::Operation
+            | Self::Servers => "GET",
         }
     }
 }
@@ -636,6 +706,10 @@ async fn answer_mcp(request: Request<Incoming>, site: &Site) -> Result<Answer, R
 /// browser and names no origin.
 fn check_member<B>(request: &Request<B>, site: &Site) -> Result<(), Refusal> {
     check_host(request.headers(), site)?;
+    // Without a login no code was ever given out.
+    if !site.access.has_login() {
+        return Err(NOT_FOUND);
+    }
     if request.headers().contains_key(header::ORIGIN) {
         return Err(WRONG_ORIGIN);
     }
@@ -772,13 +846,18 @@ async fn answer_guarded(
     let token = cookie(request.headers(), COOKIE).ok_or(SIGNED_OUT)?;
     let token = token.to_owned();
     let user = site.access.user(&token).ok_or(SIGNED_OUT)?;
-    let mut answer = carry_out(guarded, request, &user, &site.manager).await?;
+    let mut answer = match guarded {
+        Guarded::Servers | Guarded::ServerCode | Guarded::RemoveServer | Guarded::OfServer(..) => {
+            of_servers(guarded, request, site).await?
+        }
+        guarded => carry_out(guarded, request, &user, &site.manager).await?,
+    };
     set_cookie(&mut answer, COOKIE, &token, SESSION_LIFE)?;
     Ok(answer)
 }
 
 /// Shows the settings, after a change with `PUT`.
-async fn settings(request: Request<Incoming>, manager: &Manager) -> Result<Answer, Refusal> {
+async fn settings<B: Sent>(request: Request<B>, manager: &Manager) -> Result<Answer, Refusal> {
     if request.method() != Method::PUT {
         return serialized(Ok(manager.settings()?));
     }
@@ -786,9 +865,9 @@ async fn settings(request: Request<Incoming>, manager: &Manager) -> Result<Answe
     serialized(Ok(manager.change_settings(&change).await?))
 }
 
-async fn carry_out(
+async fn carry_out<B: Sent>(
     guarded: Guarded,
-    request: Request<Incoming>,
+    request: Request<B>,
     user: &str,
     manager: &Manager,
 ) -> Result<Answer, Refusal> {
@@ -802,6 +881,10 @@ async fn carry_out(
         Guarded::ReadApp => {
             manager.read_app();
             Ok(json_answer(&json!({})))
+        }
+        // They need more than the manager and are answered before.
+        Guarded::Servers | Guarded::ServerCode | Guarded::RemoveServer | Guarded::OfServer(..) => {
+            Err(NOT_FOUND)
         }
         Guarded::Session => Ok(json_answer(&json!({ "user": user }))),
         Guarded::Status => serialized(Ok(manager.status())),
@@ -828,10 +911,158 @@ async fn carry_out(
     }
 }
 
-/// The operation that `start` starts with the body of `request`.
-async fn started(
-    start: Start,
+#[derive(Deserialize)]
+struct Password {
+    password: String,
+}
+
+#[derive(Deserialize)]
+struct Removed {
+    id: String,
+}
+
+/// Answers what the page asks about the members of this center.
+async fn of_servers(
+    guarded: Guarded,
     request: Request<Incoming>,
+    site: &Site,
+) -> Result<Answer, Refusal> {
+    let center = site.manager.center();
+    match guarded {
+        Guarded::ServerCode => {
+            // An open session alone gives out no code.
+            let Password { password } = read_as(request).await?;
+            let confirmed = site.access.confirms(password).await;
+            if !confirmed.map_err(|error| Refusal::internal(&error))? {
+                return Err(WRONG_PASSWORD);
+            }
+            let url = site.access.url();
+            Ok(json_answer(
+                &json!({ "code": center.make_code()?, "url": url }),
+            ))
+        }
+        Guarded::RemoveServer => {
+            let Removed { id } = read_as(request).await?;
+            if !center.remove(&id)? {
+                return Err(UNKNOWN_SERVER);
+            }
+            Ok(json_answer(&json!({})))
+        }
+        Guarded::OfServer(id, _) => ask_member(&id, request, center).await,
+        _ => serialized(Ok(json!({ "servers": center.servers()? }))),
+    }
+}
+
+/// The call that passes a request of the page on to a member.
+pub(crate) const REQUEST: &str = "request";
+
+/// A request of the page that a member answers.
+#[derive(Serialize, Deserialize)]
+struct Asked {
+    method: String,
+    /// With its query, as the page of the member would ask for it.
+    path: String,
+    #[serde(default)]
+    body: Value,
+}
+
+/// The answer of a member to [`Asked`].
+#[derive(Serialize, Deserialize)]
+struct Replied {
+    status: u16,
+    body: Value,
+}
+
+/// Passes `request` on to the member `id`. Its answer is not trusted: only
+/// JSON and the status go on to the page.
+async fn ask_member(
+    id: &str,
+    request: Request<Incoming>,
+    center: &Center,
+) -> Result<Answer, Refusal> {
+    let prefix = format!("/api/servers/{id}");
+    let path = request.uri().path_and_query().map(ToString::to_string);
+    let path = path.as_deref().and_then(|path| path.strip_prefix(&prefix));
+    let mut asked = Asked {
+        method: request.method().to_string(),
+        path: ["/api", path.ok_or(NOT_FOUND)?].concat(),
+        body: Value::Null,
+    };
+    let caller = center.caller(id).ok_or(SERVER_OFFLINE)?;
+    // A request without a body names no type of one.
+    if request.headers().contains_key(header::CONTENT_TYPE) {
+        asked.body = read_as(request).await?;
+    }
+    let asked = serde_json::to_value(asked).map_err(|error| Refusal::internal(&error))?;
+    trusted(call_member(&caller, REQUEST, asked).await?)
+}
+
+/// The answer of a member to the call `name`.
+async fn call_member(caller: &Caller, name: &'static str, body: Value) -> Result<Value, Refusal> {
+    let replied = caller.call(name, body).await.map_err(|error| match error {
+        CallError::Offline => SERVER_OFFLINE,
+        CallError::Timeout => SERVER_TIMEOUT,
+    })?;
+    replied.map_err(|_| SERVER_TOO_OLD)
+}
+
+/// The answer of a member as one that the page may get. The session belongs
+/// to this server, so no member may end it.
+fn trusted(replied: Value) -> Result<Answer, Refusal> {
+    let Replied { status, body } = serde_json::from_value(replied).map_err(|_| BAD_SERVER)?;
+    let is_allowed = matches!(status, 200 | 400 | 402..=599) && body["error"] != SIGNED_OUT.code;
+    let status = StatusCode::from_u16(status).ok().filter(|_| is_allowed);
+    let mut answer = json_answer(&body);
+    *answer.status_mut() = status.ok_or(BAD_SERVER)?;
+    Ok(answer)
+}
+
+/// Answers a request that the center passed on, and gives what failed in
+/// this server for its log.
+pub(crate) async fn answer_center(asked: Value, manager: &Manager) -> (Value, Option<String>) {
+    let answered = match for_center(asked, manager).await {
+        Ok(body) => (StatusCode::OK, body, None),
+        Err(refusal) => (refusal.status, refusal.shown(), refusal.failure),
+    };
+    let (status, body, failure) = answered;
+    (json!({ "status": status.as_u16(), "body": body }), failure)
+}
+
+async fn for_center(asked: Value, manager: &Manager) -> Result<Value, Refusal> {
+    let asked: Asked = serde_json::from_value(asked).map_err(|_| BAD_REQUEST)?;
+    let request = Request::builder()
+        .method(asked.method.as_str())
+        .uri(asked.path.as_str())
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Full::<Bytes>::from(asked.body.to_string()))
+        .map_err(|_| BAD_REQUEST)?;
+    let guarded = Guarded::of(request.uri().path()).filter(Guarded::is_for_center);
+    let guarded = guarded.ok_or(NOT_FOUND)?;
+    check_method(&request, guarded.methods())?;
+    if matches!(guarded, Guarded::Settings) && changes_programs(&asked.body) {
+        return Err(LOCAL_ONLY);
+    }
+    let answer = carry_out(guarded, request, "", manager).await?;
+    let Ok(body) = answer.into_body().collect().await;
+    serde_json::from_slice(&body.to_bytes()).map_err(|error| Refusal::internal(&error))
+}
+
+/// Whether the change of settings `change` names the environment of the
+/// jobs. That can start any program on the host, also through a hook, so
+/// only this server itself may change it.
+pub(crate) fn changes_programs(change: &Value) -> bool {
+    let registrations = change["registrations"].as_object();
+    registrations.is_some_and(|registrations| {
+        registrations
+            .values()
+            .any(|values| values.get(EXTRA_ENV).is_some())
+    })
+}
+
+/// The operation that `start` starts with the body of `request`.
+async fn started<B: Sent>(
+    start: Start,
+    request: Request<B>,
     manager: &Manager,
 ) -> Result<Operation, Refusal> {
     Ok(match start {
@@ -995,12 +1226,12 @@ pub(crate) fn cookie<'a>(headers: &'a HeaderMap, name: &str) -> Option<&'a str> 
 
 /// The JSON body of `request`. What is wrong with it is not told, since the
 /// body may hold a secret.
-async fn read_as<T: DeserializeOwned>(request: Request<Incoming>) -> Result<T, Refusal> {
+async fn read_as<T: DeserializeOwned>(request: Request<impl Sent>) -> Result<T, Refusal> {
     let body = read_json(request).await?;
     serde_json::from_slice(&body).map_err(|_| BAD_REQUEST)
 }
 
-async fn read_json(request: Request<Incoming>) -> Result<Bytes, Refusal> {
+async fn read_json(request: Request<impl Sent>) -> Result<Bytes, Refusal> {
     let kind = only_value(request.headers(), &header::CONTENT_TYPE).unwrap_or_default();
     let kind = kind.split(';').next().unwrap_or_default().trim();
     if !kind.eq_ignore_ascii_case("application/json") {

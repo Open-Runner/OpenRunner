@@ -117,6 +117,24 @@ async fn a_new_connection_of_a_member_ends_its_old_one() {
 }
 
 #[test]
+fn only_a_short_plain_answer_tells_of_a_member() {
+    let about = |version: &str| {
+        About::of(serde_json::json!({
+            "protocol": 1, "version": version, "os": "Linux", "architecture": "ARM64",
+        }))
+    };
+    assert_eq!(
+        about("1.9.1").map(|about| about.version),
+        Some("1.9.1".to_owned())
+    );
+    let long = "1".repeat(65);
+    for wrong in [long.as_str(), "1\n2", "\u{1b}[31m", "ş"] {
+        assert_eq!(about(wrong), None, "{wrong:?}");
+    }
+    assert_eq!(About::of(Value::Null), None);
+}
+
+#[test]
 fn a_member_gives_out_no_code() {
     let root = TempDir::new().unwrap();
     files::write_private(&root.path().join("center.json"), b"{}").unwrap();

@@ -229,7 +229,7 @@ pub struct History(Rc<Shared>);
 
 struct Shared {
     dir: PathBuf,
-    on: bool,
+    on: Cell<bool>,
     limits: Cell<Limits>,
     running: RunningJobs,
 }
@@ -240,7 +240,7 @@ impl History {
     pub fn new(dir: PathBuf, limits: Limits, on: bool) -> Self {
         Self(Rc::new(Shared {
             dir,
-            on,
+            on: Cell::new(on),
             limits: Cell::new(limits),
             running: RunningJobs::default(),
         }))
@@ -248,7 +248,12 @@ impl History {
 
     #[must_use]
     pub fn is_on(&self) -> bool {
-        self.0.on
+        self.0.on.get()
+    }
+
+    /// Records the jobs that start from now on.
+    pub fn turn_on(&self) {
+        self.0.on.set(true);
     }
 
     /// Puts other limits in use from the next [`History::prune`] on.

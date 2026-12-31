@@ -132,7 +132,7 @@ impl Process {
             manager: Rc::clone(&self.manager),
             updates: Rc::clone(&self.updates),
             is_on: self.turn.subscribe(),
-            is_shown,
+            is_shown: Box::new(move || is_shown),
         };
         tokio::select! {
             ended = auto_update.follow(looks, &self.log) => panic!("the looks ended: {ended:?}"),

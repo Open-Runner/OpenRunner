@@ -62,6 +62,7 @@ async fn a_join_keeps_the_center_and_shows_no_secret() {
     let center = Membership::new(root.path()).read().unwrap().unwrap();
     assert_eq!(format!("{}/", center.url), tls.url("/"));
     assert_eq!(center.token.expose(), TOKEN);
+    assert_eq!(center.name, "build-1");
 
     let (again, _) = try_join(&tls, &root).await;
     assert!(matches!(again, Err(MemberError::Joined)), "{again:?}");
@@ -72,7 +73,11 @@ async fn a_refused_join_tells_why_and_writes_nothing() {
     let refused = |status: u16, code: &str| {
         ResponseTemplate::new(status).set_body_json(json!({ "error": code }))
     };
-    let cases: [(ResponseTemplate, Is); 6] = [
+    let cases: [(ResponseTemplate, Is); 7] = [
+        // What a version without these paths answers.
+        (refused(403, "wrong_origin"), |e| {
+            matches!(e, MemberError::Answer)
+        }),
         (refused(401, "wrong_code"), |e| {
             matches!(e, MemberError::Code)
         }),
@@ -89,7 +94,8 @@ async fn a_refused_join_tells_why_and_writes_nothing() {
             matches!(e, MemberError::Answer)
         }),
         (
-            ResponseTemplate::new(200).set_body_string("x".repeat(ANSWER_BYTES + 1)),
+            ResponseTemplate::new(200)
+                .set_body_json(json!({ "token": TOKEN, "more": "x".repeat(ANSWER_BYTES) })),
             |e| matches!(e, MemberError::Answer),
         ),
     ];
@@ -137,7 +143,7 @@ async fn follow_for(server: &WsServer, count: usize) -> Vec<String> {
     let root = TempDir::new().unwrap();
     let membership = Membership::new(root.path());
     let url = format!("https://localhost:{}", server.port());
-    membership.save(&url, TOKEN.to_owned()).unwrap();
+    membership.save(&url, "build-1", TOKEN.to_owned()).unwrap();
     let terminal = Rc::new(RefCell::new(Console::default()));
     let following = Following {
         membership,
