@@ -197,6 +197,19 @@ pub(crate) fn write_sealed(path: &Path, contents: &[u8]) -> Result<(), FileError
     write_private(path, contents)
 }
 
+/// [`write_sealed`], with the owner that [`write_private_for_owner`] gives
+/// the file, for a command that another user than the service runs.
+///
+/// # Errors
+///
+/// Fails as those two do.
+pub(crate) fn write_sealed_for_owner(path: &Path, contents: &[u8]) -> Result<(), FileError> {
+    #[cfg(windows)]
+    return write_sealed(path, contents);
+    #[cfg(unix)]
+    write_private_for_owner(path, contents)
+}
+
 /// [`read_text`], with `None` when `path` does not exist.
 ///
 /// # Errors

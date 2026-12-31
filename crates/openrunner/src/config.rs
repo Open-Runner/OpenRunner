@@ -1259,7 +1259,7 @@ fn loopback_address(value: &str) -> Result<SocketAddr, String> {
 }
 
 /// The origin of an `https` URL that has nothing after its host and port.
-fn https_origin(value: &str) -> Result<String, String> {
+pub(crate) fn https_origin(value: &str) -> Result<String, String> {
     let url = url::Url::parse(value).map_err(|error| format!("must be an https URL: {error}"))?;
     let origin = url.origin().ascii_serialization();
     // Anything else the URL holds makes its text differ from the origin's.

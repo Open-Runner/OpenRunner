@@ -5,7 +5,7 @@
 //! without regard to case, the first value of an argument wins, and a word
 //! that starts with a single `-` is ignored. An unknown option does not stop
 //! the process: it is reported and the command goes on. The words after the
-//! command `set` are its values and no commands.
+//! commands `set` and `join` are their values and no commands.
 
 use std::ffi::OsString;
 
@@ -19,6 +19,8 @@ pub const STATUS: &str = "status";
 pub const DOCTOR: &str = "doctor";
 pub const SETTINGS: &str = "settings";
 pub const SET: &str = "set";
+/// Makes this server a member of a center.
+pub const JOIN: &str = "join";
 pub const WEB_PASSWORD: &str = "web-password";
 pub const MCP_TOKEN: &str = "mcp-token";
 /// The two words of the command `app connect`.
@@ -70,11 +72,14 @@ const RUN_OPTIONS: [&str; 2] = ["jitconfig", "startuptype"];
 
 const UPDATE_OPTIONS: [&str; 4] = ["check", "version", "bin-link", "force"];
 
+/// The option of `join`.
+pub const NAME: &str = "name";
+
 /// The option of `set`.
 pub const REGISTRATION: &str = "registration";
 
 /// The commands and their options, in the order they are tested.
-const COMMANDS: [(&str, &[&str]); 14] = [
+const COMMANDS: [(&str, &[&str]); 15] = [
     (CONFIGURE, &CONFIGURE_OPTIONS),
     (REMOVE, &REMOVE_OPTIONS),
     (RUN, &RUN_OPTIONS),
@@ -85,6 +90,7 @@ const COMMANDS: [(&str, &[&str]); 14] = [
     (DOCTOR, &[]),
     (SETTINGS, &[]),
     (SET, &[REGISTRATION]),
+    (JOIN, &[NAME]),
     (WEB_PASSWORD, &[]),
     (MCP_TOKEN, &[]),
     (APP, &[]),
@@ -165,7 +171,7 @@ pub struct NotText {
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct CommandLine {
     pub commands: Vec<String>,
-    /// The words after the command `set`, as they were given.
+    /// The words after the command `set` or `join`, as they were given.
     pub values: Vec<String>,
     pub flags: Vec<String>,
     pub args: Vec<(String, String)>,
@@ -300,7 +306,7 @@ pub fn parse(words: impl IntoIterator<Item = OsString>) -> Result<CommandLine, N
         has_args = has_args || word.starts_with("--");
         if word == "/?" {
             line.add_flag("help");
-        } else if !has_args && line.has_command(SET) {
+        } else if !has_args && (line.has_command(SET) || line.has_command(JOIN)) {
             line.values.push(word);
         } else if !has_args {
             line.commands.push(word.trim().to_owned());

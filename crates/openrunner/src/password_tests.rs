@@ -18,7 +18,7 @@ pub(crate) struct Console {
 }
 
 impl Console {
-    fn with(secrets: &[&'static str]) -> Self {
+    pub(crate) fn with(secrets: &[&'static str]) -> Self {
         Self {
             secrets: secrets.iter().copied().collect(),
             ..Self::default()

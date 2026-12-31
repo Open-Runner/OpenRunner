@@ -14,6 +14,7 @@ pub mod auth_migration;
 pub mod auto_update;
 pub mod cache_server;
 mod cache_store;
+pub mod center;
 pub mod cli;
 pub mod command;
 pub mod composite;
@@ -63,6 +64,7 @@ pub mod log_file;
 pub mod manage;
 mod mcp;
 mod mcp_tools;
+pub mod member;
 pub mod metrics;
 #[cfg(unix)]
 mod open_files;

@@ -23,8 +23,11 @@ use hyper::body::{Bytes, Incoming};
 use hyper::header::{self, HeaderMap, HeaderName, HeaderValue};
 use hyper::server::conn::http1;
 use hyper::service::service_fn;
+use hyper::upgrade::OnUpgrade;
 use hyper::{Method, Request, Response, StatusCode};
 use hyper_util::rt::{TokioIo, TokioTimer};
+use openrunner_protocol::link::Pace;
+use openrunner_protocol::websocket;
 use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -36,7 +39,9 @@ use tokio::time::Instant;
 use crate::access::{Access, SESSION_LIFE};
 use crate::app_connect::{self, Created};
 use crate::app_page::{self, Told};
+use crate::center::{self, Center, CenterError, Join};
 use crate::command::Terminal;
+use crate::config::LogLevel;
 use crate::history_reader::{Cursor, JobFilter, ReadError};
 use crate::manage::Manager;
 use crate::mcp;
@@ -197,6 +202,28 @@ impl From<OperationError> for Refusal {
     }
 }
 
+impl From<CenterError> for Refusal {
+    fn from(error: CenterError) -> Self {
+        match error {
+            CenterError::Code => WRONG_CODE,
+            CenterError::Name => INVALID_NAME,
+            CenterError::Taken => NAME_TAKEN,
+            CenterError::Full => TOO_MANY_SERVERS,
+            CenterError::IsMember => IS_MEMBER,
+            error @ (CenterError::File(_) | CenterError::Broken(_) | CenterError::Random(_)) => {
+                Self::internal(&error)
+            }
+        }
+    }
+}
+
+const WRONG_CODE: Refusal = Refusal::new(StatusCode::UNAUTHORIZED, "wrong_code");
+const INVALID_NAME: Refusal = Refusal::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid_name");
+const NAME_TAKEN: Refusal = Refusal::new(StatusCode::CONFLICT, "name_taken");
+const IS_MEMBER: Refusal = Refusal::new(StatusCode::CONFLICT, "is_member");
+const TOO_MANY_SERVERS: Refusal = Refusal::new(StatusCode::CONFLICT, "too_many_servers");
+/// Tells a member that the center knows its token no more.
+const NO_MEMBER: Refusal = Refusal::new(StatusCode::UNAUTHORIZED, "no_member");
 pub(crate) const BAD_REQUEST: Refusal = Refusal::new(StatusCode::BAD_REQUEST, "bad_request");
 const WRONG_LOGIN: Refusal = Refusal::new(StatusCode::UNAUTHORIZED, "wrong_login");
 const SIGNED_OUT: Refusal = Refusal::new(StatusCode::UNAUTHORIZED, "signed_out");
@@ -238,6 +265,13 @@ struct Site {
     /// The `host:port` names of the listener.
     names: [String; 2],
     failures: mpsc::UnboundedSender<String>,
+    links: mpsc::UnboundedSender<MemberLink>,
+}
+
+/// The connection of a member that is about to change to a websocket.
+struct MemberLink {
+    member: String,
+    upgrade: OnUpgrade,
 }
 
 impl Site {
@@ -302,7 +336,13 @@ pub async fn serve<T: Terminal>(
     terminal: &Rc<RefCell<T>>,
 ) -> io::Result<()> {
     let (failures, mut failed) = mpsc::unbounded_channel();
+    let (links, mut linked) = mpsc::unbounded_channel();
+    let center = Rc::clone(manager.center());
+    // They count apart from the connections of browsers. There are at most
+    // as many as members, since a new one of a member ends its old one.
+    let mut members = JoinSet::new();
     let site = Rc::new(Site {
+        links,
         access,
         manager,
         names: local_names(listener.local_addr()?),
@@ -315,6 +355,19 @@ pub async fn serve<T: Terminal>(
             () = turned(&mut shutdown) => return Ok(()),
             Some(ended) = connections.join_next() => ended.err().map(|error| error.to_string()),
             Some(failure) = failed.recv() => Some(failure),
+            Some(link) = linked.recv() => {
+                members.spawn_local(keep_member(link, Rc::clone(&center)));
+                None
+            }
+            Some(ended) = members.join_next() => match ended {
+                Ok(Some(line)) => {
+                    // The member connects again by itself.
+                    terminal.borrow_mut().log(LogLevel::Warn, &line)?;
+                    None
+                }
+                Ok(None) => None,
+                Err(error) => Some(error.to_string()),
+            },
             stream = accept(&listener, accept_from), if connections.len() < MAX_CONNECTIONS => {
                 match stream {
                     Ok(stream) => {
@@ -341,6 +394,20 @@ async fn accept(listener: &TcpListener, from: Instant) -> io::Result<TcpStream> 
     listener.accept().await.map(|(stream, _)| stream)
 }
 
+/// Keeps the connection of a member until it ends, and gives why it broke.
+async fn keep_member(link: MemberLink, center: Rc<Center>) -> Option<String> {
+    let kept = match link.upgrade.await {
+        Ok(stream) => {
+            let stream = TokioIo::new(stream);
+            let kept = center.keep(&link.member, stream, Pace::USUAL).await;
+            kept.map_err(|error| error.to_string())
+        }
+        Err(error) => Err(error.to_string()),
+    };
+    let failure = kept.err()?;
+    Some(format!("The connection of another server ended: {failure}"))
+}
+
 async fn serve_connection(stream: TcpStream, site: Rc<Site>) {
     let service = service_fn(|request| {
         let site = Rc::clone(&site);
@@ -350,7 +417,8 @@ async fn serve_connection(stream: TcpStream, site: Rc<Site>) {
         .timer(TokioTimer::new())
         .header_read_timeout(HEADER_LIMIT)
         .max_buf_size(MAX_BUFFER)
-        .serve_connection(TokioIo::new(stream), service);
+        .serve_connection(TokioIo::new(stream), service)
+        .with_upgrades();
     // It fails when the client goes away or sends no request, and then
     // nobody is left to answer.
     connection.await.ok();
@@ -564,9 +632,50 @@ async fn answer_mcp(request: Request<Incoming>, site: &Site) -> Result<Answer, R
     Ok(answer)
 }
 
+/// Refuses what a page sends to a path of the members: a server is no
+/// browser and names no origin.
+fn check_member<B>(request: &Request<B>, site: &Site) -> Result<(), Refusal> {
+    check_host(request.headers(), site)?;
+    if request.headers().contains_key(header::ORIGIN) {
+        return Err(WRONG_ORIGIN);
+    }
+    Ok(())
+}
+
+/// Takes a server that brings a code of this center as a member.
+async fn join(request: Request<Incoming>, site: &Site) -> Result<Answer, Refusal> {
+    check_member(&request, site)?;
+    check_method(&request, "POST")?;
+    let join: Join = read_as(request).await?;
+    serialized(Ok(site.manager.center().join(&join)?))
+}
+
+/// Changes the connection of a member with its token to a websocket.
+fn link(mut request: Request<Incoming>, site: &Site) -> Result<Answer, Refusal> {
+    check_member(&request, site)?;
+    check_method(&request, "GET")?;
+    let token = bearer(request.headers()).ok_or(NO_MEMBER)?;
+    let member = site.manager.center().member(token)?.ok_or(NO_MEMBER)?;
+    let accept = websocket::accept(request.headers()).ok_or(BAD_REQUEST)?;
+    let accept = HeaderValue::from_str(&accept).map_err(|error| Refusal::internal(&error))?;
+    let upgrade = hyper::upgrade::on(&mut request);
+    // The receiver is gone only when the server ends.
+    site.links.send(MemberLink { member, upgrade }).ok();
+    let mut answer = Response::new(Full::default());
+    *answer.status_mut() = StatusCode::SWITCHING_PROTOCOLS;
+    let headers = answer.headers_mut();
+    headers.insert(header::CONNECTION, HeaderValue::from_static("Upgrade"));
+    headers.insert(header::UPGRADE, HeaderValue::from_static("websocket"));
+    headers.insert(header::SEC_WEBSOCKET_ACCEPT, accept);
+    Ok(answer)
+}
+
 async fn route(request: Request<Incoming>, site: &Site) -> Result<Answer, Refusal> {
-    if request.uri().path() == mcp::PATH {
-        return answer_mcp(request, site).await;
+    match request.uri().path() {
+        mcp::PATH => return answer_mcp(request, site).await,
+        center::JOIN_PATH => return join(request, site).await,
+        center::LINK_PATH => return link(request, site),
+        _ => {}
     }
     check_source(&request, site)?;
     if let Some(answer) = app_page(&request, site).await? {

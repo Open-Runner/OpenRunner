@@ -11,6 +11,7 @@ use tokio::sync::{Notify, oneshot};
 
 use crate::app_connect::{Created, Form, Pending};
 use crate::app_sync::{LastRead, Seen as AppRead};
+use crate::center::Center;
 use crate::command::ServerKind;
 use crate::gate::{Gate, Hold};
 use crate::github_app::ConnectedApp;
@@ -198,6 +199,7 @@ pub struct Manager {
     app_read: AppRead,
     /// Tells the one that reads them to read at once.
     app_asked: Rc<Notify>,
+    center: Rc<Center>,
 }
 
 impl Manager {
@@ -211,7 +213,10 @@ impl Manager {
         operations: Operations,
     ) -> Self {
         let jobs = host.jobs.get();
+        let root = operations.store().root();
+        let data_dir = root.parent().unwrap_or(root);
         Self {
+            center: Rc::new(Center::new(data_dir, &jobs.machine_name)),
             machine: jobs.machine_name.clone(),
             os: host.identity.os.clone(),
             architecture: host.identity.architecture.clone(),
@@ -246,6 +251,12 @@ impl Manager {
     #[must_use]
     pub fn app_read(&self) -> AppRead {
         Rc::clone(&self.app_read)
+    }
+
+    /// The other servers that this one manages.
+    #[must_use]
+    pub fn center(&self) -> &Rc<Center> {
+        &self.center
     }
 
     /// The name of this machine.

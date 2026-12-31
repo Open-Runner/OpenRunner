@@ -33,6 +33,8 @@ use crate::updates::tests::{NEW, find, updates};
 
 #[path = "web_tests_mcp.rs"]
 mod mcp;
+#[path = "web_tests_member.rs"]
+mod member;
 
 const URL: &str = "https://runner.example.com";
 const SESSION: &str = "/api/session";
@@ -73,6 +75,8 @@ struct Server {
     updates: Rc<Updates>,
     /// The operation that nobody carries out.
     current: Current,
+    /// The servers that this one manages.
+    center: Rc<Center>,
     /// The directory of the process.
     root: TempDir,
 }
@@ -105,22 +109,24 @@ impl Server {
         let updates = updates(root.path(), Rc::clone(&store), Client::new());
         // Nobody carries the operations out, so a started one goes on.
         let (operations, worker) = offline(root.path(), Rc::clone(&store), Rc::clone(&updates));
+        let (history, live) = (jobs.history.clone(), Rc::clone(&jobs.live));
+        let now = SystemTime::UNIX_EPOCH;
+        let manager = Manager::new(&hosting(jobs), now, restarter, store, operations);
+        let manager = Rc::new(manager);
         // The way to GitHub is looked at, not taken.
         let client = Client::builder().no_proxy().redirect(Policy::none());
         let server = Self {
             address: listener.local_addr().unwrap(),
             client: client.build().unwrap(),
             current: worker.current(),
-            history: jobs.history.clone(),
-            live: Rc::clone(&jobs.live),
+            center: Rc::clone(manager.center()),
+            history,
+            live,
             requested,
             terminal: Rc::clone(&terminal),
             updates,
             root,
         };
-        let now = SystemTime::UNIX_EPOCH;
-        let manager = Manager::new(&hosting(jobs), now, restarter, store, operations);
-        let manager = Rc::new(manager);
         let access = Rc::new(Access::new(config));
         let (_stop, shutdown) = watch::channel(false);
         let local = LocalSet::new();

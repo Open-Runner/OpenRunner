@@ -1,0 +1,136 @@
+use std::fs;
+
+use tempfile::TempDir;
+
+use super::*;
+
+const MACHINE: &str = "center-host";
+
+fn center(root: &TempDir) -> Center {
+    Center::new(root.path(), MACHINE)
+}
+
+fn join(center: &Center, code: &str, name: &str) -> Result<String, CenterError> {
+    let join = Join {
+        code: code.to_owned(),
+        name: name.to_owned(),
+    };
+    center.join(&join).map(|joined| joined.token)
+}
+
+fn names(center: &Center) -> Vec<String> {
+    let servers = center.servers().unwrap();
+    servers.into_iter().map(|server| server.name).collect()
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_code_takes_one_server_whose_token_only_the_member_has() {
+    let root = TempDir::new().unwrap();
+    let center = center(&root);
+    let code = center.make_code().unwrap();
+    let token = join(&center, &code, "build-1").unwrap();
+    let id = center.servers().unwrap().remove(0).id;
+    assert_eq!(center.member(&token).unwrap(), Some(id));
+
+    let again = join(&center, &code, "build-2");
+    assert!(matches!(again, Err(CenterError::Code)));
+    assert_eq!(names(&center), ["build-1"]);
+
+    let file = fs::read_to_string(root.path().join(FILE)).unwrap();
+    assert!(!file.contains(&token) && !file.contains(&code));
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_code_that_is_old_guessed_or_replaced_is_refused() {
+    let root = TempDir::new().unwrap();
+    let center = center(&root);
+    let refused = |code: &str| matches!(join(&center, code, "build-1"), Err(CenterError::Code));
+    assert!(refused(""), "without a code that is out");
+
+    let replaced = center.make_code().unwrap();
+    let code = center.make_code().unwrap();
+    assert!(refused("") && refused("guess") && refused(&replaced));
+
+    // Ten minutes.
+    tokio::time::sleep(Duration::from_secs(600)).await;
+    assert!(refused(&code));
+    assert!(!root.path().join(FILE).exists());
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_name_that_cannot_be_used_leaves_the_code_good() {
+    let root = TempDir::new().unwrap();
+    let center = center(&root);
+    let first = center.make_code().unwrap();
+    join(&center, &first, "build-1").unwrap();
+    let code = center.make_code().unwrap();
+    let long = "x".repeat(65);
+    for name in ["", ".hidden", "a b", "a/b", "ş", "a\n", long.as_str()] {
+        let refused = join(&center, &code, name);
+        assert!(matches!(refused, Err(CenterError::Name)), "{name:?}");
+    }
+    for name in ["BUILD-1", "Center-Host"] {
+        let refused = join(&center, &code, name);
+        assert!(matches!(refused, Err(CenterError::Taken)), "{name:?}");
+    }
+    assert_eq!(names(&center), ["build-1"]);
+    join(&center, &code, "build-2").unwrap();
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_removed_member_loses_its_token_and_its_connection() {
+    let root = TempDir::new().unwrap();
+    let center = center(&root);
+    let code = center.make_code().unwrap();
+    let token = join(&center, &code, "build-1").unwrap();
+    let id = center.member(&token).unwrap().unwrap();
+    let (stream, _peer) = tokio::io::duplex(1024);
+    let (ended, ()) = tokio::join!(center.keep(&id, stream, Pace::USUAL), async {
+        assert!(center.servers().unwrap()[0].connected);
+        assert!(!center.remove("unknown").unwrap());
+        assert!(center.remove(&id).unwrap());
+    });
+    assert!(ended.is_ok(), "{ended:?}");
+    assert_eq!(center.member(&token).unwrap(), None);
+    assert!(center.caller(&id).is_none());
+    assert_eq!(names(&center), Vec::<String>::new());
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_new_connection_of_a_member_ends_its_old_one() {
+    let root = TempDir::new().unwrap();
+    let center = center(&root);
+    let (old, _old_peer) = tokio::io::duplex(1024);
+    let (new, new_peer) = tokio::io::duplex(1024);
+    tokio::join!(
+        async {
+            center.keep("id", old, Pace::USUAL).await.unwrap();
+            assert!(center.caller("id").is_some(), "the new one stays");
+            drop(new_peer);
+        },
+        async {
+            // The member went away without a close.
+            center.keep("id", new, Pace::USUAL).await.ok();
+            assert!(center.caller("id").is_none());
+        },
+    );
+}
+
+#[test]
+fn a_member_gives_out_no_code() {
+    let root = TempDir::new().unwrap();
+    files::write_private(&root.path().join("center.json"), b"{}").unwrap();
+    let refused = center(&root).make_code();
+    assert!(matches!(refused, Err(CenterError::IsMember)));
+}
+
+#[test]
+fn a_file_that_is_not_the_one_of_the_servers_is_told_and_kept() {
+    let root = TempDir::new().unwrap();
+    let path = root.path().join(FILE);
+    files::write_private(&path, b"{}").unwrap();
+    let center = center(&root);
+    assert!(matches!(center.servers(), Err(CenterError::Broken(_))));
+    assert!(matches!(center.member("x"), Err(CenterError::Broken(_))));
+    assert_eq!(fs::read(&path).unwrap(), b"{}");
+}

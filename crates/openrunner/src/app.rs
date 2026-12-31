@@ -47,6 +47,7 @@ use crate::job_images::JobImages;
 use crate::list::{self, ListError};
 use crate::listener::{Host, Identity, ServiceClients};
 use crate::manage::Manager;
+use crate::member::{self, Following, MemberError, Membership, OfCenter};
 use crate::metrics::{self, Metrics};
 #[cfg(unix)]
 use crate::open_files;
@@ -144,6 +145,8 @@ pub enum AppError {
     #[error(transparent)]
     Request(#[from] RequestError),
     #[error(transparent)]
+    Member(#[from] MemberError),
+    #[error(transparent)]
     List(#[from] ListError),
     #[error(transparent)]
     Set(#[from] SetError),
@@ -220,6 +223,9 @@ fn dispatch<T: Terminal + 'static>(
     if line.has_command(cli::APP) && line.has_command(cli::CONNECT) {
         return connect_app(&env, config_path, terminal);
     }
+    if line.has_command(cli::JOIN) {
+        return join_center(&line, &env, config_path, terminal);
+    }
     inspect(&line, &env, config_path, terminal)
 }
 
@@ -263,6 +269,26 @@ fn connect_app<T: Terminal>(
     let connect = app_listen::connect(&api, &client, &apps, &machine, &mut terminal);
     let connected = runtime()?.block_on(LocalSet::new().run_until(connect))?;
     Ok(exit_code(connected))
+}
+
+/// `join`: makes this server a member of the center that the line names.
+fn join_center<T: Terminal>(
+    line: &CommandLine,
+    env: &[(String, String)],
+    config_path: &Path,
+    mut terminal: T,
+) -> Result<u8, AppError> {
+    let [address] = &line.values[..] else {
+        terminal.write_error("Name the center: openrunner join https://<address>")?;
+        return Ok(TERMINATED_ERROR);
+    };
+    let config = load_config(config_path, env)?;
+    let machine = host::detect(&config)?.default_name;
+    let name = line.arg(cli::NAME).unwrap_or(&machine);
+    let (_, client, _) = client(env, &mut terminal)?;
+    let join = member::join(&client, &config.data_dir, address, name, &mut terminal);
+    runtime()?.block_on(join)?;
+    Ok(0)
 }
 
 /// `settings` and `set`.
@@ -651,6 +677,7 @@ fn start_serving<T: Terminal + 'static>(
         marks: Marks::new(&config.data_dir),
         is_on: syncs_app,
     });
+    let membership = followed.as_ref().map(|_| Membership::new(&config.data_dir));
     let (operations, worker) = operations(
         github,
         store,
@@ -661,6 +688,7 @@ fn start_serving<T: Terminal + 'static>(
     );
     let watched = Watched {
         app_sync,
+        membership,
         installed: installed.as_ref(),
         start_check: installed.as_ref().map(|_| check),
         settings,
@@ -840,6 +868,8 @@ struct Watched<'a> {
     updates_itself: watch::Receiver<bool>,
     /// There in the process that keeps the registrations of the GitHub App.
     app_sync: Option<AppFollowing>,
+    /// There in the process that owns the data directory.
+    membership: Option<Membership>,
     reloader: Option<Reloader>,
     changes: Option<Changes>,
 }
@@ -885,6 +915,18 @@ async fn follow_app<T: Terminal>(
         },
     };
     sync.follow(Pace::USUAL, terminal).await
+}
+
+/// Keeps the connection to the center of this server; a process without
+/// `following` never does.
+async fn follow_center<T: Terminal>(
+    following: Option<Following<OfCenter>>,
+    terminal: &Rc<RefCell<T>>,
+) -> io::Result<()> {
+    match following {
+        Some(following) => following.follow(terminal).await,
+        None => Ok(()),
+    }
 }
 
 /// Follows the registrations of `store`; a JIT config leaves the store
@@ -1057,6 +1099,15 @@ fn serve_until_stopped<T: Terminal + 'static>(
             jobs.clock,
             terminal,
         );
+        // Only the process that owns the data directory is the member.
+        let membership = watched.membership.map(|membership| Following {
+            membership,
+            client: jobs.feed_client.clone(),
+            served: OfCenter {
+                manager: Rc::clone(&manager),
+            },
+            waits: member::Waits::USUAL,
+        });
         let auto_update = AutoUpdate {
             manager: Rc::clone(&manager),
             updates: watched.updates,
@@ -1095,6 +1146,7 @@ fn serve_until_stopped<T: Terminal + 'static>(
                 jobs.gate.follow(&jobs.env, terminal),
                 auto_update.follow(Looks::DAILY, terminal),
                 Box::pin(app_sync),
+                Box::pin(follow_center(membership, terminal)),
             )
             .map(|_| ())
         });

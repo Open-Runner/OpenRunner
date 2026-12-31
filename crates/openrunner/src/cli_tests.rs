@@ -218,6 +218,15 @@ fn reload_is_a_command_without_options() {
 
 /// A value may be a word that names a command.
 #[test]
+fn the_address_after_join_is_a_value_and_no_command() {
+    let words = ["join", "https://center.example.com", "--name", "build-1"];
+    let parsed = parse(words.map(OsString::from)).unwrap();
+    assert_eq!(parsed.values, ["https://center.example.com"]);
+    assert_eq!(parsed.arg(NAME), Some("build-1"));
+    assert_eq!(parsed.unknown(), Vec::<String>::new());
+}
+
+#[test]
 fn the_words_after_set_are_values_and_no_commands() {
     let parsed = line(&["Set", "label", " run ", "--registration", "remove"]);
     assert_eq!(parsed.commands, owned(&["Set"]));
