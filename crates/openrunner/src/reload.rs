@@ -337,8 +337,7 @@ impl Reloader {
         let mut jobs = JobSettings::clone(&self.in_use.jobs.get());
         jobs.image.clone_from(&next.default_image);
         jobs.execution_mode = next.execution_mode;
-        jobs.fork_pull_requests_disabled
-            .clone_from(&next.fork_pull_requests_disabled);
+        jobs.fork_pull_requests.clone_from(&next.fork_pull_requests);
         jobs.keep_workspace.clone_from(&next.keep_workspace);
         jobs.registration_limits
             .clone_from(&next.registration_limits);

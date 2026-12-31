@@ -11,7 +11,7 @@ One `openrunner` process serves multiple repository, organization, and enterpris
 - **Hybrid execution (`auto`, `host`, `container`)**: By default (`execution_mode = "auto"`), plain jobs execute directly on the host without requiring Docker, while jobs using `container:`, `services:`, Docker registry actions, or Dockerfile actions run in Docker containers when Docker is available.
 - **Cross-platform support**: Published static Linux binaries (`linux-x64` and `linux-arm64`), an Apple Silicon macOS binary (`darwin-arm64`), and Windows binaries (`windows-x64` and `windows-arm64`), each signed with `minisign` and verified during `openrunner update`.
 - **Drop-in `systemd`, `LaunchAgent`, and Windows service deployment**: Install scripts (`deploy/install.sh`, `deploy/install-macos.sh`, and `deploy/install.ps1`) preview changes in dry-run mode first, let only the service account and the administrators read the settings, apply SELinux `bin_t` labels where enforcing, and switch versions atomically.
-- **Built-in observability and controls**: Optional Prometheus `/metrics` endpoint, fork pull request rejection per registration, shared action/tool cache size limits, startup crash cleanup, and pre/post-job hook scripts.
+- **Built-in observability and controls**: Optional Prometheus `/metrics` endpoint, fork pull requests refused by default, shared action/tool cache size limits, startup crash cleanup, and pre/post-job hook scripts.
 - **Optional web interface and MCP server**: Follow jobs live, read their logs, change settings, add registrations, and install updates from a browser or from an AI client. Both are off by default and listen only on the machine itself.
 
 ## Supported Platforms

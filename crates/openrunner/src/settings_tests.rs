@@ -119,7 +119,7 @@ async fn each_kind_of_setting_comes_back_as_it_was_written() {
         "history_max_size": "1536MB",
         "max_concurrent_jobs": 2,
         "min_free_disk": "10GB",
-        "fork_pull_requests_disabled": ["a", "b"],
+        "fork_pull_requests": true,
         "auto_update": true,
         "execution_mode": "container",
         "log_level": "debug",
@@ -175,6 +175,7 @@ async fn a_value_of_a_registration_can_be_removed() {
         memory: None,
         execution_mode: None,
         cache_server: None,
+        fork_pull_requests: None,
         keep_workspace: None,
         keep_workspace_fork_pull_requests: None,
         extra_env: None,
@@ -389,7 +390,7 @@ async fn a_value_the_service_cannot_use_is_refused() {
         ("min_free_disk", json!(10)),
         ("auto_update", json!("true")),
         ("auto_update", json!(1)),
-        ("fork_pull_requests_disabled", json!(["a", 1])),
+        ("fork_pull_requests", json!("true")),
     ] {
         let error = file.refused(json!({ "settings": { key: value } })).await;
         assert!(
@@ -409,7 +410,6 @@ async fn a_value_the_service_cannot_use_is_refused() {
         ("log_format", json!("xml")),
         ("web_listen", json!("0.0.0.0:8090")),
         ("web_url", json!("javascript:alert(1)")),
-        ("fork_pull_requests_disabled", json!(["../a"])),
     ] {
         let error = file.refused(json!({ "settings": { key: value } })).await;
         assert!(
@@ -466,11 +466,38 @@ async fn a_registration_is_forgotten_in_every_form_the_file_may_have() {
     }
 }
 
+/// The older list must not hold on to a registration whose value changed.
+#[tokio::test(start_paused = true)]
+async fn a_changed_value_about_forks_leaves_the_older_list() {
+    let text = "fork_pull_requests = true\nfork_pull_requests_disabled = [\"a\", \"b\"]\n";
+    let file = File::new(Some(text), &[]);
+    let own = |name: &str| {
+        let mut all = file.view().registrations.into_iter();
+        all.find(|one| one.name == name)
+            .and_then(|one| one.fork_pull_requests)
+    };
+    assert_eq!((own("a"), own("b")), (Some("false"), Some("false")));
+    let change = json!({ "a": { "fork_pull_requests": null } });
+    file.change(json!({ "registrations": change }))
+        .await
+        .unwrap();
+    assert_eq!((own("a"), own("b")), (None, Some("false")));
+    let change = json!({ "b": { "fork_pull_requests": "true" } });
+    file.change(json!({ "registrations": change }))
+        .await
+        .unwrap();
+    assert_eq!(own("b"), Some("true"));
+}
+
 #[tokio::test(start_paused = true)]
 async fn a_comment_among_the_listed_names_stays() {
     let text = "fork_pull_requests_disabled = [\n    \"a\",\n    # Public.\n    \"b\",\n    \"c\",\n    # Last.\n    \"a\",\n]\n";
     let file = File::new(Some(text), &[]);
-    let listed = || file.shown("fork_pull_requests_disabled").value;
+    let listed = || {
+        let refusing = |one: &RegistrationView| one.fork_pull_requests == Some("false");
+        let all = file.view().registrations.into_iter();
+        json!(all.filter(refusing).map(|one| one.name).collect::<Vec<_>>())
+    };
     assert!(file.store.forget("a").unwrap());
     assert_eq!(listed(), json!(["b", "c"]));
     assert!(file.store.forget("b").unwrap());

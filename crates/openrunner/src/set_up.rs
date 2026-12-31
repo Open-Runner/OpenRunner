@@ -338,11 +338,7 @@ fn check_fork_allowed(
     work_name: &str,
     body: &JobBody,
 ) -> Result<(), String> {
-    let fork_disabled = settings
-        .fork_pull_requests_disabled
-        .iter()
-        .any(|name| name == work_name);
-    if fork_disabled && is_fork_pull_request(body) {
+    if !settings.fork_pull_requests.is_on_for(work_name) && is_fork_pull_request(body) {
         return Err(FORK_PULL_REQUEST.to_owned());
     }
     Ok(())

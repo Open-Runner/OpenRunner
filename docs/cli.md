@@ -188,13 +188,13 @@ Changes one setting in the config file. A running service uses the change at onc
 ```sh
 sudo -u openrunner openrunner set max_concurrent_jobs 2
 sudo -u openrunner openrunner set min_free_disk 10GB
-sudo -u openrunner openrunner set fork_pull_requests_disabled repo-a,repo-b
+sudo -u openrunner openrunner set fork_pull_requests true --registration repo-a
 sudo -u openrunner openrunner set execution_mode container --registration repo-a
 ```
 
 | Option                  | Type   | Description                                                                                                                                                                                       |
 |-------------------------|--------|---------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `--registration <name>` | String | Change `cpus`, `memory`, `execution_mode`, `cache_server`, `keep_workspace`, `keep_workspace_fork_pull_requests`, or `extra_env` only for this registration; the value `""` removes the own value |
+| `--registration <name>` | String | Change `cpus`, `memory`, `execution_mode`, `cache_server`, `fork_pull_requests`, `keep_workspace`, `keep_workspace_fork_pull_requests`, or `extra_env` only for this registration; the value `""` removes the own value |
 
 `extra_env` takes all [environment variables of the registration](configuration.md#environment-variables-for-the-jobs-of-one-registration) at once, one `NAME=value` on each line. A variable that the new value does not name is removed:
 

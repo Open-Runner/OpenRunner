@@ -19,7 +19,7 @@ These facts have their own numbers with a `G`. "Measured" means Gitea 1.27.0 and
 - **G9. Artifacts.** On Gitea, `actions/upload-artifact` and `actions/download-artifact` work. On Forgejo, use `forgejo/upload-artifact@v4` and `forgejo/download-artifact@v4`; `actions/upload-artifact` works in the versions 4 and 5 only. Docs: `gitea.md`, "Actions".
 - **G10. Caches.** These servers have no storage for `actions/cache` and similar actions, so their registrations use the local cache server of OpenRunner unless `cache_server = false` is set. With `false`, these actions only write a warning. Docs: `gitea.md`, "Caches".
 - **G11. Token of the job.** On Forgejo, every `run:` step finds the token of the job in `FORGEJO_TOKEN` and `GITHUB_TOKEN`. On Gitea, a step gets it only when the workflow asks for it. Docs: `gitea.md`, "Workflows on Forgejo".
-- **G12. Parallel jobs and forks.** A registration runs one job at a time, as on GitHub, and `max_concurrent_jobs` counts the jobs of all servers together. `fork_pull_requests_disabled` works for these registrations too. Docs: `gitea.md`, "What Is Different from GitHub".
+- **G12. Parallel jobs and forks.** A registration runs one job at a time, as on GitHub, and `max_concurrent_jobs` counts the jobs of all servers together. The fork protection (facts 12) works for these registrations too. Docs: `gitea.md`, "What Is Different from GitHub".
 - **G13. Not available.** The GitHub App, `--jitconfig` and labels with `kubernetes://`. `--runnergroup`, `--work` and `--disableupdate` have no effect. Docs: `gitea.md`.
 - **G14. No replacement.** Neither server replaces a runner. `configure --replace` adds a new one, and deletes the old one only with an access token. Docs: `gitea.md`, "Removing and Replacing a Registration".
 - **G15. Log line.** The service log shows `[NAME] Connected to SITE/OWNER/REPO` for such a registration, and not `Listening for Jobs`. Measured.
@@ -103,7 +103,7 @@ The GitHub App of the server is no way here (G13). For the caches, G10 holds and
 
 ## Step 6: Change the server
 
-Do the config part with `references/server.md`, section 5. A public repository goes into `fork_pull_requests_disabled` before the registration. Then add each registration. The token goes from the header file to the server on stdin:
+Do the config part with `references/server.md`, section 5. Before version 1.9.0, a public repository goes into `fork_pull_requests_disabled` before the registration. Then add each registration. The token goes from the header file to the server on stdin:
 
 ```sh
 set -o pipefail

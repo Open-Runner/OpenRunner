@@ -387,7 +387,7 @@ const VIEW = {
     { key: "cache_max_size", kind: "size", value: "10GB", locked: false },
     { key: "history_max_days", kind: "days", value: 90, locked: false },
     { key: "max_concurrent_jobs", kind: "count", value: 0, locked: false },
-    { key: "fork_pull_requests_disabled", kind: "names", value: ["b", "a"], locked: false },
+    { key: "fork_pull_requests", kind: "switch", value: true, locked: false },
     { key: "log_level", kind: { choice: ["info", "debug"] }, value: "info", locked: true },
     { key: "auto_update", kind: "switch", value: false, locked: false },
     { key: "cache_server", kind: "optional_switch", value: null, locked: false },
@@ -399,6 +399,7 @@ const VIEW = {
       cpus: "2",
       memory: null,
       cache_server: "false",
+      fork_pull_requests: null,
       keep_workspace: "true",
       keep_workspace_fork_pull_requests: null,
       extra_env: "A=1\nB=2",
@@ -409,6 +410,7 @@ const VIEW = {
       cpus: null,
       memory: null,
       cache_server: null,
+      fork_pull_requests: null,
       keep_workspace: null,
       keep_workspace_fork_pull_requests: null,
       extra_env: null,
@@ -427,7 +429,7 @@ function held(settings = {}, registrations = {}) {
         cache_max_size: "10GB",
         history_max_days: "90",
         max_concurrent_jobs: "0",
-        fork_pull_requests_disabled: ["a", "b"],
+        fork_pull_requests: true,
         log_level: "info",
         auto_update: false,
         cache_server: "",
@@ -440,6 +442,7 @@ function held(settings = {}, registrations = {}) {
         cpus: "2",
         memory: "",
         cache_server: "false",
+        fork_pull_requests: "",
         keep_workspace: "true",
         keep_workspace_fork_pull_requests: "",
         extra_env: "A=1\nB=2",
@@ -449,6 +452,7 @@ function held(settings = {}, registrations = {}) {
         cpus: "",
         memory: "",
         cache_server: "",
+        fork_pull_requests: "",
         keep_workspace: "",
         keep_workspace_fork_pull_requests: "",
         extra_env: "",
@@ -463,8 +467,8 @@ test("only what the reader changed goes to the server", () => {
   const sent = (...changes) => JSON.stringify(changeOf(VIEW, held(...changes)));
   assert.equal(sent(), '{"revision":"r1","settings":{},"registrations":{}}');
   assert.equal(
-    sent({ label: "team", history_max_days: "30", fork_pull_requests_disabled: [] }),
-    '{"revision":"r1","settings":{"label":"team","history_max_days":30,"fork_pull_requests_disabled":[]},"registrations":{}}',
+    sent({ label: "team", history_max_days: "30", fork_pull_requests: false }),
+    '{"revision":"r1","settings":{"label":"team","history_max_days":30,"fork_pull_requests":false},"registrations":{}}',
   );
   assert.equal(
     sent({ max_concurrent_jobs: "2" }),
@@ -493,8 +497,8 @@ test("only what the reader changed goes to the server", () => {
     '{"revision":"r1","settings":{},"registrations":{"a":{"cpus":null,"memory":"4GB"}}}',
   );
   assert.equal(
-    sent({}, { a: { cache_server: "" } }),
-    '{"revision":"r1","settings":{},"registrations":{"a":{"cache_server":null}}}',
+    sent({}, { a: { cache_server: "", fork_pull_requests: "true" } }),
+    '{"revision":"r1","settings":{},"registrations":{"a":{"cache_server":null,"fork_pull_requests":"true"}}}',
   );
   assert.equal(
     sent({}, { a: { keep_workspace: "", keep_workspace_fork_pull_requests: "true" } }),

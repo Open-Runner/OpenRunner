@@ -16,7 +16,7 @@ const GROUPS = [
       "default_image",
       "max_concurrent_jobs",
       "min_free_disk",
-      "fork_pull_requests_disabled",
+      "fork_pull_requests",
       "keep_workspace",
       "keep_workspace_fork_pull_requests",
     ],
@@ -69,13 +69,19 @@ const FIELDS = [
   "cpus",
   "memory",
   "cache_server",
+  "fork_pull_requests",
   "keep_workspace",
   "keep_workspace_fork_pull_requests",
   "extra_env",
 ];
 
 /** Those of them that are on or off. */
-const SWITCHES = ["cache_server", "keep_workspace", "keep_workspace_fork_pull_requests"];
+const SWITCHES = [
+  "cache_server",
+  "fork_pull_requests",
+  "keep_workspace",
+  "keep_workspace_fork_pull_requests",
+];
 
 /** The kinds that the server takes as a number. */
 const NUMBERS = ["days", "count"];
@@ -90,12 +96,6 @@ function typed(kind, value) {
   }
   // An empty text is no number; the server names the setting then.
   return value === "" ? null : Number(value);
-}
-
-/** Whether both are the same value; the order of names has no meaning. */
-function isSame(one, other) {
-  const plain = (value) => JSON.stringify(Array.isArray(value) ? [...value].sort() : value);
-  return plain(one) === plain(other);
 }
 
 function fieldsOf(view, registration, values) {
@@ -114,7 +114,7 @@ export function changeOf(view, { settings, registrations }) {
   const changed = view.settings
     .filter(({ locked }) => !locked)
     .map(({ key, kind, value }) => [key, value, typed(kind, settings.get(key))])
-    .filter(([, value, next]) => !isSame(value, next))
+    .filter(([, value, next]) => value !== next)
     .map(([key, , next]) => [key, next]);
   const own = view.registrations
     .map((one) => [one.name, fieldsOf(view, one, registrations.get(one.name))])
@@ -152,6 +152,7 @@ const REFUSED = new Map([
   ["registration_limits", ["cpus", "memory"]],
   ["registration_execution_modes", ["execution_mode"]],
   ["registration_cache_servers", ["cache_server"]],
+  ["registration_fork_pull_requests", ["fork_pull_requests"]],
   ["registration_keep_workspaces", ["keep_workspace"]],
   [
     "registration_keep_workspaces_fork_pull_requests",
@@ -212,26 +213,6 @@ function onOrOff(id, value, disabled) {
   return { element, read: () => element.checked, write };
 }
 
-/** A box for each registration of which `chosen` can hold the name. */
-function names(id, chosen, registrations, disabled) {
-  const boxes = registrations.map(({ name }) =>
-    el("input", { type: "checkbox", value: name, checked: chosen.includes(name), disabled }),
-  );
-  const labels = boxes.map((box) => el("label", {}, box, box.value));
-  const element = el(
-    "div",
-    { id, class: "names", role: "group", "aria-labelledby": `${id}-name`, tabindex: "-1" },
-    ...(labels.length > 0 ? labels : [el("span", { class: "muted" }, t("settings.no_names"))]),
-  );
-  const read = () => boxes.filter((box) => box.checked).map((box) => box.value);
-  const write = (values) => {
-    for (const box of boxes) {
-      box.checked = values.includes(box.value);
-    }
-  };
-  return { element, read, write };
-}
-
 /** On and off as values of a list, with their texts. */
 function onOff() {
   return [
@@ -240,7 +221,7 @@ function onOff() {
   ];
 }
 
-function settingControl(id, { key, kind, value, locked }, registrations) {
+function settingControl(id, { key, kind, value, locked }) {
   if (kind.choice) {
     const options = kind.choice.map((name) => [name, name]);
     return choice(id, value, options, locked);
@@ -248,9 +229,6 @@ function settingControl(id, { key, kind, value, locked }, registrations) {
   if (kind === "optional_switch") {
     const options = [["", t(`settings.unset.${key}`)], ...onOff()];
     return choice(id, String(value ?? ""), options, locked);
-  }
-  if (kind === "names") {
-    return names(id, value, registrations, locked);
   }
   if (kind === "switch") {
     return onOrOff(id, value, locked);
@@ -281,16 +259,12 @@ function lockNote(locked) {
   return locked && el("p", { class: "muted" }, t("settings.locked"));
 }
 
-function settingRow(id, { key, kind, applies, locked }, { element }) {
+function settingRow(id, { key, applies, locked }, { element }) {
   const name = el("code", {}, key);
   const text = t(`settings.about.${key}`);
   const about = text && el("p", { class: "muted" }, text);
   const later = LATER.has(applies) && el("p", { class: "muted" }, t(LATER.get(applies)));
-  // The group of boxes is no single control that a label could name.
-  const label =
-    kind === "names"
-      ? el("span", { id: `${id}-name` }, name)
-      : el("label", { for: id }, name);
+  const label = el("label", { for: id }, name);
   return el(
     "div",
     { class: "setting" },
@@ -389,7 +363,7 @@ class Form {
   #group(group, settings) {
     const rows = settings.map((setting) => {
       const id = `setting-${setting.key}`;
-      const made = settingControl(id, setting, this.#view.registrations);
+      const made = settingControl(id, setting);
       this.#settings.set(setting.key, made);
       return settingRow(id, setting, made);
     });

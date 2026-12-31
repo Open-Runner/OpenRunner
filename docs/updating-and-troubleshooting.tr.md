@@ -142,5 +142,5 @@ sudo -u openrunner openrunner doctor
 
 ### `Fork pull request jobs are disabled for this registration.`
 
-- **Neden**: Kayıt adı `fork_pull_requests_disabled` (`OPENRUNNER_FORK_PULL_REQUESTS_DISABLED`) listesindedir ve tetiklenen pull request bir fork üzerinden gelmektedir.
-- **Çözüm**: Bu koruma yapılandırıldığı gibi çalışmaktadır. Yalnızca o kayıtta dış fork workflow'larına güveniyorsanız kayıt adını listeden çıkarın.
+- **Neden**: Job, bir fork'tan gelen pull request'e aittir. OpenRunner izin vermediğiniz sürece bu job'ları reddeder.
+- **Çözüm**: Bu job'ları çalıştırmak için kayıtta [`fork_pull_requests`](security-and-hooks.tr.md#fork-pull-request-korumas) ayarını açın.

@@ -268,8 +268,8 @@ pub struct Config {
     pub default_image: String,
     /// Default job execution mode (`auto`, `host`, or `container`).
     pub execution_mode: ExecutionPolicy,
-    /// Registration names whose fork pull request jobs are refused.
-    pub fork_pull_requests_disabled: Vec<String>,
+    /// Whether the jobs of pull requests from forks run.
+    pub fork_pull_requests: Switch,
     pub keep_workspace: KeepWorkspace,
     /// Shared action and tool cache limit in bytes.
     pub cache_max_size: u64,
@@ -318,6 +318,7 @@ struct FileRegistrationLimits {
     memory: Option<String>,
     execution_mode: Option<String>,
     cache_server: Option<bool>,
+    fork_pull_requests: Option<bool>,
     keep_workspace: Option<bool>,
     keep_workspace_fork_pull_requests: Option<bool>,
     extra_env: Option<Variables>,
@@ -335,6 +336,8 @@ struct FileValues {
     label: Option<String>,
     default_image: Option<String>,
     execution_mode: Option<String>,
+    fork_pull_requests: Option<bool>,
+    /// The older form: names of registrations that refuse them.
     fork_pull_requests_disabled: Option<Vec<String>>,
     keep_workspace: Option<bool>,
     keep_workspace_fork_pull_requests: Option<bool>,
@@ -432,6 +435,7 @@ impl Config {
         let github_app_sync = file.github_app_sync.map(|is_on| is_on.to_string());
         let github_app_sync = pick("github_app_sync", github_app_sync, origin, env);
         let keep_workspace = parse_keep_workspace(&file, origin, env)?;
+        let fork_pull_requests = parse_fork_pull_requests(&file, origin, env)?;
         let own = parse_registration_settings(file.registrations, origin, env)?;
         Ok(Self {
             github_app_sync: parse_switch_or(github_app_sync, true)?,
@@ -442,11 +446,7 @@ impl Config {
             label: core.label,
             default_image: core.default_image,
             execution_mode,
-            fork_pull_requests_disabled: parse_fork_disabled(
-                file.fork_pull_requests_disabled,
-                origin,
-                env,
-            )?,
+            fork_pull_requests,
             keep_workspace,
             cache_max_size: limits.cache_max_size,
             cache_server: limits.cache_server,
@@ -958,6 +958,30 @@ fn validate_memory(raw: &str) -> Result<&str, &'static str> {
     Ok(raw)
 }
 
+/// A registration in the older list of names refuses the jobs unless it has a
+/// value of its own.
+fn parse_fork_pull_requests(
+    file: &FileValues,
+    origin: &str,
+    env: &dyn Fn(&str) -> Option<String>,
+) -> Result<Switch, ConfigError> {
+    let mut registrations = parse_registration_switches(
+        "registration_fork_pull_requests",
+        |own| own.fork_pull_requests,
+        file.registrations.as_ref(),
+        origin,
+        env,
+    )?;
+    for name in parse_fork_disabled(file.fork_pull_requests_disabled.clone(), origin, env)? {
+        registrations.entry(name).or_insert(false);
+    }
+    let is_on = file.fork_pull_requests.map(|is_on| is_on.to_string());
+    Ok(Switch {
+        is_on: parse_switch(pick("fork_pull_requests", is_on, origin, env))?,
+        registrations,
+    })
+}
+
 fn parse_fork_disabled(
     file_value: Option<Vec<String>>,
     file_origin: &str,
@@ -1429,7 +1453,8 @@ mod tests {
                 label: "openrunner".to_owned(),
                 default_image: "ghcr.io/open-runner/openrunner-job:full".to_owned(),
                 execution_mode: ExecutionPolicy::Auto,
-                fork_pull_requests_disabled: Vec::new(),
+                // The code of a fork runs only where the admin allows it.
+                fork_pull_requests: Switch::default(),
                 // An update must not leave the files of a job by itself.
                 keep_workspace: KeepWorkspace::default(),
                 cache_max_size: DEFAULT_CACHE_MAX_BYTES,
@@ -1731,53 +1756,49 @@ mod tests {
     }
 
     #[test]
-    fn fork_pull_requests_disabled_reads_toml_env_and_rejects_bad_names() {
-        let (_dir, path) = config_file("fork_pull_requests_disabled = [\"reg-a\", \"reg.b\"]\n");
-        let Ok(cfg) = Config::load(&path, true, &no_env) else {
-            panic!("valid toml config");
+    fn fork_pull_requests_run_only_where_they_are_allowed() {
+        let read = |text: &str, env: &[(&str, &str)]| {
+            Config::parse(text, Path::new("config.toml"), &env_of(env))
         };
-        assert_eq!(
-            cfg.fork_pull_requests_disabled,
-            vec!["reg-a".to_owned(), "reg.b".to_owned()]
-        );
-
-        let env = env_of(&[("OPENRUNNER_FORK_PULL_REQUESTS_DISABLED", "one,two")]);
-        let Ok(cfg_env) = Config::load(&path, true, &env) else {
-            panic!("valid env override");
+        let runs = |text: &str, env: &[(&str, &str)], name: &str| {
+            let config = read(text, env).unwrap();
+            config.fork_pull_requests.is_on_for(name)
         };
-        assert_eq!(
-            cfg_env.fork_pull_requests_disabled,
-            vec!["one".to_owned(), "two".to_owned()]
-        );
-
-        let clear = env_of(&[("OPENRUNNER_FORK_PULL_REQUESTS_DISABLED", "")]);
-        let Ok(cfg_clear) = Config::load(&path, true, &clear) else {
-            panic!("empty env clears list");
-        };
-        assert_eq!(cfg_clear.fork_pull_requests_disabled, Vec::<String>::new());
-
-        for bad in ["a,,b", " a", "../x", "."] {
-            let bad_env = env_of(&[("OPENRUNNER_FORK_PULL_REQUESTS_DISABLED", bad)]);
-            assert!(
-                matches!(
-                    Config::load(&path, true, &bad_env),
-                    Err(ConfigError::Invalid {
-                        key: "fork_pull_requests_disabled",
-                        ..
-                    })
-                ),
-                "{bad:?}"
-            );
+        assert!(!runs("", &[], "a"));
+        assert!(runs("fork_pull_requests = true\n", &[], "a"));
+        let own = "[registrations.a]\nfork_pull_requests = true\n";
+        assert!(runs(own, &[], "a"));
+        assert!(!runs(own, &[], "b"));
+        assert!(runs("", &[("OPENRUNNER_FORK_PULL_REQUESTS", "true")], "a"));
+        let env = [("OPENRUNNER_REGISTRATION_FORK_PULL_REQUESTS", "b=true")];
+        assert!(!runs(own, &env, "a"));
+        assert!(runs(own, &env, "b"));
+        for name in [
+            "OPENRUNNER_FORK_PULL_REQUESTS",
+            "OPENRUNNER_REGISTRATION_FORK_PULL_REQUESTS",
+        ] {
+            assert!(read("", &[(name, "maybe")]).is_err(), "{name}");
         }
+    }
 
-        let (_bad_dir, bad_path) = config_file("fork_pull_requests_disabled = [\"ok\", \"\"]\n");
-        assert!(matches!(
-            Config::load(&bad_path, true, &no_env),
-            Err(ConfigError::Invalid {
-                key: "fork_pull_requests_disabled",
-                ..
-            })
-        ));
+    #[test]
+    fn the_older_list_still_refuses_fork_pull_requests() {
+        const LISTED: &str = "fork_pull_requests = true\nfork_pull_requests_disabled = [\"a\", \"b\"]\n[registrations.b]\nfork_pull_requests = true\n";
+        const NAME: &str = "OPENRUNNER_FORK_PULL_REQUESTS_DISABLED";
+        let read =
+            |env: &[(&str, &str)]| Config::parse(LISTED, Path::new("config.toml"), &env_of(env));
+        let runs = |env: &[(&str, &str)], name: &str| {
+            read(env).unwrap().fork_pull_requests.is_on_for(name)
+        };
+        assert!(!runs(&[], "a"));
+        assert!(runs(&[], "b"));
+        assert!(runs(&[], "c"));
+        assert!(!runs(&[(NAME, "c")], "c"));
+        assert!(runs(&[(NAME, "")], "a"));
+        for bad in ["a,,b", " a", "../x", "."] {
+            let error = read(&[(NAME, bad)]).unwrap_err();
+            assert_eq!(error.key(), Some("fork_pull_requests_disabled"), "{bad:?}");
+        }
     }
 
     #[test]

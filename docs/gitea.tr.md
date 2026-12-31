@@ -118,4 +118,4 @@ Gitea ve Forgejo bir runner'ı yalnızca erişim token'ı ile siler, bu yüzden 
 - **Paralel job'lar**: Bir kayıt, GitHub'da olduğu gibi aynı anda tek job çalıştırır. Daha fazla paralel job için kayıt ekleyin. [`max_concurrent_jobs`](configuration.tr.md#sunucudaki-job-saysn-snrlama) bütün sunucuların job'larını birlikte sayar.
 - **Bulunmayanlar**: `--jitconfig` ve [GitHub App](github-app.tr.md) yalnızca GitHub ile çalışır. `--runnergroup`, `--work` ve `--disableupdate` seçeneklerinin etkisi yoktur.
 - **Kubernetes**: `kubernetes://` içeren label'lar reddedilir.
-- **Fork'lardan gelen pull request'ler**: [`fork_pull_requests_disabled`](security-and-hooks.tr.md) Gitea ve Forgejo kayıtlarında da çalışır.
+- **Fork'lardan gelen pull request'ler**: [`fork_pull_requests`](security-and-hooks.tr.md#fork-pull-request-korumas) açık değilse job'ları Gitea ve Forgejo'da da reddedilir.

@@ -212,6 +212,7 @@ impl Jobs {
         blobs(&tls, 201).await;
         let mut settings = host(self.0.path());
         settings.keep_workspace = keep.clone();
+        settings.fork_pull_requests.is_on = true;
         run_job(&tls, hosting(settings)).await;
         let log = job_log(&tls).await;
         assert_eq!(completion(&tls).await.0, "succeeded", "{log:#?}");

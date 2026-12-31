@@ -4,13 +4,20 @@ OpenRunner enforces strict credential permissions, TLS verification, secret mask
 
 ## Fork Pull Request Protection
 
-Public repositories registered on self-hosted runners should reject untrusted pull requests from forks. List registration names in `fork_pull_requests_disabled` (or `OPENRUNNER_FORK_PULL_REQUESTS_DISABLED`):
+Anyone can open a pull request from a fork, and its jobs run the code of that person. OpenRunner therefore refuses these jobs on every registration, without a setting.
+
+To run them on one registration, turn `fork_pull_requests` on there. In the web interface it is on the **Settings** page, in the part of the registration:
 
 ```toml
-fork_pull_requests_disabled = ["public-repo"]
+[registrations.repo-a]
+fork_pull_requests = true
 ```
 
-When a job's event payload originates from a fork repository on a listed registration, `Set up job` fails before executing any step with:
+Above the sections of the registrations, or with `OPENRUNNER_FORK_PULL_REQUESTS=true`, it holds for all registrations. A registration with `fork_pull_requests = false` still refuses these jobs then.
+
+The older list `fork_pull_requests_disabled = ["repo-a"]` keeps its meaning: a registration in it refuses the jobs unless it has a value of its own. You do not need the list any more.
+
+A refused job fails in `Set up job` before any step runs:
 
 ```text
 Fork pull request jobs are disabled for this registration.

@@ -975,7 +975,7 @@ fn runner_host(
         backoff: || random_millis(PULL_BACKOFF_MS),
         cancel_timeout: openrunner_protocol::job_cancel::kill_after,
         step_timeout_unit: Duration::from_secs(60),
-        fork_pull_requests_disabled: config.fork_pull_requests_disabled.clone(),
+        fork_pull_requests: config.fork_pull_requests.clone(),
         keep_workspace: config.keep_workspace.clone(),
         cache: CacheManager::new(
             config.data_dir.join(CACHE).join(CACHE_ACTIONS),

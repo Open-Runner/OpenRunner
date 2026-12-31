@@ -46,7 +46,7 @@ use tokio::sync::watch;
 
 use crate::actions::{self, ActionStore, PreStepSpec, PrepareActionError, PreparedActions};
 use crate::cache_server::{CacheServing, Lease};
-use crate::config::{ExecutionPolicy, KeepWorkspace, LogLevel, ResourceLimits, Variables};
+use crate::config::{ExecutionPolicy, KeepWorkspace, LogLevel, ResourceLimits, Switch, Variables};
 use crate::contexts::{self, JobContexts, RunnerFacts};
 use crate::display_name::StepDisplayName;
 use crate::expression_log::{ExpressionLog, traced};
@@ -150,8 +150,8 @@ pub struct JobSettings {
     pub cancel_timeout: fn(Duration) -> Duration,
     /// Duration representing one unit of step `timeout-minutes` (`60s` outside tests).
     pub step_timeout_unit: Duration,
-    /// Registration names whose fork pull request jobs are refused.
-    pub fork_pull_requests_disabled: Vec<String>,
+    /// Whether the jobs of pull requests from forks run.
+    pub fork_pull_requests: Switch,
     /// Which jobs on the host leave their workspace to the next job.
     pub keep_workspace: KeepWorkspace,
     /// Shared action and tool caches with LRU eviction.

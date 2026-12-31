@@ -143,16 +143,7 @@ fn set_takes_every_kind_of_value() {
         ("min_free_disk", "10GB", "min_free_disk = \"10GB\""),
         ("cache_max_size", "5GB", "cache_max_size = \"5GB\""),
         ("auto_update", "true", "auto_update = true"),
-        (
-            "fork_pull_requests_disabled",
-            "api,web",
-            "fork_pull_requests_disabled = [\"api\", \"web\"]",
-        ),
-        (
-            "fork_pull_requests_disabled",
-            "",
-            "fork_pull_requests_disabled = []",
-        ),
+        ("fork_pull_requests", "true", "fork_pull_requests = true"),
         // A value that is also the name of a command.
         ("label", "run", "label = \"run\""),
     ] {

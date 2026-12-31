@@ -188,13 +188,13 @@ Config dosyasındaki bir ayarı değiştirir. Çalışan servis değişikliği h
 ```sh
 sudo -u openrunner openrunner set max_concurrent_jobs 2
 sudo -u openrunner openrunner set min_free_disk 10GB
-sudo -u openrunner openrunner set fork_pull_requests_disabled repo-a,repo-b
+sudo -u openrunner openrunner set fork_pull_requests true --registration repo-a
 sudo -u openrunner openrunner set execution_mode container --registration repo-a
 ```
 
 | Seçenek               | Tür   | Açıklama                                                                                                                                                                                                     |
 |-----------------------|-------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| `--registration <ad>` | Metin | `cpus`, `memory`, `execution_mode`, `cache_server`, `keep_workspace`, `keep_workspace_fork_pull_requests` veya `extra_env` ayarını yalnızca bu kayıt için değiştirir; `""` değeri kaydın kendi ayarını siler |
+| `--registration <ad>` | Metin | `cpus`, `memory`, `execution_mode`, `cache_server`, `fork_pull_requests`, `keep_workspace`, `keep_workspace_fork_pull_requests` veya `extra_env` ayarını yalnızca bu kayıt için değiştirir; `""` değeri kaydın kendi ayarını siler |
 
 `extra_env`, [kaydın bütün environment variable'larını](configuration.tr.md#bir-kaydn-joblarna-environment-variable-verme) birlikte alır. Her satıra bir `AD=değer` yazılır. Yeni değerde adı geçmeyen environment variable silinir:
 

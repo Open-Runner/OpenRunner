@@ -30,7 +30,7 @@ Every TOML key can be overridden by an uppercase environment variable named `OPE
 | `min_free_disk`                     | `OPENRUNNER_MIN_FREE_DISK`                     | `0`                                                            | Free disk space that a [new job needs](#limiting-the-jobs-of-the-server), in the same form as `cache_max_size`; `0` turns the check off                                                                   |
 | `keep_workspace`                    | `OPENRUNNER_KEEP_WORKSPACE`                    | `false`                                                        | `true` or `false`; `true` [leaves the workspace of a host job to the next job](execution-modes.md#workspace-of-host-jobs)                                                                                 |
 | `keep_workspace_fork_pull_requests` | `OPENRUNNER_KEEP_WORKSPACE_FORK_PULL_REQUESTS` | `false`                                                        | `true` or `false`; `true` makes `keep_workspace` hold for the jobs of pull requests from forks too                                                                                                        |
-| `fork_pull_requests_disabled`       | `OPENRUNNER_FORK_PULL_REQUESTS_DISABLED`       | `[]`                                                           | Array of registration names in TOML, or comma-separated names in env (empty env clears the list)                                                                                                          |
+| `fork_pull_requests`                | `OPENRUNNER_FORK_PULL_REQUESTS`                | `false`                                                        | `true` or `false`; `true` [runs the jobs of pull requests from forks](security-and-hooks.md#fork-pull-request-protection), which are refused otherwise                                                    |
 | `metrics_listen`                    | `OPENRUNNER_METRICS_LISTEN`                    | Disabled                                                       | `ip:port` socket address (for example `127.0.0.1:9090` or `[::1]:9100`); empty disables `/metrics`                                                                                                        |
 | `web_listen`                        | `OPENRUNNER_WEB_LISTEN`                        | Disabled                                                       | Loopback `ip:port` of the [web interface and the MCP server](web-interface.md), for example `127.0.0.1:8090`; needs a login or an MCP token; empty turns both off                                         |
 | `web_url`                           | `OPENRUNNER_WEB_URL`                           | None                                                           | `https://` address of the reverse proxy in front of the web interface, without a path                                                                                                                     |
@@ -47,7 +47,7 @@ Every TOML key can be overridden by an uppercase environment variable named `OPE
 
 ## Per-Registration Overrides
 
-You can restrict container CPU and memory resources or override `execution_mode`, `cache_server`, `keep_workspace` and environment variables for individual registrations using `[registrations.<name>]` sections in `config.toml`:
+You can restrict container CPU and memory resources or override `execution_mode`, `cache_server`, `fork_pull_requests`, `keep_workspace` and environment variables for individual registrations using `[registrations.<name>]` sections in `config.toml`:
 
 ```toml
 [registrations.repo-a]
@@ -65,6 +65,7 @@ Constraints for resource limits:
 - `memory`: Positive number with unit suffix (`B`, `K`/`KB`/`KIB`, `M`/`MB`/`MIB`, `G`/`GB`/`GIB`, `T`/`TB`/`TIB`; passed to `docker create --memory`).
 - `execution_mode`: `auto`, `host`, or `container`.
 - `cache_server`: `true` or `false`, for the [local cache server](#keeping-the-dependency-caches-on-the-server).
+- `fork_pull_requests`: `true` or `false`, for the [jobs of pull requests from forks](security-and-hooks.md#fork-pull-request-protection).
 - `keep_workspace` and `keep_workspace_fork_pull_requests`: `true` or `false`, for the [workspace of host jobs](execution-modes.md#workspace-of-host-jobs).
 - `extra_env`: [environment variables for the jobs](#environment-variables-for-the-jobs-of-one-registration) of the registration.
 
@@ -73,6 +74,7 @@ When using environment variables instead of TOML:
 - `OPENRUNNER_REGISTRATION_LIMITS="<reg>:cpus=<n>;memory=<size>,<reg2>:memory=<size>"`
 - `OPENRUNNER_REGISTRATION_EXECUTION_MODES="<reg>=<auto|host|container>,<reg2>=host"`
 - `OPENRUNNER_REGISTRATION_CACHE_SERVERS="<reg>=<true|false>,<reg2>=false"`
+- `OPENRUNNER_REGISTRATION_FORK_PULL_REQUESTS="<reg>=<true|false>,<reg2>=false"`
 - `OPENRUNNER_REGISTRATION_KEEP_WORKSPACES="<reg>=<true|false>,<reg2>=false"`
 - `OPENRUNNER_REGISTRATION_KEEP_WORKSPACES_FORK_PULL_REQUESTS="<reg>=<true|false>,<reg2>=false"`
 - `OPENRUNNER_REGISTRATION_EXTRA_ENV='{"<reg>":{"<NAME>":"<value>"}}'` (JSON, so a value can hold any character of a path or a list)
@@ -159,7 +161,7 @@ The caches are in `<data_dir>/actions-cache/`. They stay there when you turn the
 
 A running service checks its config file every 5 seconds. It reads a changed file as soon as the file stays unchanged for one second. To apply a change at once, run [`openrunner reload`](cli.md#openrunner-reload). [`openrunner set`](cli.md#openrunner-set) changes a setting and applies it in one step.
 
-- **Applied without a restart**: `default_image`, `execution_mode`, `fork_pull_requests_disabled`, `keep_workspace`, `keep_workspace_fork_pull_requests`, `max_concurrent_jobs`, `min_free_disk`, `cache_max_size`, `cache_server`, `cache_server_max_size`, `history_max_days`, `history_max_size`, `log_level`, `log_format`, `auto_update`, `github_app_sync`, `update_url`, `web_url`, `web_admin_user`, `web_admin_password_hash`, `mcp_token_hash`, and all `[registrations.<name>]` sections. Jobs that start after the reload use the new values. A running job keeps the values it started with, except for the shared limits `cache_max_size` and `cache_server_max_size`. A changed `log_level` or `log_format` holds for the next line of the service log. When `auto_update` is turned on, the service looks for a new version at once. A changed `update_url` holds for the next look for a new version and the next update. A changed username or password ends every open session of the web interface.
+- **Applied without a restart**: `default_image`, `execution_mode`, `fork_pull_requests`, `keep_workspace`, `keep_workspace_fork_pull_requests`, `max_concurrent_jobs`, `min_free_disk`, `cache_max_size`, `cache_server`, `cache_server_max_size`, `history_max_days`, `history_max_size`, `log_level`, `log_format`, `auto_update`, `github_app_sync`, `update_url`, `web_url`, `web_admin_user`, `web_admin_password_hash`, `mcp_token_hash`, and all `[registrations.<name>]` sections. Jobs that start after the reload use the new values. A running job keeps the values it started with, except for the shared limits `cache_max_size` and `cache_server_max_size`. A changed `log_level` or `log_format` holds for the next line of the service log. When `auto_update` is turned on, the service looks for a new version at once. A changed `update_url` holds for the next look for a new version and the next update. A changed username or password ends every open session of the web interface.
 - **Applied after a restart**: `data_dir`, `bin_link`, `metrics_listen`, `web_listen`, `reported_version`, and every environment variable. The service log names a changed key of this group.
 - **Read when a registration is added**: `label`. The next `openrunner configure`, or the next registration added in the web interface, uses the new value.
 
@@ -192,7 +194,7 @@ min_free_disk = "10GB"
 cache_max_size = "10GB"
 cache_server = true
 cache_server_max_size = "20GB"
-fork_pull_requests_disabled = ["public-repo"]
+fork_pull_requests = false
 metrics_listen = "127.0.0.1:9090"
 
 [registrations.public-repo]

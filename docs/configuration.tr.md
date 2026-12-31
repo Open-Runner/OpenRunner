@@ -30,7 +30,7 @@ Her TOML key'i `OPENRUNNER_<KEY>` biçimindeki büyük harfli environment variab
 | `min_free_disk`                     | `OPENRUNNER_MIN_FREE_DISK`                     | `0`                                                            | [Yeni job için gereken](#sunucudaki-job-saysn-snrlama) boş disk alanı, `cache_max_size` ile aynı biçimde; `0` denetimi kapatır                                                                                   |
 | `keep_workspace`                    | `OPENRUNNER_KEEP_WORKSPACE`                    | `false`                                                        | `true` veya `false`; `true` [host job'ının çalışma klasörünü sonraki job'a bırakır](execution-modes.tr.md#host-joblarnn-calsma-klasoru)                                                                          |
 | `keep_workspace_fork_pull_requests` | `OPENRUNNER_KEEP_WORKSPACE_FORK_PULL_REQUESTS` | `false`                                                        | `true` veya `false`; `true` iken `keep_workspace` fork'lardan gelen pull request job'larını da kapsar                                                                                                            |
-| `fork_pull_requests_disabled`       | `OPENRUNNER_FORK_PULL_REQUESTS_DISABLED`       | `[]`                                                           | TOML içinde kayıt adı dizisi veya env içinde virgülle ayrılmış liste (boş env listeyi temizler)                                                                                                                  |
+| `fork_pull_requests`                | `OPENRUNNER_FORK_PULL_REQUESTS`                | `false`                                                        | `true` veya `false`; `true`, [fork'lardan gelen pull request'lerin job'larını çalıştırır](security-and-hooks.tr.md#fork-pull-request-korumas). Aksi halde bu job'lar reddedilir                                  |
 | `metrics_listen`                    | `OPENRUNNER_METRICS_LISTEN`                    | Kapalı                                                         | `ip:port` soket adresi (örneğin `127.0.0.1:9090` veya `[::1]:9100`); boş değer `/metrics`'i kapatır                                                                                                              |
 | `web_listen`                        | `OPENRUNNER_WEB_LISTEN`                        | Kapalı                                                         | [Web arayüzü ve MCP server](web-interface.tr.md) için loopback `ip:port` adresi, örneğin `127.0.0.1:8090`; giriş bilgisi veya MCP token'ı gerekir; boş değer ikisini de kapatır                                  |
 | `web_url`                           | `OPENRUNNER_WEB_URL`                           | Yok                                                            | Web arayüzünün önündeki reverse proxy'nin yol içermeyen `https://` adresi                                                                                                                                        |
@@ -47,7 +47,7 @@ Her TOML key'i `OPENRUNNER_<KEY>` biçimindeki büyük harfli environment variab
 
 ## Kayıt Bazlı Geçersiz Kılmalar
 
-`config.toml` içinde `[registrations.<ad>]` bölümleri kullanarak belirli kayıtlar için container CPU/bellek sınırları, `execution_mode`, `cache_server` ve `keep_workspace` değerleri veya environment variable'lar tanımlayabilirsiniz:
+`config.toml` içinde `[registrations.<ad>]` bölümleri kullanarak belirli kayıtlar için container CPU/bellek sınırları, `execution_mode`, `cache_server`, `fork_pull_requests` ve `keep_workspace` değerleri veya environment variable'lar tanımlayabilirsiniz:
 
 ```toml
 [registrations.repo-a]
@@ -65,6 +65,7 @@ Kaynak sınırı kuralları:
 - `memory`: Birim son ekli pozitif sayı (`B`, `K`/`KB`/`KIB`, `M`/`MB`/`MIB`, `G`/`GB`/`GIB`, `T`/`TB`/`TIB`; `docker create --memory` parametresine aktarılır).
 - `execution_mode`: `auto`, `host` veya `container`.
 - `cache_server`: [Yerel cache sunucusu](#dependency-cachelerini-sunucuda-tutma) için `true` veya `false`.
+- `fork_pull_requests`: [Fork'lardan gelen pull request'lerin job'ları](security-and-hooks.tr.md#fork-pull-request-korumas) için `true` veya `false`.
 - `keep_workspace` ve `keep_workspace_fork_pull_requests`: [Host job'larının çalışma klasörü](execution-modes.tr.md#host-joblarnn-calsma-klasoru) için `true` veya `false`.
 - `extra_env`: Kaydın [job'larına verilen environment variable'lar](#bir-kaydn-joblarna-environment-variable-verme).
 
@@ -73,6 +74,7 @@ TOML yerine environment variable kullanırken:
 - `OPENRUNNER_REGISTRATION_LIMITS="<kayıt>:cpus=<n>;memory=<boyut>,<kayıt2>:memory=<boyut>"`
 - `OPENRUNNER_REGISTRATION_EXECUTION_MODES="<kayıt>=<auto|host|container>,<kayıt2>=host"`
 - `OPENRUNNER_REGISTRATION_CACHE_SERVERS="<kayıt>=<true|false>,<kayıt2>=false"`
+- `OPENRUNNER_REGISTRATION_FORK_PULL_REQUESTS="<kayıt>=<true|false>,<kayıt2>=false"`
 - `OPENRUNNER_REGISTRATION_KEEP_WORKSPACES="<kayıt>=<true|false>,<kayıt2>=false"`
 - `OPENRUNNER_REGISTRATION_KEEP_WORKSPACES_FORK_PULL_REQUESTS="<kayıt>=<true|false>,<kayıt2>=false"`
 - `OPENRUNNER_REGISTRATION_EXTRA_ENV='{"<kayıt>":{"<AD>":"<değer>"}}'` (JSON biçimindedir, bu yüzden değerde dosya yolu veya listedeki her karakter kullanılabilir)
@@ -159,7 +161,7 @@ Cache'ler `<data_dir>/actions-cache/` dizinindedir. Yerel cache sunucusunu kapat
 
 Çalışan servis config dosyasını 5 saniyede bir denetler. Değişen dosyayı, dosya bir saniye boyunca aynı kaldığında okur. Değişikliği hemen uygulamak için [`openrunner reload`](cli.tr.md#openrunner-reload) komutunu çalıştırın. [`openrunner set`](cli.tr.md#openrunner-set) bir ayarı tek adımda değiştirir ve uygular.
 
-- **Yeniden başlatmadan uygulananlar**: `default_image`, `execution_mode`, `fork_pull_requests_disabled`, `keep_workspace`, `keep_workspace_fork_pull_requests`, `max_concurrent_jobs`, `min_free_disk`, `cache_max_size`, `cache_server`, `cache_server_max_size`, `history_max_days`, `history_max_size`, `log_level`, `log_format`, `auto_update`, `github_app_sync`, `update_url`, `web_url`, `web_admin_user`, `web_admin_password_hash`, `mcp_token_hash` ve bütün `[registrations.<ad>]` bölümleri. Yeniden yüklemeden sonra başlayan job'lar yeni değerleri kullanır. Çalışan job başladığı değerlerle biter. Yalnızca ortak `cache_max_size` ve `cache_server_max_size` sınırları çalışan job'lar için de geçerli olur. Değişen `log_level` veya `log_format`, servis log'unun sonraki satırından itibaren geçerlidir. `auto_update` açılınca servis yeni sürüm olup olmadığına hemen bakar. Değişen `update_url`, sonraki sürüm denetiminde ve sonraki güncellemede kullanılır. Kullanıcı adı veya şifre değişince web arayüzünün bütün oturumları kapanır.
+- **Yeniden başlatmadan uygulananlar**: `default_image`, `execution_mode`, `fork_pull_requests`, `keep_workspace`, `keep_workspace_fork_pull_requests`, `max_concurrent_jobs`, `min_free_disk`, `cache_max_size`, `cache_server`, `cache_server_max_size`, `history_max_days`, `history_max_size`, `log_level`, `log_format`, `auto_update`, `github_app_sync`, `update_url`, `web_url`, `web_admin_user`, `web_admin_password_hash`, `mcp_token_hash` ve bütün `[registrations.<ad>]` bölümleri. Yeniden yüklemeden sonra başlayan job'lar yeni değerleri kullanır. Çalışan job başladığı değerlerle biter. Yalnızca ortak `cache_max_size` ve `cache_server_max_size` sınırları çalışan job'lar için de geçerli olur. Değişen `log_level` veya `log_format`, servis log'unun sonraki satırından itibaren geçerlidir. `auto_update` açılınca servis yeni sürüm olup olmadığına hemen bakar. Değişen `update_url`, sonraki sürüm denetiminde ve sonraki güncellemede kullanılır. Kullanıcı adı veya şifre değişince web arayüzünün bütün oturumları kapanır.
 - **Yeniden başlatınca uygulananlar**: `data_dir`, `bin_link`, `metrics_listen`, `web_listen`, `reported_version` ve bütün environment variable'lar. Bu gruptaki bir key değiştiğinde adı servis log'una yazılır.
 - **Kayıt eklenirken okunan**: `label`. Sonraki `openrunner configure` komutu veya web arayüzünden eklenen sonraki kayıt yeni değeri kullanır.
 
@@ -192,7 +194,7 @@ min_free_disk = "10GB"
 cache_max_size = "10GB"
 cache_server = true
 cache_server_max_size = "20GB"
-fork_pull_requests_disabled = ["public-repo"]
+fork_pull_requests = false
 metrics_listen = "127.0.0.1:9090"
 
 [registrations.public-repo]

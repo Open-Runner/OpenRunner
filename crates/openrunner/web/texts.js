@@ -167,7 +167,6 @@ export const TEXTS = {
     "settings.no_limit": "No limit",
     "settings.extra_env":
       "Environment variables of the jobs of this registration, one NAME=value on each line. Steps inside a container do not get them. Everyone who can open this page sees the values.",
-    "settings.no_names": "There is no registration.",
     "settings.locked": "An environment variable sets this, so it cannot be changed here.",
     "settings.save": "Save changes",
     "settings.saved": "The changes were saved.",
@@ -183,8 +182,8 @@ export const TEXTS = {
       "The image for a job that runs in a container and names no image of its own.",
     "settings.about.execution_mode":
       "Where jobs run. host: on this machine. container: in a Docker container. auto: where the job asks for.",
-    "settings.about.fork_pull_requests_disabled":
-      "The marked registrations refuse the jobs of pull requests from forks.",
+    "settings.about.fork_pull_requests":
+      "Runs the jobs of pull requests from forks. Off: these jobs are refused.",
     "settings.about.keep_workspace":
       "A job on this machine finds the files of the job before it, so the checkout is faster. Off: each job starts with an empty directory.",
     "settings.about.keep_workspace_fork_pull_requests":
@@ -544,7 +543,6 @@ export const TEXTS = {
     "settings.no_limit": "Sınır yok",
     "settings.extra_env":
       "Bu kaydın işlerine verilen environment variable'lar. Her satıra bir AD=değer yazılır. Container içindeki adımlar bunları almaz. Bu sayfayı açabilen herkes değerleri görür.",
-    "settings.no_names": "Hiç kayıt yok.",
     "settings.locked":
       "Bu değeri bir environment variable belirliyor. Bu yüzden değer buradan değiştirilemez.",
     "settings.save": "Değişiklikleri kaydet",
@@ -561,8 +559,8 @@ export const TEXTS = {
       "Container içinde çalışan ve kendi image'ını belirtmeyen işlerin image'ı.",
     "settings.about.execution_mode":
       "İşlerin çalıştığı yer. host: bu makine. container: Docker container'ı. auto: işin istediği yer.",
-    "settings.about.fork_pull_requests_disabled":
-      "İşaretli kayıtlar, fork'lardan gelen pull request'lerin işlerini reddeder.",
+    "settings.about.fork_pull_requests":
+      "Fork'lardan gelen pull request'lerin işlerini çalıştırır. Kapalıyken bu işler reddedilir.",
     "settings.about.keep_workspace":
       "Bu makinede çalışan iş, önceki işin dosyalarını bulur ve checkout hızlanır. Kapalıyken her iş boş bir klasörle başlar.",
     "settings.about.keep_workspace_fork_pull_requests":

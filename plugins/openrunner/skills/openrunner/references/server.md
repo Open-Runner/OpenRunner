@@ -50,7 +50,7 @@ echo "== GitHub App"; as_user test -f "$data/github-app.json" && echo connected 
 
 `list`, `status` and `settings` exist in version 1.3.0 and later (facts 35). On an older version, `list` fails and the call reads the addresses from the `.runner` files instead.
 
-Record from the output: the binary version, the unit `User` and hardening values, any `Environment=` keys that start with `OPENRUNNER_` (they override the file, see facts 8), the global `execution_mode` (missing means `auto`), `default_image` (when it is missing, facts 14 and 30 name the default of the version), `label` (missing means `openrunner`), `fork_pull_requests_disabled`, `max_concurrent_jobs` and `min_free_disk` (facts 1), `cache_server`, `keep_workspace`, `metrics_listen`, every `[registrations.*]` table, the registration names with their addresses, which registrations `status` does not show as connected, CPU count, total and available memory, free disk, Docker version, root-owned shared directories (facts 21), and whether the server is connected with a GitHub App (facts 33).
+Record from the output: the binary version, the unit `User` and hardening values, any `Environment=` keys that start with `OPENRUNNER_` (they override the file, see facts 8), the global `execution_mode` (missing means `auto`), `default_image` (when it is missing, facts 14 and 30 name the default of the version), `label` (missing means `openrunner`), `fork_pull_requests`, `fork_pull_requests_disabled`, `max_concurrent_jobs` and `min_free_disk` (facts 1), `cache_server`, `keep_workspace`, `metrics_listen`, every `[registrations.*]` table, the registration names with their addresses, which registrations `status` does not show as connected, CPU count, total and available memory, free disk, Docker version, root-owned shared directories (facts 21), and whether the server is connected with a GitHub App (facts 33).
 
 ## 3. Tool probes
 
@@ -125,15 +125,14 @@ Each command changes one setting, keeps the comments of the file, refuses a wron
 ```sh
 ssh -o BatchMode=yes -o ConnectTimeout=15 HOST '
 set_() { sudo -n -u openrunner /usr/local/bin/openrunner set "$@"; echo "set_exit=$?"; }
-set_ fork_pull_requests_disabled "OLD-NAMES,NAME,NAME-2"
 set_ execution_mode host --registration NAME
 set_ cpus 2 --registration NAME
 set_ memory 2GB --registration NAME
 '
 ```
 
-- `fork_pull_requests_disabled` takes the whole list. Write the names that the inventory showed in front of the new ones, because a name that is missing loses its protection.
-- For a public repository, set this list before the registration of section 6. It takes the name of a registration that does not exist yet.
+- Version 1.9.0 and later refuses the jobs of fork pull requests by itself (facts 12), so a public repository needs no entry. Only when the user wants these jobs to run, set `fork_pull_requests` to `true` with `--registration NAME`.
+- Before version 1.9.0, a public repository needs `set_ fork_pull_requests_disabled "OLD-NAMES,NAME,NAME-2"` before the registration of section 6. It takes the whole list and the name of a registration that does not exist yet. Write the names that the inventory showed in front of the new ones, because a name that is missing loses its protection.
 - `--registration` works only for a registration that exists, so set these values after section 6. No job is lost in between, because the workflow is pushed later.
 - `cpus` and `memory` limit container jobs only. Set only values that differ from the global ones.
 - To undo a change, set the old value again. The value `""` removes a value of a registration.

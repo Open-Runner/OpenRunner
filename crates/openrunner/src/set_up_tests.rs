@@ -45,7 +45,7 @@ fn settings(root: &Path) -> JobSettings {
         backoff: || 0,
         cancel_timeout: openrunner_protocol::job_cancel::kill_after,
         step_timeout_unit: Duration::from_secs(60),
-        fork_pull_requests_disabled: Vec::new(),
+        fork_pull_requests: crate::config::Switch::default(),
         keep_workspace: crate::config::KeepWorkspace::default(),
         cache: openrunner_worker::cache::CacheManager::new(
             root.join("cache/actions"),
@@ -341,13 +341,14 @@ fn only_a_job_on_the_host_keeps_its_workspace() {
 }
 
 #[test]
-fn fork_pull_requests_are_refused_only_when_disabled_and_boolean_true() {
+fn fork_pull_requests_are_refused_unless_allowed_and_only_for_true() {
     let Ok(root) = TempDir::new() else {
         panic!("create temp dir");
     };
     add_docker(root.path());
     let mut disabled = settings(root.path());
-    disabled.fork_pull_requests_disabled = vec!["runner".to_owned()];
+    let allowed = &mut disabled.fork_pull_requests.registrations;
+    allowed.insert("other".to_owned(), true);
     let label = Ok("abc123".to_owned());
 
     let err = prepare(

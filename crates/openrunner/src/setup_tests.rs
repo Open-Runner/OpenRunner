@@ -94,7 +94,7 @@ pub(crate) fn settings(root: &Path) -> JobSettings {
         backoff: || 0,
         cancel_timeout: openrunner_protocol::job_cancel::kill_after,
         step_timeout_unit: Duration::from_secs(60),
-        fork_pull_requests_disabled: Vec::new(),
+        fork_pull_requests: crate::config::Switch::default(),
         keep_workspace: crate::config::KeepWorkspace::default(),
         cache: openrunner_worker::cache::CacheManager::new(
             root.join("cache/actions"),

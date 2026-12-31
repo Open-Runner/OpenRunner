@@ -142,16 +142,16 @@ pub(crate) const TOOLS: [Tool; 15] = [
                     "type": "object",
                     "description": "The new values by the key of the setting: a number for the \
                                     kinds 'days' and 'count', true or false for 'switch', one of \
-                                    them or null for 'optional_switch', a list of names for \
-                                    'names', else a text. For 'cache_server' null means on only \
+                                    them or null for 'optional_switch', else a text. For 'cache_server' null means on only \
                                     for registrations on Gitea and Forgejo.",
                 },
                 "registrations": {
                     "type": "object",
                     "description": "For each registration its new values as texts: 'cpus', \
                                     'memory', 'execution_mode', 'cache_server', \
-                                    'keep_workspace', 'keep_workspace_fork_pull_requests' \
-                                    ('true' or 'false' for these three) or 'extra_env' (all environment variables of its \
+                                    'fork_pull_requests', 'keep_workspace', \
+                                    'keep_workspace_fork_pull_requests' \
+                                    ('true' or 'false' for these four) or 'extra_env' (all environment variables of its \
                                     jobs, a line NAME=value for each; one without a value is \
                                     removed from the jobs). null removes a value.",
                     "additionalProperties": {

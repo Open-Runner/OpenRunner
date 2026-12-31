@@ -57,8 +57,6 @@ pub enum Kind {
     Switch,
     /// On, off or no value, which leaves the choice to the service.
     OptionalSwitch,
-    /// Names of registrations.
-    Names,
 }
 
 impl Kind {
@@ -68,23 +66,17 @@ impl Kind {
             Self::Text | Self::Choice(_) | Self::Size => value.as_str().map(Value::from),
             Self::Days | Self::Count => value.as_i64().map(Value::from),
             Self::Switch | Self::OptionalSwitch => value.as_bool().map(Value::from),
-            Self::Names => {
-                let names = value.as_array()?.iter().map(Json::as_str);
-                names.collect::<Option<Array>>().map(Value::from)
-            }
         }
     }
 
-    /// The value that `text` stands for on a command line; names have a
-    /// comma between them. None for a text of another type.
+    /// The value that `text` stands for on a command line. None for a text of
+    /// another type.
     fn of_text(self, text: &str) -> Option<Json> {
         match self {
             Self::Text | Self::Choice(_) | Self::Size => Some(json!(text)),
             Self::Days | Self::Count => text.parse::<i64>().ok().map(Json::from),
             Self::OptionalSwitch if text.is_empty() => Some(Json::Null),
             Self::Switch | Self::OptionalSwitch => text.parse::<bool>().ok().map(Json::from),
-            Self::Names if text.is_empty() => Some(json!([])),
-            Self::Names => Some(text.split(',').collect()),
         }
     }
 }
@@ -134,7 +126,7 @@ const fn hidden(
 }
 
 /// Every setting.
-pub const SETTINGS: [Setting; 28] = [
+pub const SETTINGS: [Setting; 29] = [
     shown(
         "default_image",
         Applies::NewJobs,
@@ -152,10 +144,12 @@ pub const SETTINGS: [Setting; 28] = [
     shown(
         FORK_PULL_REQUESTS,
         Applies::NewJobs,
-        Kind::Names,
-        |config| json!(config.fork_pull_requests_disabled),
-        |old, new| old.fork_pull_requests_disabled != new.fork_pull_requests_disabled,
+        Kind::Switch,
+        |config| json!(config.fork_pull_requests.is_on),
+        |old, new| old.fork_pull_requests.is_on != new.fork_pull_requests.is_on,
     ),
+    // It becomes values of the registrations.
+    hidden(REFUSING_FORKS, Applies::NewJobs, |_, _| false),
     shown(
         KEEP_WORKSPACE,
         Applies::NewJobs,
@@ -212,6 +206,7 @@ pub const SETTINGS: [Setting; 28] = [
         old.registration_limits != new.registration_limits
             || old.registration_execution_modes != new.registration_execution_modes
             || old.registration_cache_servers != new.registration_cache_servers
+            || old.fork_pull_requests.registrations != new.fork_pull_requests.registrations
             || kept_by_registrations(old) != kept_by_registrations(new)
             || old.registration_extra_env != new.registration_extra_env
     }),
@@ -327,17 +322,20 @@ pub const SETTINGS: [Setting; 28] = [
 /// The table of the file with a table for each registration.
 const REGISTRATIONS: &str = "registrations";
 
-/// The setting with the names of the registrations that take no job of a
-/// pull request from a fork.
-const FORK_PULL_REQUESTS: &str = "fork_pull_requests_disabled";
+const FORK_PULL_REQUESTS: &str = "fork_pull_requests";
+
+/// The older setting with the names of the registrations that take no job of
+/// a pull request from a fork.
+const REFUSING_FORKS: &str = "fork_pull_requests_disabled";
 
 /// The values a registration can have in the file, each with the setting
 /// whose environment variable replaces it.
-const REGISTRATION_FIELDS: [(&str, &str); 7] = [
+const REGISTRATION_FIELDS: [(&str, &str); 8] = [
     ("cpus", "registration_limits"),
     ("memory", "registration_limits"),
     ("execution_mode", "registration_execution_modes"),
     (CACHE_SERVER, "registration_cache_servers"),
+    (FORK_PULL_REQUESTS, "registration_fork_pull_requests"),
     (KEEP_WORKSPACE, "registration_keep_workspaces"),
     (
         KEEP_WORKSPACE_FORKS,
@@ -351,7 +349,12 @@ const KEEP_WORKSPACE: &str = "keep_workspace";
 const KEEP_WORKSPACE_FORKS: &str = "keep_workspace_fork_pull_requests";
 
 /// Those of them that are true or false in the file.
-const REGISTRATION_SWITCHES: [&str; 3] = [CACHE_SERVER, KEEP_WORKSPACE, KEEP_WORKSPACE_FORKS];
+const REGISTRATION_SWITCHES: [&str; 4] = [
+    CACHE_SERVER,
+    FORK_PULL_REQUESTS,
+    KEEP_WORKSPACE,
+    KEEP_WORKSPACE_FORKS,
+];
 
 /// The own values of the registrations for the two settings about the
 /// workspace.
@@ -440,6 +443,7 @@ pub struct RegistrationView {
     pub memory: Option<String>,
     pub execution_mode: Option<&'static str>,
     pub cache_server: Option<&'static str>,
+    pub fork_pull_requests: Option<&'static str>,
     pub keep_workspace: Option<&'static str>,
     pub keep_workspace_fork_pull_requests: Option<&'static str>,
     pub extra_env: Option<String>,
@@ -627,10 +631,7 @@ impl SettingsStore {
         self.parse(&text).map_err(SettingsError::Unusable)?;
         let mut document = document(&text)?;
         let had_values = remove_registration(&mut document, name);
-        let was_listed = document
-            .get_mut(FORK_PULL_REQUESTS)
-            .and_then(Item::as_array_mut)
-            .is_some_and(|names| remove_name(names, name));
+        let was_listed = unlist(document.as_table_mut(), name);
         if !had_values && !was_listed {
             return Ok(false);
         }
@@ -775,7 +776,7 @@ fn registrations_of(config: &Config, names: Vec<String>) -> Vec<RegistrationView
                 .flat_map(BTreeMap::keys),
         )
         .chain(config.registration_extra_env.keys())
-        .chain(&config.fork_pull_requests_disabled)
+        .chain(config.fork_pull_requests.registrations.keys())
         .cloned()
         .chain(names)
         .collect();
@@ -794,6 +795,7 @@ fn registrations_of(config: &Config, names: Vec<String>) -> Vec<RegistrationView
                 memory: limits.and_then(|limits| limits.memory.clone()),
                 execution_mode: mode.map(|mode| mode.name()),
                 cache_server: switch(&config.registration_cache_servers, &name),
+                fork_pull_requests: switch(&config.fork_pull_requests.registrations, &name),
                 keep_workspace: switch(kept, &name),
                 keep_workspace_fork_pull_requests: switch(kept_forks, &name),
                 extra_env: config.registration_extra_env.get(&name).map(lines_of),
@@ -832,6 +834,10 @@ fn edit_registration(
     field: &str,
     value: Option<&str>,
 ) -> Result<(), SettingsError> {
+    if field == FORK_PULL_REQUESTS {
+        // The older list would hold where the registration has no value.
+        unlist(root, name);
+    }
     if value.is_none() && !has_registration(root, name) {
         return Ok(());
     }
@@ -959,6 +965,14 @@ fn table_at(table: &mut Table, position: isize) -> Option<&mut Table> {
             table_at(table, position)
         }
     })
+}
+
+/// Removes the registration `name` from the older list of those that refuse
+/// the jobs of forks and tells whether it was there.
+fn unlist(root: &mut dyn TableLike, name: &str) -> bool {
+    root.get_mut(REFUSING_FORKS)
+        .and_then(Item::as_array_mut)
+        .is_some_and(|names| remove_name(names, name))
 }
 
 /// Removes `name` from `names` and tells whether it was there. A comment

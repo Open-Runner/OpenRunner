@@ -262,7 +262,7 @@ async fn a_changed_file_gives_later_jobs_its_settings() {
     service
         .while_running(async {
             service.write(
-                "default_image = \"example/next:1\"\nexecution_mode = \"host\"\nfork_pull_requests_disabled = [\"repo-a\"]\ncache_max_size = 4096\n[registrations.repo-b]\nexecution_mode = \"container\"\ncpus = 2",
+                "default_image = \"example/next:1\"\nexecution_mode = \"host\"\nfork_pull_requests = true\ncache_max_size = 4096\n[registrations.repo-b]\nexecution_mode = \"container\"\ncpus = 2",
             );
             sleep(NOTICED).await;
         })
@@ -270,7 +270,7 @@ async fn a_changed_file_gives_later_jobs_its_settings() {
     let next = service.jobs.get();
     assert_eq!(next.image, "example/next:1");
     assert_eq!(next.execution_mode, ExecutionPolicy::Host);
-    assert_eq!(next.fork_pull_requests_disabled, ["repo-a"]);
+    assert!(next.fork_pull_requests.is_on_for("repo-a"));
     assert_eq!(next.execution_policy("repo-b"), ExecutionPolicy::Container);
     assert!(next.registration_limits.contains_key("repo-b"));
     // The cache is one for all jobs; the rest of a started job stays.

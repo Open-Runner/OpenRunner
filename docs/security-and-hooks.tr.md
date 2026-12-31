@@ -4,13 +4,20 @@ OpenRunner; katı dosya izinleri, TLS doğrulaması, secret maskeleme, fork pull
 
 ## Fork Pull Request Koruması
 
-Herkese açık repository'lere bağlı self-hosted runner'lar güvenilmeyen fork pull request'lerini reddetmelidir. Etkilenecek kayıt adlarını `fork_pull_requests_disabled` (veya `OPENRUNNER_FORK_PULL_REQUESTS_DISABLED`) içinde listeleyin:
+Fork'tan herkes pull request açabilir ve bu pull request'in job'ları o kişinin kodunu çalıştırır. Bu yüzden OpenRunner bu job'ları, hiçbir ayar gerekmeden, bütün kayıtlarda reddeder.
+
+Bunları tek bir kayıtta çalıştırmak için o kayıtta `fork_pull_requests` ayarını açın. Ayar, web arayüzündeki **Ayarlar** sayfasında kaydın bölümündedir:
 
 ```toml
-fork_pull_requests_disabled = ["public-repo"]
+[registrations.repo-a]
+fork_pull_requests = true
 ```
 
-Listedeki bir kayda fork repository kaynaklı bir job geldiğinde `Set up job` hiçbir adım çalıştırmadan şu hatayla durur:
+Ayarı kayıt bölümlerinin üstüne yazarsanız veya `OPENRUNNER_FORK_PULL_REQUESTS=true` kullanırsanız bütün kayıtlarda geçerli olur. `fork_pull_requests = false` yazan bir kayıt bu durumda da bu job'ları reddeder.
+
+Eski `fork_pull_requests_disabled = ["repo-a"]` listesinin anlamı değişmedi: listedeki kayıt, kendi değeri yoksa bu job'ları reddeder. Artık bu listeye ihtiyacınız yok.
+
+Reddedilen job, hiçbir adım çalışmadan `Set up job` içinde şu hatayla durur:
 
 ```text
 Fork pull request jobs are disabled for this registration.

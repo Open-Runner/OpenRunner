@@ -2139,7 +2139,7 @@ async fn problem_matcher_emits_repo_annotation_and_tagged_raw_line_end_to_end() 
     );
 }
 
-async fn run_rejection_case(disable_fork: bool, change: fn(&mut Value), expected_msg: &str) {
+async fn run_rejection_case(change: fn(&mut Value), expected_msg: &str) {
     let tls = TlsMock::start().await;
     let mut msg = job_body(&tls);
     change(&mut msg);
@@ -2148,10 +2148,7 @@ async fn run_rejection_case(disable_fork: bool, change: fn(&mut Value), expected
     let Ok(root) = TempDir::new() else {
         panic!("create temp dir");
     };
-    let (mut settings, dir) = on_workflow_fake(&root, &[]);
-    if disable_fork {
-        settings.fork_pull_requests_disabled = vec!["runner".to_owned()];
-    }
+    let (settings, dir) = on_workflow_fake(&root, &[]);
     run_job(&tls, hosting(settings)).await;
     assert_eq!(records(&tls).await, [step("Set up job", FAILURE)]);
     assert_eq!(logged(&dir, "calls"), Vec::<String>::new());
@@ -2177,7 +2174,7 @@ fn add_fork_pr_event(msg: &mut Value) {
 
 #[tokio::test(flavor = "current_thread")]
 async fn fork_pr_rejection_fails_set_up_without_docker_calls() {
-    run_rejection_case(true, add_fork_pr_event, crate::set_up::FORK_PULL_REQUEST).await;
+    run_rejection_case(add_fork_pr_event, crate::set_up::FORK_PULL_REQUEST).await;
 }
 
 async fn run_cleanup_case(exec_fail: bool, run_fail: bool) -> (Vec<String>, Vec<String>, Value) {

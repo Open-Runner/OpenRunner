@@ -142,5 +142,5 @@ sudo -u openrunner openrunner doctor
 
 ### `Fork pull request jobs are disabled for this registration.`
 
-- **Cause**: The registration name is listed in `fork_pull_requests_disabled` (`OPENRUNNER_FORK_PULL_REQUESTS_DISABLED`) and a pull request originated from a fork.
-- **Fix**: This protection is working as configured. Only remove the registration from `fork_pull_requests_disabled` if you trust external fork workflows on that runner.
+- **Cause**: The job belongs to a pull request from a fork. OpenRunner refuses these jobs unless you allow them.
+- **Fix**: To run these jobs, turn on [`fork_pull_requests`](security-and-hooks.md#fork-pull-request-protection) for the registration.
