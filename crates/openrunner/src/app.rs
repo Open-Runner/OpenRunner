@@ -45,7 +45,7 @@ use crate::history::History;
 use crate::host::{self, HostError};
 use crate::job_images::JobImages;
 use crate::list::{self, ListError};
-use crate::listener::{Host, Identity};
+use crate::listener::{Host, Identity, ServiceClients};
 use crate::manage::Manager;
 use crate::metrics::{self, Metrics};
 #[cfg(unix)]
@@ -953,7 +953,10 @@ fn runner_host(
     };
     let jobs = JobSettings {
         pages: config.data_dir.join(PAGES),
-        feed_client: http::upgrade_client(proxies)?,
+        feed_client: http::upgrade_client(
+            proxies,
+            &http::Settings::from_env(&|name| lookup(env, name)),
+        )?,
         host_secrets: proxies.passwords().into_iter().map(str::to_owned).collect(),
         policy,
         pause: |wait| wait,
@@ -1063,7 +1066,10 @@ fn serve_until_stopped<T: Terminal + 'static>(
         let servers = Servers::bind(listen, &jobs.metrics, manager).await?;
         servers.announce(terminal)?;
         let service = Service {
-            client: client.clone(),
+            clients: ServiceClients {
+                common: client.clone(),
+                broker: jobs.feed_client.clone(),
+            },
             connector,
             policy,
             host: host.clone(),

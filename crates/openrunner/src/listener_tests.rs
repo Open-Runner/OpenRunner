@@ -2,9 +2,9 @@ use std::cell::RefCell;
 use std::rc::Rc;
 use std::sync::OnceLock;
 
-use openrunner_protocol::http::HttpError;
+use openrunner_protocol::http::{HttpError, client_builder, upgrade_builder};
 use openrunner_protocol::key::RsaParameters;
-use openrunner_testkit::TlsMock;
+use openrunner_testkit::{HTTP2_STREAMS, TlsMock};
 use serde_json::{Value, json};
 use wiremock::matchers::{header, method, path, query_param};
 use wiremock::{Mock, ResponseTemplate};
@@ -271,7 +271,7 @@ pub(crate) async fn with_host<T>(
     };
     let pause: &dyn Fn(Duration) -> Duration = &record;
     let mut listener = Listener::new(
-        client,
+        client.into(),
         policy,
         registration,
         store,
@@ -735,6 +735,59 @@ async fn a_busy_broker_is_asked_again_as_the_policy_of_the_listener_says() {
     assert_eq!(run.lines.count("warning: Runner connect error"), 0);
 }
 
+// Many registrations in one process.
+
+/// Holds as many requests open as one HTTP/2 connection of `client` takes.
+async fn fill_connection(tls: &TlsMock, client: &Client) {
+    let held = ResponseTemplate::new(202).set_delay(TEST_LIMIT * 2);
+    mount(tls, "GET", "/held", held, u64::MAX).await;
+    mount(tls, "GET", "/first", ResponseTemplate::new(200), 1).await;
+    // The requests after it share the connection that this one opens.
+    client.get(tls.url("/first")).send().await.unwrap();
+    for _ in 0..HTTP2_STREAMS {
+        tokio::spawn(client.get(tls.url("/held")).send());
+    }
+    while requests(tls, "GET", "/held").await.len() < HTTP2_STREAMS {
+        tokio::time::sleep(Duration::from_millis(10)).await;
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_full_http2_connection_holds_no_call_to_the_broker() {
+    let tls = TlsMock::start_with_http2().await;
+    mount(&tls, "POST", "/token", token_answer("token"), 1).await;
+    mount(&tls, "POST", "/session", session_answer(SESSION_A), 1).await;
+    let job = json_answer(200, &fixture_body(JOB_REQUEST));
+    mount(&tls, "GET", "/message", job, 1).await;
+    mount(&tls, "POST", "/acknowledge", ResponseTemplate::new(200), 1).await;
+    mount(&tls, "DELETE", "/session", ResponseTemplate::new(200), 1).await;
+    let clients = ServiceClients {
+        common: tls.trusting(client_builder()).build().unwrap(),
+        broker: tls.trusting(upgrade_builder()).build().unwrap(),
+    };
+    let common = clients.common.clone();
+    let mut listener = Listener::new(
+        clients,
+        vss::CONNECTION,
+        &registration(&tls, false),
+        no_files(),
+        host(),
+        Lines::default(),
+        |wait| wait,
+    )
+    .unwrap();
+    // The token comes over the common client, so it is there before.
+    listener.open().await.unwrap();
+    fill_connection(&tls, &common).await;
+    let calls = async {
+        listener.next_message().await.unwrap();
+        listener.acknowledge("request").await.unwrap();
+        listener.close().await.unwrap();
+    };
+    let ended = tokio::time::timeout(TEST_LIMIT, calls).await;
+    assert!(ended.is_ok(), "a call waited for the held requests");
+}
+
 // Setup.
 
 #[tokio::test(flavor = "current_thread")]
@@ -744,7 +797,7 @@ async fn a_registration_without_an_https_broker_is_refused() {
     let mut registration = registration(&tls, false);
     registration.settings.server_url_v2 = None;
     let error = Listener::new(
-        client.clone(),
+        client.clone().into(),
         vss::CONNECTION,
         &registration,
         no_files(),
@@ -757,7 +810,7 @@ async fn a_registration_without_an_https_broker_is_refused() {
     assert!(matches!(error, SetupError::NoBroker), "{error:?}");
     registration.settings.server_url_v2 = Some("http://broker.example.com/".to_owned());
     let error = Listener::new(
-        client,
+        client.into(),
         vss::CONNECTION,
         &registration,
         no_files(),

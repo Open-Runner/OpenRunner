@@ -146,7 +146,7 @@ async fn follow_after(
         served.push(Served::load(&store, name.to_owned()));
     }
     let service = Service {
-        client: tls.trusting_client(),
+        clients: tls.trusting_client().into(),
         connector: openrunner_protocol::gitea_access::Connector::default(),
         policy: vss::CONNECTION,
         host,
@@ -271,7 +271,7 @@ async fn an_error_of_the_clean_up_is_written_and_ends_the_process() {
     let (_shutdown, stopped) = watch::channel(false);
     let (_drain, drained) = watch::channel(false);
     let service = Service {
-        client: tls.trusting_client(),
+        clients: tls.trusting_client().into(),
         connector: openrunner_protocol::gitea_access::Connector::default(),
         policy: vss::CONNECTION,
         host: host(),

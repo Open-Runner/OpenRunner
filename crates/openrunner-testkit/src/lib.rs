@@ -36,6 +36,10 @@ pub const HOST: &str = "localhost";
 /// that tunnels to this endpoint reaches it.
 pub const PROXIED_HOST: &str = "broker.example";
 
+/// The requests that wiremock takes at once on one HTTP/2 connection: the
+/// default of its HTTP library, which it does not change.
+pub const HTTP2_STREAMS: usize = 200;
+
 /// A wiremock server behind a TLS endpoint on `localhost`.
 pub struct TlsMock {
     server: MockServer,
@@ -47,10 +51,20 @@ pub struct TlsMock {
 impl TlsMock {
     /// Starts wiremock and the TLS endpoint in front of it.
     pub async fn start() -> Self {
+        Self::offering(Vec::new()).await
+    }
+
+    /// Like [`TlsMock::start`], with HTTP/2 and HTTP/1.1 to choose from. One
+    /// HTTP/2 connection takes [`HTTP2_STREAMS`] requests at once.
+    pub async fn start_with_http2() -> Self {
+        Self::offering(vec![b"h2".to_vec(), b"http/1.1".to_vec()]).await
+    }
+
+    async fn offering(alpn: Vec<Vec<u8>>) -> Self {
         let server = MockServer::start().await;
         let (cert, key, pem) = certified();
         let root = trusted(&pem);
-        let acceptor = acceptor(cert, key, Vec::new());
+        let acceptor = acceptor(cert, key, alpn);
         let listener = TcpListener::bind((HOST, 0))
             .await
             .expect("bind the TLS endpoint");

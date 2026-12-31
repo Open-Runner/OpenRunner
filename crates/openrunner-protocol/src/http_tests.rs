@@ -325,7 +325,7 @@ async fn the_production_client_refuses_a_self_signed_certificate() {
 
 #[tokio::test(flavor = "current_thread")]
 async fn the_upgrade_client_refuses_a_self_signed_certificate() {
-    let Ok(client) = upgrade_client(&Proxies::default()) else {
+    let Ok(client) = upgrade_client(&Proxies::default(), &Settings::default()) else {
         panic!("upgrade client");
     };
     untrusted_call(&client).await;

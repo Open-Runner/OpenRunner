@@ -246,16 +246,21 @@ pub fn upgrade_builder() -> ClientBuilder {
     client_builder().http1_only()
 }
 
-/// The upgrade client for production use, with `proxies` and the system
-/// certificate store. The process builds one and every job shares it.
+/// The client on HTTP/1.1 for production use, with `proxies`, the timeout of
+/// `settings` and the system certificate store. The process builds one for
+/// the upgrades of every job and for the calls to the broker. A message poll
+/// is held open for most of a minute, and a server takes only so many
+/// requests at once on one HTTP/2 connection (100 at the broker), so the
+/// polls of many registrations need a connection each.
 ///
 /// # Errors
 ///
 /// Fails when the TLS settings or the client cannot be built.
-pub fn upgrade_client(proxies: &Proxies) -> Result<Client, HttpError> {
+pub fn upgrade_client(proxies: &Proxies, settings: &Settings) -> Result<Client, HttpError> {
     proxies
         .apply(upgrade_builder())
         .tls_backend_preconfigured(system_tls(UPGRADE_ALPN)?)
+        .timeout(settings.timeout)
         .build()
         .map_err(HttpError::Build)
 }

@@ -119,7 +119,7 @@ async fn serve_signalled<O: Output + Clone + 'static>(
     signal: impl AsyncFnOnce(watch::Sender<bool>, watch::Sender<bool>),
 ) -> Exit {
     let listener = Listener::new(
-        tls.trusting_client(),
+        tls.trusting_client().into(),
         vss::CONNECTION,
         registration,
         store,
@@ -1522,7 +1522,7 @@ async fn serve_many_hosting(
     let (stop, shutdown) = watch::channel(false);
     let (start_drain, drain) = watch::channel(false);
     let service = Service {
-        client: tls.trusting_client(),
+        clients: tls.trusting_client().into(),
         connector: openrunner_protocol::gitea_access::Connector::default(),
         policy: vss::CONNECTION,
         host,

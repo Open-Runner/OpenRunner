@@ -565,7 +565,7 @@ impl Output for NoErrors {
 pub(crate) async fn run_without_error_lines(tls: &TlsMock, host: Host) {
     let registration = registration(tls, false);
     let mut listener = Listener::new(
-        tls.trusting_client(),
+        tls.trusting_client().into(),
         vss::CONNECTION,
         &registration,
         no_files(),

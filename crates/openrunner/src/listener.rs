@@ -372,11 +372,32 @@ enum Opening {
     MigratedFailed(Ended),
 }
 
+/// The clients that every listener of a process shares.
+#[derive(Clone)]
+pub struct ServiceClients {
+    pub common: Client,
+    /// For the broker, on HTTP/1.1: each poll that is held open has a
+    /// connection of its own, so the polls of other registrations never
+    /// keep a call waiting.
+    pub broker: Client,
+}
+
+#[cfg(test)]
+impl From<Client> for ServiceClients {
+    fn from(client: Client) -> Self {
+        Self {
+            common: client.clone(),
+            broker: client,
+        }
+    }
+}
+
 /// The listener of one registration. `pause` turns each wait into the time
 /// actually slept, so tests need not wait. Clones of one [`Client`] share
 /// its connections, so every listener of a process takes a clone.
 pub struct Listener<O, P> {
     client: Client,
+    broker_client: Client,
     /// The retries of every service connection.
     policy: vss::Policy,
     /// The settings of the open session.
@@ -432,7 +453,7 @@ where
     /// Fails when the registration has no https `ServerUrlV2`, its
     /// `ServerUrl` is not a URL, or its key cannot be read.
     pub fn new(
-        client: Client,
+        clients: ServiceClients,
         policy: vss::Policy,
         registration: &Registration,
         store: ConfigStore,
@@ -441,11 +462,12 @@ where
         pause: P,
     ) -> Result<Self, SetupError> {
         let Host { identity, jobs } = host;
+        let ServiceClients { common, broker } = clients;
         let settings = &registration.settings;
         let original = Connection::new(settings, &identity, policy)?;
         let key = Arc::new(RunnerKey::from_parameters(registration.rsa.clone())?);
         let tokens = Tokens {
-            client: client.clone(),
+            client: common.clone(),
             key,
             credentials: registration.credentials.clone(),
             cached: None,
@@ -463,7 +485,8 @@ where
         let (busy, runs) = watch::channel(false);
         jobs.get().live.follow(&name, runs);
         Ok(Self {
-            client,
+            client: common,
+            broker_client: broker,
             policy,
             connection: original.clone(),
             original,
@@ -665,7 +688,7 @@ where
 
     async fn create_session(&mut self) -> Result<String, CallError> {
         let (broker, agent) = (&self.connection.broker, &self.connection.agent);
-        let client = &self.client;
+        let client = &self.broker_client;
         let (owner_name, pause) = (&self.identity.owner_name, self.pause);
         authorized(&mut self.tokens, pause, async |token| {
             broker
@@ -950,7 +973,7 @@ where
             os: &self.identity.os,
             architecture: &self.identity.architecture,
         };
-        let (broker, client, pause) = (&self.connection.broker, &self.client, self.pause);
+        let (broker, client, pause) = (&self.connection.broker, &self.broker_client, self.pause);
         let disable_update = self.connection.disable_update;
         let polled = authorized(&mut self.tokens, pause, async |token| {
             broker
@@ -1030,7 +1053,7 @@ where
         let Some(session) = self.session.as_deref() else {
             return Ok(());
         };
-        let (broker, client, pause) = (&self.connection.broker, &self.client, self.pause);
+        let (broker, client, pause) = (&self.connection.broker, &self.broker_client, self.pause);
         let deleted = authorized(&mut self.tokens, pause, async |token| {
             broker.delete_session(client, token, session, pause).await
         })
@@ -1053,7 +1076,7 @@ where
             os: &self.identity.os,
             architecture: &self.identity.architecture,
         };
-        let (broker, client) = (&self.connection.broker, &self.client);
+        let (broker, client) = (&self.connection.broker, &self.broker_client);
         authorized(&mut self.tokens, self.pause, async |token| {
             broker
                 .acknowledge(client, token, runner_request_id, &report)

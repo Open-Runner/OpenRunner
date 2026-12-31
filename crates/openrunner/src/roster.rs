@@ -14,7 +14,6 @@ use std::time::Duration;
 
 use openrunner_protocol::gitea_access::Connector;
 use openrunner_protocol::vss;
-use reqwest::Client;
 use tokio::sync::{mpsc, watch};
 use tokio::task::{Id, JoinError, JoinSet, LocalSet};
 use tokio::time::Instant;
@@ -24,7 +23,7 @@ use crate::config::LogLevel;
 use crate::config_store::ConfigStore;
 use crate::crash_cleanup;
 use crate::gitea_serve::{Clients, GiteaRunner};
-use crate::listener::{Host, Listener, Output, SetupError};
+use crate::listener::{Host, Listener, Output, ServiceClients, SetupError};
 use crate::live::{Link, Live};
 use crate::registration::Registration;
 use crate::registrations::{AnyRegistration, Registrations};
@@ -57,7 +56,7 @@ pub struct Changes {
 /// What every registration of the process is served with. Server calls retry
 /// as `policy` says.
 pub struct Service<T, P> {
-    pub client: Client,
+    pub clients: ServiceClients,
     /// Makes the client for a server that has one of its own.
     pub connector: Connector,
     pub policy: vss::Policy,
@@ -90,9 +89,12 @@ where
                 }
             }
             (Ok(AnyRegistration::Gitea(registration)), Some(dir)) => {
-                match self.connector.client(&self.client, &registration.access) {
+                match self
+                    .connector
+                    .client(&self.clients.common, &registration.access)
+                {
                     Ok(own) => {
-                        let common = self.client.clone();
+                        let common = self.clients.common.clone();
                         let runner = GiteaRunner::new(
                             Clients { own, common },
                             *registration,
@@ -122,7 +124,7 @@ where
         output: Named<T>,
     ) -> Result<Listener<Named<T>, P>, SetupError> {
         Listener::new(
-            self.client.clone(),
+            self.clients.clone(),
             self.policy,
             registration,
             store,
