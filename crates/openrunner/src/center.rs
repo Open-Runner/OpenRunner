@@ -3,18 +3,20 @@
 //! its own and then keeps a connection open. The file of the members holds
 //! only the hashes of their tokens.
 
-use std::cell::{Cell, RefCell};
+use std::cell::{Cell, OnceCell, RefCell};
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
+use std::rc::Rc;
 use std::time::Duration;
 
 use openrunner_protocol::link::{Answer, Caller, Link, LinkError, Pace, Serve, UNKNOWN_CALL};
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
+use crate::distribution::{Distributor, LOOK, REPOSITORIES, Rule, TOKEN};
 use crate::files::{self, Access, FileError};
 use crate::member::{HELLO, Membership};
 use crate::password::PasswordError;
@@ -28,8 +30,14 @@ pub const JOIN_PATH: &str = "/api/member/join";
 /// Where a member opens its connection.
 pub const LINK_PATH: &str = "/api/member/link";
 
+/// Where a member tells that it leaves.
+pub const LEAVE_PATH: &str = "/api/member/leave";
+
 /// The most members of a center.
 pub const MEMBER_LIMIT: usize = 100;
+
+/// The most removed members that are told so.
+const REMOVED_LIMIT: usize = 200;
 
 /// How long a code can be used.
 pub const CODE_LIFE: Duration = Duration::from_mins(10);
@@ -51,6 +59,10 @@ pub enum CenterError {
     Taken,
     #[error("this server belongs to a center itself")]
     IsMember,
+    #[error("the rule for the repositories cannot be used")]
+    Rule,
+    #[error("the server was removed")]
+    Gone,
     #[error("the center has {MEMBER_LIMIT} servers already")]
     Full,
     #[error(transparent)]
@@ -64,6 +76,28 @@ struct Member {
     id: String,
     name: String,
     token_hash: String,
+    #[serde(default)]
+    rule: Rule,
+}
+
+/// The file.
+#[derive(Default, Serialize, Deserialize)]
+struct Stored {
+    members: Vec<Member>,
+    /// The hashes of the tokens of removed members, the oldest first. Such
+    /// a member closes what it opened for the center, and one that is only
+    /// unknown, say to a center that lost its files, does not.
+    #[serde(default)]
+    removed: Vec<String>,
+}
+
+/// Whose token it is.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub enum Known {
+    /// The member with this id.
+    Member(String),
+    Removed,
+    Nobody,
 }
 
 /// What a server sends to become a member. It has no `Debug`, so that the
@@ -89,6 +123,7 @@ pub struct ServerView {
     pub connected: bool,
     /// What it told of itself; none before it did.
     pub about: Option<About>,
+    pub rule: Rule,
 }
 
 /// What a member tells of itself when it connects.
@@ -140,6 +175,9 @@ pub struct Center {
     code: RefCell<Option<Code>>,
     online: RefCell<HashMap<String, Online>>,
     last: Cell<u64>,
+    /// The repositories for the members; none in a process that serves no
+    /// web interface.
+    distributor: OnceCell<Rc<Distributor>>,
 }
 
 /// Whether the server of `data_dir` is a center with members.
@@ -150,7 +188,11 @@ pub struct Center {
 /// counts as a center.
 pub fn has_members(data_dir: &Path) -> Result<bool, FileError> {
     let text = files::read_text_if_present(&data_dir.join(FILE), Access::Private)?;
-    Ok(text.is_some_and(|text| text.trim() != "[]"))
+    let has_members = |text: String| {
+        let stored = serde_json::from_str::<Stored>(&text);
+        stored.map_or(true, |stored| !stored.members.is_empty())
+    };
+    Ok(text.is_some_and(has_members))
 }
 
 /// Whether `name` is the name of a machine that can stand at the start of
@@ -174,20 +216,27 @@ impl Center {
             code: RefCell::default(),
             online: RefCell::default(),
             last: Cell::default(),
+            distributor: OnceCell::new(),
         }
     }
 
+    /// Gives the members the repositories of `distributor`.
+    pub fn distribute(&self, distributor: Rc<Distributor>) {
+        // The process has one.
+        self.distributor.set(distributor).ok();
+    }
+
     /// The members; none without the file. Each call reads the file.
-    fn members(&self) -> Result<Vec<Member>, CenterError> {
+    fn stored(&self) -> Result<Stored, CenterError> {
         let Some(text) = files::read_text_if_present(&self.path, Access::Private)? else {
-            return Ok(Vec::new());
+            return Ok(Stored::default());
         };
         serde_json::from_str(&text).map_err(|_| CenterError::Broken(self.path.clone()))
     }
 
-    fn write(&self, members: &[Member]) -> Result<(), CenterError> {
+    fn write(&self, stored: &Stored) -> Result<(), CenterError> {
         let text =
-            serde_json::to_string(members).map_err(|_| CenterError::Broken(self.path.clone()))?;
+            serde_json::to_string(stored).map_err(|_| CenterError::Broken(self.path.clone()))?;
         Ok(files::write_private_for_owner(&self.path, text.as_bytes())?)
     }
 
@@ -230,7 +279,8 @@ impl Center {
         if !is_name(&join.name) {
             return Err(CenterError::Name);
         }
-        let mut members = self.members()?;
+        let mut stored = self.stored()?;
+        let members = &mut stored.members;
         let has_name = |name: &str| name.eq_ignore_ascii_case(&join.name);
         if has_name(&self.machine) || members.iter().any(|member| has_name(&member.name)) {
             return Err(CenterError::Taken);
@@ -243,24 +293,59 @@ impl Center {
             id: token::random()?,
             name: join.name.clone(),
             token_hash: TokenHash::of(&token).to_string(),
+            rule: Rule::default(),
         });
-        self.write(&members)?;
+        self.write(&stored)?;
         self.code.take();
         Ok(Joined { token })
     }
 
-    /// The id of the member with `token`.
+    /// Whose `token` it is.
     ///
     /// # Errors
     ///
     /// Fails when the file cannot be used.
-    pub fn member(&self, token: &str) -> Result<Option<String>, CenterError> {
-        let is_its = |member: &Member| {
-            let hash = member.token_hash.parse::<TokenHash>();
+    pub fn known(&self, token: &str) -> Result<Known, CenterError> {
+        let is_its = |hash: &String| {
+            let hash = hash.parse::<TokenHash>();
             hash.is_ok_and(|hash| hash.verifies(token))
         };
-        let members = self.members()?;
-        Ok(members.into_iter().find(is_its).map(|member| member.id))
+        let stored = self.stored()?;
+        let mut members = stored.members.into_iter();
+        Ok(match members.find(|member| is_its(&member.token_hash)) {
+            Some(member) => Known::Member(member.id),
+            None if stored.removed.iter().any(is_its) => Known::Removed,
+            None => Known::Nobody,
+        })
+    }
+
+    /// Gives the member `id` another rule for its repositories; returns
+    /// false when there is none.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the rule cannot be kept or the file cannot be used.
+    pub fn set_rule(&self, id: &str, rule: Rule) -> Result<bool, CenterError> {
+        if !rule.is_valid() {
+            return Err(CenterError::Rule);
+        }
+        let mut stored = self.stored()?;
+        let mut members = stored.members.iter_mut();
+        let Some(member) = members.find(|member| member.id == id) else {
+            return Ok(false);
+        };
+        member.rule = rule;
+        self.write(&stored)?;
+        if let Some(distributor) = self.distributor.get() {
+            distributor.tell();
+        }
+        Ok(true)
+    }
+
+    fn rule_of(&self, id: &str) -> Result<Rule, CenterError> {
+        let mut members = self.stored()?.members.into_iter();
+        let member = members.find(|member| member.id == id);
+        member.map(|member| member.rule).ok_or(CenterError::Gone)
     }
 
     /// Removes the member `id`, whose token and connection end at once;
@@ -270,13 +355,17 @@ impl Center {
     ///
     /// Fails when the file cannot be used; the member stays then.
     pub fn remove(&self, id: &str) -> Result<bool, CenterError> {
-        let mut members = self.members()?;
-        let before = members.len();
-        members.retain(|member| member.id != id);
-        if members.len() == before {
+        let mut stored = self.stored()?;
+        let mut members = stored.members.iter();
+        let Some(at) = members.position(|member| member.id == id) else {
             return Ok(false);
+        };
+        let member = stored.members.remove(at);
+        if stored.removed.len() >= REMOVED_LIMIT {
+            stored.removed.remove(0);
         }
-        self.write(&members)?;
+        stored.removed.push(member.token_hash);
+        self.write(&stored)?;
         self.online.borrow_mut().remove(id);
         Ok(true)
     }
@@ -293,8 +382,9 @@ impl Center {
             about: online.get(&member.id).and_then(|it| it.about.clone()),
             id: member.id,
             name: member.name,
+            rule: member.rule,
         };
-        Ok(self.members()?.into_iter().map(view).collect())
+        Ok(self.stored()?.members.into_iter().map(view).collect())
     }
 
     /// Calls the member `id`; none when it is not connected.
@@ -331,9 +421,10 @@ impl Center {
             id,
             number,
         };
+        let served = OfMember { center: self, id };
         let link = Link::accepted(stream).await;
         tokio::select! {
-            ended = link.run(&OfMember, calls, pace) => ended,
+            ended = link.run(&served, calls, pace) => ended,
             () = self.greet(id, number, &caller) => Ok(()),
             // The member was removed or has a newer connection.
             _ = closed => Ok(()),
@@ -350,6 +441,16 @@ impl Center {
             let entry = online.get_mut(id).filter(|it| it.number == number);
             if let Some(entry) = entry {
                 entry.about = About::of(answer);
+            }
+        }
+        if let Some(distributor) = self.distributor.get() {
+            let mut changes = distributor.changes();
+            loop {
+                // A member that misses it reads again by itself.
+                caller.call(LOOK, Value::Null).await.ok();
+                if changes.changed().await.is_err() {
+                    break;
+                }
             }
         }
         std::future::pending::<()>().await;
@@ -377,11 +478,46 @@ impl Drop for Entry<'_> {
 }
 
 /// What a member may ask of the center.
-struct OfMember;
+struct OfMember<'a> {
+    center: &'a Center,
+    id: &'a str,
+}
 
-impl Serve for OfMember {
-    fn serve(&self, _name: &str, _body: Value) -> impl Future<Output = Answer> {
-        std::future::ready(Err(UNKNOWN_CALL.to_owned()))
+/// What a member asks a registration token for.
+#[derive(Deserialize)]
+struct Wanted {
+    url: String,
+}
+
+impl Serve for OfMember<'_> {
+    async fn serve(&self, name: &str, body: Value) -> Answer {
+        let distributor = self.center.distributor.get();
+        let distributor = distributor.ok_or("the center has no repositories")?;
+        let rule = self.center.rule_of(self.id);
+        let rule = rule.map_err(|error| error.to_string())?;
+        match name {
+            REPOSITORIES => {
+                let about = self
+                    .about()
+                    .ok_or("the center does not know this server yet")?;
+                let share = distributor.share(&rule, &about.os, &about.architecture);
+                serde_json::to_value(share.await?).map_err(|error| error.to_string())
+            }
+            TOKEN => {
+                let wanted: Wanted =
+                    serde_json::from_value(body).map_err(|_| "no repository was named")?;
+                let token = distributor.token_for(&rule, &wanted.url).await?;
+                Ok(json!({ "token": token.expose() }))
+            }
+            _ => Err(UNKNOWN_CALL.to_owned()),
+        }
+    }
+}
+
+impl OfMember<'_> {
+    fn about(&self) -> Option<About> {
+        let online = self.center.online.borrow();
+        online.get(self.id)?.about.clone()
     }
 }
 

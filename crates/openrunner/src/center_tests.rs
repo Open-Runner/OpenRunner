@@ -30,7 +30,7 @@ async fn a_code_takes_one_server_whose_token_only_the_member_has() {
     let code = center.make_code().unwrap();
     let token = join(&center, &code, "build-1").unwrap();
     let id = center.servers().unwrap().remove(0).id;
-    assert_eq!(center.member(&token).unwrap(), Some(id));
+    assert_eq!(center.known(&token).unwrap(), Known::Member(id));
 
     let again = join(&center, &code, "build-2");
     assert!(matches!(again, Err(CenterError::Code)));
@@ -83,7 +83,7 @@ async fn a_removed_member_loses_its_token_and_its_connection() {
     let center = center(&root);
     let code = center.make_code().unwrap();
     let token = join(&center, &code, "build-1").unwrap();
-    let id = center.member(&token).unwrap().unwrap();
+    let id = center.servers().unwrap().remove(0).id;
     let (stream, _peer) = tokio::io::duplex(1024);
     let (ended, ()) = tokio::join!(center.keep(&id, stream, Pace::USUAL), async {
         assert!(center.servers().unwrap()[0].connected);
@@ -91,7 +91,10 @@ async fn a_removed_member_loses_its_token_and_its_connection() {
         assert!(center.remove(&id).unwrap());
     });
     assert!(ended.is_ok(), "{ended:?}");
-    assert_eq!(center.member(&token).unwrap(), None);
+    // It closes what it opened only when it is told so.
+    assert_eq!(center.known(&token).unwrap(), Known::Removed);
+    assert_eq!(center.known("guess").unwrap(), Known::Nobody);
+    assert!(!has_members(root.path()).unwrap());
     assert!(center.caller(&id).is_none());
     assert_eq!(names(&center), Vec::<String>::new());
 }
@@ -114,6 +117,23 @@ async fn a_new_connection_of_a_member_ends_its_old_one() {
             assert!(center.caller("id").is_none());
         },
     );
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_rule_is_kept_only_for_a_member_and_when_it_is_one() {
+    let root = TempDir::new().unwrap();
+    let center = center(&root);
+    let code = center.make_code().unwrap();
+    join(&center, &code, "build-1").unwrap();
+    let id = center.servers().unwrap().remove(0).id;
+    let rule = || center.servers().unwrap().remove(0).rule;
+    assert_eq!(rule(), Rule::All);
+    assert!(center.set_rule(&id, Rule::Private {}).unwrap());
+    let account = "a/b".to_owned();
+    let refused = center.set_rule(&id, Rule::Account { account });
+    assert!(matches!(refused, Err(CenterError::Rule)));
+    assert!(!center.set_rule("unknown", Rule::All).unwrap());
+    assert_eq!(rule(), Rule::Private {});
 }
 
 #[test]
@@ -146,9 +166,10 @@ fn a_member_gives_out_no_code() {
 fn a_file_that_is_not_the_one_of_the_servers_is_told_and_kept() {
     let root = TempDir::new().unwrap();
     let path = root.path().join(FILE);
-    files::write_private(&path, b"{}").unwrap();
+    files::write_private(&path, b"[]").unwrap();
     let center = center(&root);
     assert!(matches!(center.servers(), Err(CenterError::Broken(_))));
-    assert!(matches!(center.member("x"), Err(CenterError::Broken(_))));
-    assert_eq!(fs::read(&path).unwrap(), b"{}");
+    assert!(matches!(center.known("x"), Err(CenterError::Broken(_))));
+    assert_eq!(fs::read(&path).unwrap(), b"[]");
+    assert!(has_members(root.path()).unwrap());
 }

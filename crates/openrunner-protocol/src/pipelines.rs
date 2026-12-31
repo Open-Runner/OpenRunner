@@ -128,6 +128,7 @@ pub struct NoLabels;
 /// The labels of a registration: the system
 /// labels `self-hosted`, `os`, the architecture and the `OpenRunner`
 /// label, then the user labels. `--no-default-labels` drops every system
+/// label. An empty `product` is a registration without the `OpenRunner`
 /// label.
 ///
 /// # Errors
@@ -148,7 +149,8 @@ pub fn labels(
     } else {
         vec!["self-hosted", os, architecture, product]
     };
-    let system = system.into_iter().map(|name| Label::new(name, "system"));
+    let system = system.into_iter().filter(|name| !name.is_empty());
+    let system = system.map(|name| Label::new(name, "system"));
     let user = user.iter().map(|name| Label::new(name, "user"));
     Ok(system.chain(user).collect())
 }

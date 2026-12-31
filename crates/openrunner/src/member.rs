@@ -4,26 +4,34 @@
 //! needs no open port. Jobs never go through the center, so they run on
 //! while it cannot be reached.
 
-use std::cell::RefCell;
+use std::cell::{Cell, RefCell};
+use std::collections::BTreeSet;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
-use std::time::Duration;
+use std::time::{Duration, SystemTime};
 
-use openrunner_protocol::github::Secret;
-use openrunner_protocol::link::{self, Answer, LinkError, Pace, Serve, UNKNOWN_CALL};
+use openrunner_protocol::github::{GitHubUrl, Scope, Secret};
+use openrunner_protocol::link::{self, Answer, Caller, LinkError, Pace, Serve, UNKNOWN_CALL};
+use openrunner_protocol::websocket::UpgradeError;
 use reqwest::header::CONTENT_TYPE;
-use reqwest::{Client, StatusCode};
+use reqwest::{Client, Response, StatusCode};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
+use tokio::sync::{Notify, oneshot, watch};
 use tokio::time::Instant;
 use url::Url;
 
+use crate::app_sync::{
+    Addition, AppSync, Chooser, LastRead, Marks, Seen as AppRead, Selection, Work,
+};
 use crate::center::{self, Join, Joined};
 use crate::command::Terminal;
-use crate::config::{LogLevel, https_origin};
+use crate::config::{LogLevel, https_origin, is_label};
+use crate::distribution::{LOOK, RECENT, REPOSITORIES, Share, TOKEN};
 use crate::files::{self, FileError};
 use crate::manage::Manager;
+use crate::operation::{OperationError, Outcome, ProductLabel};
 use crate::serve::one_line;
 use crate::web;
 
@@ -36,6 +44,9 @@ pub const PROTOCOL: u32 = 1;
 /// The call that asks a member what it is.
 pub const HELLO: &str = "hello";
 
+/// The code with which the center tells a member that it removed it.
+pub const REMOVED: &str = "removed";
+
 /// The largest answer of the center to a join.
 const ANSWER_BYTES: usize = 16 * 1024;
 
@@ -47,6 +58,8 @@ pub enum MemberError {
     Broken(PathBuf),
     #[error("the address of the center {0}")]
     Address(String),
+    #[error("this server has no center")]
+    NoCenter,
     #[error("this server has a center already")]
     Joined,
     #[error("this server manages other servers, so it cannot have a center")]
@@ -141,7 +154,22 @@ impl Membership {
         }))
     }
 
-    fn save(&self, url: &str, name: &str, token: String) -> Result<(), MemberError> {
+    /// Ends the membership of this server.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the file cannot be removed.
+    pub fn remove(&self) -> Result<(), MemberError> {
+        match std::fs::remove_file(&self.path) {
+            Err(source) if source.kind() != io::ErrorKind::NotFound => {
+                let path = self.path.clone();
+                Err(FileError::Io { path, source }.into())
+            }
+            _ => Ok(()),
+        }
+    }
+
+    pub(crate) fn save(&self, url: &str, name: &str, token: String) -> Result<(), MemberError> {
         let stored = Stored {
             url: url.to_owned(),
             token,
@@ -204,20 +232,11 @@ async fn send(client: &Client, url: &str, join: &Join) -> Result<Joined, MemberE
         .body(body)
         .send()
         .await;
-    let mut response = sent.map_err(MemberError::Unreached)?;
-    let status = response.status();
-    let mut answer = Vec::new();
-    while let Some(part) = response.chunk().await.map_err(MemberError::Unreached)? {
-        if answer.len() + part.len() > ANSWER_BYTES {
-            return Err(MemberError::Answer);
-        }
-        answer.extend_from_slice(&part);
-    }
+    let (status, answer) = answered(sent.map_err(MemberError::Unreached)?).await?;
     if status == StatusCode::OK {
         return serde_json::from_slice(&answer).map_err(|_| MemberError::Answer);
     }
-    let refusal: Value = serde_json::from_slice(&answer).unwrap_or_default();
-    Err(match refusal["error"].as_str() {
+    Err(match code(&answer).as_deref() {
         Some("wrong_code") => MemberError::Code,
         Some("invalid_name") => MemberError::Name(join.name.clone()),
         Some("name_taken") => MemberError::Taken(join.name.clone()),
@@ -225,6 +244,78 @@ async fn send(client: &Client, url: &str, join: &Join) -> Result<Joined, MemberE
         Some("not_found" | "wrong_origin") => MemberError::Answer,
         _ => MemberError::Refused(status),
     })
+}
+
+/// The status and the body of an answer of the center.
+async fn answered(mut response: Response) -> Result<(StatusCode, Vec<u8>), MemberError> {
+    let mut answer = Vec::new();
+    while let Some(part) = response.chunk().await.map_err(MemberError::Unreached)? {
+        if answer.len() + part.len() > ANSWER_BYTES {
+            return Err(MemberError::Answer);
+        }
+        answer.extend_from_slice(&part);
+    }
+    Ok((response.status(), answer))
+}
+
+/// The code of a refusal of the center.
+fn code(answer: &[u8]) -> Option<String> {
+    let refusal: Value = serde_json::from_slice(answer).ok()?;
+    refusal["error"].as_str().map(str::to_owned)
+}
+
+/// The command `leave`: ends the membership of the server of `data_dir`. The
+/// running service then closes the registrations that it opened for the
+/// center. A center that cannot be reached keeps the name of this server.
+///
+/// # Errors
+///
+/// Fails when this server has no center or its file cannot be removed.
+pub async fn leave<T: Terminal>(
+    client: &Client,
+    data_dir: &Path,
+    terminal: &mut T,
+) -> Result<(), MemberError> {
+    let membership = Membership::new(data_dir);
+    let center = membership.read()?.ok_or(MemberError::NoCenter)?;
+    let told = tell_leaving(client, &center).await;
+    membership.remove()?;
+    terminal.write(&format!(
+        "This server does not belong to the center {} any more. The running service closes the registrations that it opened for the center.\n",
+        center.url
+    ))?;
+    if let Err(error) = told {
+        terminal.write_error(&format!(
+            "The center does not know it yet: {error}. Remove this server on the page Servers of the center."
+        ))?;
+    }
+    Ok(())
+}
+
+async fn tell_leaving(client: &Client, center: &Joining) -> Result<(), MemberError> {
+    let sent = client
+        .post([&center.url, center::LEAVE_PATH].concat())
+        .bearer_auth(center.token.expose())
+        .send()
+        .await;
+    let (status, answer) = answered(sent.map_err(MemberError::Unreached)?).await?;
+    let is_gone = status == StatusCode::OK || code(&answer).as_deref() == Some(REMOVED);
+    is_gone.then_some(()).ok_or(MemberError::Refused(status))
+}
+
+/// Whether the center itself says that it removed this server. Another
+/// answer can come from a proxy in front of it.
+async fn was_removed(client: &Client, center: &Joining) -> bool {
+    let sent = client
+        .get([&center.url, center::LINK_PATH].concat())
+        .bearer_auth(center.token.expose())
+        .send()
+        .await;
+    let Ok(response) = sent else {
+        return false;
+    };
+    let answer = answered(response).await;
+    answer.is_ok_and(|(_, answer)| code(&answer).as_deref() == Some(REMOVED))
 }
 
 /// When a member connects.
@@ -248,9 +339,114 @@ impl Waits {
     };
 }
 
+/// The center of a serving process.
+pub struct Attached {
+    pub membership: Membership,
+    /// The connection to the center, while there is one.
+    caller: RefCell<Option<Caller>>,
+    /// Gets a word when the repositories are to be read at once.
+    pub asked: Rc<Notify>,
+    pub marks: Marks,
+    /// The last read of the repositories.
+    read: AppRead,
+    /// A switch that stays on.
+    always: watch::Sender<bool>,
+}
+
+impl Attached {
+    #[must_use]
+    pub fn new(data_dir: &Path) -> Self {
+        Self {
+            membership: Membership::new(data_dir),
+            caller: RefCell::default(),
+            asked: Rc::default(),
+            marks: Marks::of_center(data_dir),
+            read: AppRead::default(),
+            always: watch::Sender::new(true),
+        }
+    }
+
+    /// Where the one that reads the repositories tells of its last read.
+    #[must_use]
+    pub fn read(&self) -> AppRead {
+        Rc::clone(&self.read)
+    }
+
+    /// Puts the connection in use that `caller` calls, or none.
+    pub(crate) fn set_caller(&self, caller: Option<Caller>) {
+        self.caller.replace(caller);
+    }
+
+    fn caller(&self) -> Option<Caller> {
+        self.caller.borrow().clone()
+    }
+
+    /// The center as the status shows it.
+    #[must_use]
+    pub fn view(&self) -> CenterView {
+        match self.membership.read() {
+            Ok(None) => CenterView::None,
+            Ok(Some(center)) => CenterView::Joined {
+                url: center.url,
+                name: center.name,
+                connected: self.caller.borrow().is_some(),
+                read: self.read.borrow().clone(),
+            },
+            Err(error) => CenterView::Broken {
+                reason: error.to_string(),
+            },
+        }
+    }
+}
+
+/// The center of this server for its admin.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+#[serde(tag = "state", rename_all = "snake_case")]
+pub enum CenterView {
+    None,
+    Joined {
+        url: String,
+        /// The name of this server there.
+        name: String,
+        connected: bool,
+        /// The last read of the repositories that it gives.
+        #[serde(skip_serializing_if = "Option::is_none")]
+        read: Option<LastRead>,
+    },
+    Broken {
+        reason: String,
+    },
+}
+
+impl CenterView {
+    /// The line of the status about it; none without a center.
+    #[must_use]
+    pub fn text(&self) -> Option<String> {
+        match self {
+            Self::None => None,
+            Self::Joined {
+                url,
+                name,
+                connected,
+                ..
+            } => {
+                let link = if *connected { "is" } else { "is not" };
+                let name = one_line(name);
+                Some(format!(
+                    "This server belongs to the center {url} as {name} and {link} connected to it.\n"
+                ))
+            }
+            Self::Broken { reason } => Some(format!(
+                "The center cannot be used: {}.\n",
+                one_line(reason)
+            )),
+        }
+    }
+}
+
 /// Keeps the connection to the center.
 pub struct Following<S> {
-    pub membership: Membership,
+    pub attached: Rc<Attached>,
     /// Speaks HTTP/1.1 only.
     pub client: Client,
     /// Carries out what the center asks for.
@@ -268,14 +464,22 @@ impl<S: Serve> Following<S> {
     pub async fn follow<T: Terminal>(self, terminal: &Rc<RefCell<T>>) -> io::Result<()> {
         let mut wait = self.waits.first;
         let mut told: Option<String> = None;
+        let mut was_member = false;
         loop {
-            let (failure, held) = match self.membership.read() {
+            let (failure, held) = match self.attached.membership.read() {
                 Ok(None) => {
                     (wait, told) = (self.waits.first, None);
+                    if std::mem::take(&mut was_member) {
+                        // What was opened for the center closes now.
+                        self.attached.asked.notify_one();
+                    }
                     tokio::time::sleep(self.waits.look).await;
                     continue;
                 }
-                Ok(Some(center)) => self.connection(&center, terminal).await?,
+                Ok(Some(center)) => {
+                    was_member = true;
+                    self.connection(&center, terminal).await?
+                }
                 Err(error) => (error.to_string(), Duration::ZERO),
             };
             if held >= self.waits.longest {
@@ -307,19 +511,177 @@ impl<S: Serve> Following<S> {
         };
         let opened = match link::connect(&self.client, &url, &center.token).await {
             Ok(opened) => opened,
+            Err(UpgradeError::Status(StatusCode::UNAUTHORIZED))
+                if was_removed(&self.client, center).await =>
+            {
+                return Ok((self.end(), Duration::ZERO));
+            }
             Err(error) => return Ok((reason(&error), Duration::ZERO)),
         };
         let started = Instant::now();
         let line = format!("Connected to the center {}", center.url);
         terminal.borrow_mut().log(LogLevel::Info, &line)?;
-        // The caller lives as long as the connection.
-        let (_caller, calls) = link::caller();
-        let ended = opened.run(&self.served, calls, Pace::USUAL).await;
-        let reason = ended.map_or_else(
-            |error: LinkError| reason(&error),
-            |()| "the center closed it".to_owned(),
-        );
+        let (caller, calls) = link::caller();
+        self.attached.set_caller(Some(caller));
+        let reason = tokio::select! {
+            ended = opened.run(&self.served, calls, Pace::USUAL) => ended.map_or_else(
+                |error: LinkError| reason(&error),
+                |()| "the center closed it".to_owned(),
+            ),
+            () = self.left() => "this server left it".to_owned(),
+        };
+        self.attached.set_caller(None);
         Ok((reason, started.elapsed()))
+    }
+
+    /// Ends when another process ended the membership.
+    async fn left(&self) {
+        while self.attached.membership.is_taken() {
+            tokio::time::sleep(self.waits.look).await;
+        }
+    }
+
+    /// Ends the membership that the center ended, and gives the line for
+    /// it.
+    fn end(&self) -> String {
+        match self.attached.membership.remove() {
+            Ok(()) => "the center removed this server".to_owned(),
+            Err(error) => error.to_string(),
+        }
+    }
+}
+
+/// The repositories that the center gives this server.
+pub struct FromCenter {
+    pub manager: Rc<Manager>,
+    /// The least time between two reads.
+    pub(crate) apart: Duration,
+    /// When the last read was answered.
+    read_at: Cell<Option<Instant>>,
+    label: RefCell<ProductLabel>,
+}
+
+impl FromCenter {
+    #[must_use]
+    pub fn new(manager: Rc<Manager>) -> Self {
+        Self {
+            manager,
+            apart: RECENT + Duration::from_secs(1),
+            read_at: Cell::default(),
+            label: RefCell::default(),
+        }
+    }
+
+    async fn call(&self, name: &'static str, body: Value) -> Result<Value, String> {
+        let caller = self.manager.attached().caller();
+        let caller = caller.ok_or("there is no connection to the center")?;
+        let answer = caller.call(name, body).await;
+        answer.map_err(|error| error.to_string())?
+    }
+
+    /// What is left to do without a center: the registrations that were
+    /// opened for it close. None when there are none.
+    fn left(&self) -> Result<Option<Selection>, String> {
+        let marks = self.manager.attached().marks.read()?;
+        let has_open = marks.iter().any(|mark| !mark.closed);
+        Ok(has_open.then_some(Selection {
+            is_installed: true,
+            repositories: Vec::new(),
+            machine: None,
+        }))
+    }
+}
+
+/// The addresses of `share`. One that is not the address of a repository
+/// refuses all of them, because a shorter list closes registrations.
+fn repositories(share: &Share) -> Result<Vec<GitHubUrl>, String> {
+    let parse = |text: &String| {
+        let url = GitHubUrl::parse(text).ok();
+        let url = url.filter(|url| matches!(url.scope(), Scope::Repository { .. }));
+        url.ok_or_else(|| "the center named what is no repository".to_owned())
+    };
+    share.repositories.iter().map(parse).collect()
+}
+
+/// The label that the registrations get.
+fn label(share: &Share) -> Result<ProductLabel, String> {
+    match &share.label {
+        None => Ok(ProductLabel::Without),
+        Some(label) if is_label(label) => Ok(ProductLabel::Named(label.clone())),
+        Some(_) => Err("the center named what is no label".to_owned()),
+    }
+}
+
+fn given_token(answer: &Value) -> Result<Secret, String> {
+    let token = answer["token"].as_str().filter(|token| !token.is_empty());
+    let token = token.ok_or("the center gave no token")?;
+    Ok(Secret::new(token.to_owned()))
+}
+
+/// What keeps the registrations of this server in step with the repositories
+/// that its center gives. The setting `github_app_sync` of this server is
+/// about its own App, so only leaving the center ends this.
+pub(crate) fn sync(manager: &Rc<Manager>, clock: fn() -> SystemTime) -> AppSync<FromCenter> {
+    let attached = manager.attached();
+    AppSync {
+        work: FromCenter::new(Rc::clone(manager)),
+        chooser: Chooser::Center,
+        store: manager.registrations().clone(),
+        marks: attached.marks.clone(),
+        machine: manager.machine().to_owned(),
+        is_on: attached.always.subscribe(),
+        seen: attached.read(),
+        asked: Rc::clone(&attached.asked),
+        clock,
+        told: BTreeSet::new(),
+    }
+}
+
+impl Work for FromCenter {
+    async fn read(&self) -> Result<Option<Selection>, String> {
+        let membership = &self.manager.attached().membership;
+        let center = membership.read().map_err(|error| error.to_string())?;
+        let Some(center) = center else {
+            return self.left();
+        };
+        // The center gives the same list for a while, and the second read
+        // before a close must be another one.
+        if let Some(last) = self.read_at.get() {
+            tokio::time::sleep_until(last + self.apart).await;
+        }
+        let answer = self.call(REPOSITORIES, Value::Null).await;
+        self.read_at.set(Some(Instant::now()));
+        let share: Share = serde_json::from_value(answer?)
+            .map_err(|_| "the center did not answer with repositories")?;
+        if !share.has_app {
+            return Ok(None);
+        }
+        self.label.replace(label(&share)?);
+        Ok(Some(Selection {
+            is_installed: share.is_installed,
+            repositories: repositories(&share)?,
+            machine: Some(center.name),
+        }))
+    }
+
+    async fn token(&self, url: &GitHubUrl) -> Result<Secret, String> {
+        let answer = self.call(TOKEN, json!({ "url": url.as_str() })).await?;
+        given_token(&answer)
+    }
+
+    fn add(
+        &self,
+        addition: &Addition,
+        token: Secret,
+    ) -> Result<oneshot::Receiver<Outcome>, OperationError> {
+        let Addition { url, name, replace } = addition;
+        let label = self.label.borrow().clone();
+        self.manager
+            .add_quietly(url.as_str(), name, token, *replace, label)
+    }
+
+    fn close(&self, name: &str) -> Result<oneshot::Receiver<Outcome>, OperationError> {
+        self.manager.close_quietly(name)
     }
 }
 
@@ -353,6 +715,10 @@ impl<T: Terminal> Serve for OfCenter<T> {
                     "os": status.os,
                     "architecture": status.architecture,
                 }))
+            }
+            LOOK => {
+                self.manager.attached().asked.notify_one();
+                Ok(Value::Null)
             }
             web::REQUEST => {
                 let (answer, failure) = web::answer_center(body, &self.manager).await;

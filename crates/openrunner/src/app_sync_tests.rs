@@ -282,6 +282,8 @@ struct Fake {
     read_count: Cell<usize>,
     /// Whether the owner has installed the App nowhere.
     is_nowhere: Cell<bool>,
+    /// The name of the machine that the center gives.
+    machine: Cell<Option<&'static str>>,
     /// The number that GitHub gives the next registration.
     next_id: Cell<u64>,
     /// How many starts find another operation running.
@@ -332,8 +334,9 @@ impl Work for &Fake {
         self.read_count.set(self.read_count.get() + 1);
         if self.is_nowhere.get() {
             return Ok(Some(Selection {
-                token: None,
+                is_installed: false,
                 repositories: Vec::new(),
+                machine: None,
             }));
         }
         let mut reads = self.reads.borrow_mut();
@@ -343,12 +346,13 @@ impl Work for &Fake {
             reads.front().unwrap().clone()
         };
         Ok(read?.map(|repositories| Selection {
-            token: Some(Secret::new("example-installation-token".to_owned())),
+            is_installed: true,
             repositories: urls(&repositories),
+            machine: self.machine.get().map(str::to_owned),
         }))
     }
 
-    async fn token(&self, _: &Selection, url: &GitHubUrl) -> Result<Secret, String> {
+    async fn token(&self, url: &GitHubUrl) -> Result<Secret, String> {
         tokio::task::yield_now().await;
         Ok(Secret::new(format!("token-for-{}", url.as_str())))
     }
@@ -409,6 +413,7 @@ impl Machine {
             reads: RefCell::new(reads.iter().cloned().collect()),
             read_count: Cell::new(0),
             is_nowhere: Cell::new(false),
+            machine: Cell::new(None),
             next_id: Cell::new(40),
             busy: Cell::new(0),
             refusal: RefCell::new(None),
@@ -433,6 +438,7 @@ impl Machine {
     fn sync(&self) -> AppSync<&Fake> {
         AppSync {
             work: &self.fake,
+            chooser: Chooser::Own,
             store: self.fake.store.clone(),
             marks: self.marks(),
             machine: MACHINE.to_owned(),
@@ -482,6 +488,21 @@ async fn a_look_opens_the_registration_of_each_picked_repository_once() {
     assert_eq!(machine.fake.added.borrow().len(), 1);
     assert_eq!(machine.registrations(), ["by-hand", "example-host-repo-a"]);
     assert_eq!(machine.warnings(), [] as [String; 0]);
+}
+
+/// Two members of a center can have the same name of their own.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_member_names_its_registrations_after_its_name_at_the_center() {
+    let machine = Machine::new(&[Ok(Some(vec![REPO_A]))]);
+    machine.fake.machine.set(Some("build-1"));
+    let mut sync = machine.sync();
+    sync.chooser = Chooser::Center;
+    machine.look_of(&mut sync).await.unwrap();
+    assert_eq!(machine.registrations(), ["build-1-repo-a"]);
+    let line = "The registration build-1-repo-a was added, because the center gives its \
+                repository to this server.";
+    let written = machine.log.borrow().output().to_owned();
+    assert!(written.contains(line), "{written}");
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
@@ -794,7 +815,7 @@ fn no_wait() -> Duration {
 }
 
 /// A server with the App of the tests, whose GitHub is `tls`.
-fn source(tls: &TlsMock, data: &Path) -> Source {
+pub(crate) fn source(tls: &TlsMock, data: &Path) -> Source {
     Source {
         api: Api::with_base(tls.url("/"), no_wait),
         client: tls.trusting_client(),
@@ -805,7 +826,11 @@ fn source(tls: &TlsMock, data: &Path) -> Source {
 
 /// GitHub answers the list of the installations with `answer`, `calls`
 /// times.
-async fn installations(tls: &TlsMock, answer: ResponseTemplate, calls: impl Into<Times>) {
+pub(crate) async fn installations(
+    tls: &TlsMock,
+    answer: ResponseTemplate,
+    calls: impl Into<Times>,
+) {
     Mock::given(method("GET"))
         .and(path("/app/installations"))
         .respond_with(answer)
@@ -814,7 +839,7 @@ async fn installations(tls: &TlsMock, answer: ResponseTemplate, calls: impl Into
         .await;
 }
 
-fn installed_in(accounts: &[(u64, &str)]) -> ResponseTemplate {
+pub(crate) fn installed_in(accounts: &[(u64, &str)]) -> ResponseTemplate {
     let list: Vec<_> = accounts
         .iter()
         .map(|(id, login)| json!({ "id": id, "account": { "login": login } }))
@@ -823,7 +848,7 @@ fn installed_in(accounts: &[(u64, &str)]) -> ResponseTemplate {
 }
 
 /// GitHub gives the token of `installation`, `calls` times.
-async fn tokens(tls: &TlsMock, installation: u64, calls: u64) {
+pub(crate) async fn tokens(tls: &TlsMock, installation: u64, calls: impl Into<Times>) {
     let answer = ResponseTemplate::new(201).set_body_json(json!({
         "token": INSTALLATION_TOKEN,
         "expires_at": "2016-07-11T22:14:10Z",
@@ -839,7 +864,7 @@ async fn tokens(tls: &TlsMock, installation: u64, calls: u64) {
 }
 
 /// GitHub lists the repositories `names` of `total` to the installation.
-async fn repositories(tls: &TlsMock, total: usize, names: &[&str]) {
+pub(crate) async fn repositories(tls: &TlsMock, total: usize, names: &[&str]) {
     let one = |name: &&str| {
         json!({
             "id": 1,
@@ -880,7 +905,8 @@ async fn the_repositories_are_those_of_the_installation_in_the_account_of_the_ow
 
     let source = source(&tls, data.path());
     let selection = source.read().await.unwrap().unwrap();
-    assert_eq!(selection.repositories, urls(&[REPO_A]));
+    let found = selection.repositories.iter().map(|one| one.url.clone());
+    assert_eq!(found.collect::<Vec<_>>(), urls(&[REPO_A]));
     assert_eq!(selection.token.unwrap().expose(), INSTALLATION_TOKEN);
 }
 

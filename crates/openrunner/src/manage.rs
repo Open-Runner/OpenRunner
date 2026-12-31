@@ -22,7 +22,10 @@ use crate::history_reader::{
 use crate::list::{NONE, columns};
 use crate::listener::Host;
 use crate::live::{Link, Live, Seen};
-use crate::operation::{Addition, Operation, OperationError, Operations, Outcome, Removal, State};
+use crate::member::{Attached, CenterView};
+use crate::operation::{
+    Addition, Operation, OperationError, Operations, Outcome, ProductLabel, Removal, State,
+};
 use crate::registrations::Registrations;
 use crate::restart::{RestartError, Restarter};
 use crate::serve::one_line;
@@ -138,6 +141,7 @@ pub struct Status {
     /// Whether the process can install a new version and restart on it.
     pub can_update: bool,
     pub github_app: AppLink,
+    pub center: CenterView,
     pub registrations: Vec<RegistrationStatus>,
 }
 
@@ -160,6 +164,7 @@ impl Status {
             text.push_str(&["Version ", &one_line(version), " is available.\n"].concat());
         }
         text.push_str(&self.github_app.text().unwrap_or_default());
+        text.push_str(&self.center.text().unwrap_or_default());
         if self.registrations.is_empty() {
             text.push_str(NONE);
         }
@@ -200,6 +205,7 @@ pub struct Manager {
     /// Tells the one that reads them to read at once.
     app_asked: Rc<Notify>,
     center: Rc<Center>,
+    attached: Rc<Attached>,
 }
 
 impl Manager {
@@ -217,6 +223,7 @@ impl Manager {
         let data_dir = root.parent().unwrap_or(root);
         Self {
             center: Rc::new(Center::new(data_dir, &jobs.machine_name)),
+            attached: Rc::new(Attached::new(data_dir)),
             machine: jobs.machine_name.clone(),
             os: host.identity.os.clone(),
             architecture: host.identity.architecture.clone(),
@@ -259,6 +266,12 @@ impl Manager {
         &self.center
     }
 
+    /// The center of this server.
+    #[must_use]
+    pub fn attached(&self) -> &Rc<Attached> {
+        &self.attached
+    }
+
     /// The name of this machine.
     #[must_use]
     pub fn machine(&self) -> &str {
@@ -286,9 +299,11 @@ impl Manager {
         name: &str,
         token: Secret,
         replace: Option<u64>,
+        label: ProductLabel,
     ) -> Result<oneshot::Receiver<Outcome>, OperationError> {
         self.check_not_restarting()?;
-        self.operations.add_quietly(url, name, token, replace)
+        self.operations
+            .add_quietly(url, name, token, replace, label)
     }
 
     /// Starts to delete the files of the registration `name`, without
@@ -506,6 +521,7 @@ impl Manager {
             new_version: self.operations.updates().new_version(),
             can_update: self.operations.updates().can_install(),
             github_app: self.github_app(),
+            center: self.attached.view(),
             registrations,
         }
     }

@@ -3,7 +3,7 @@ use std::fs;
 use openrunner_protocol::http::upgrade_builder;
 use openrunner_testkit::{TlsMock, WsAnswer, WsServer};
 use tempfile::TempDir;
-use wiremock::matchers::{body_json, method, path};
+use wiremock::matchers::{body_json, header, method, path};
 use wiremock::{Mock, ResponseTemplate};
 
 use super::*;
@@ -137,16 +137,121 @@ async fn a_server_with_members_cannot_join_a_center() {
     assert!(!Membership::new(root.path()).is_taken());
 }
 
+/// The server of a new directory that belongs to the center `tls`.
+fn member(tls: &TlsMock) -> TempDir {
+    let root = TempDir::new().unwrap();
+    let url = tls.url("/");
+    let url = url.trim_end_matches('/');
+    let membership = Membership::new(root.path());
+    membership.save(url, "build-1", TOKEN.to_owned()).unwrap();
+    root
+}
+
+/// The center answers `verb` on `at` for the token of the member.
+async fn answers(tls: &TlsMock, verb: &str, at: &str, answer: ResponseTemplate) {
+    let bearer = format!("Bearer {TOKEN}");
+    Mock::given(method(verb))
+        .and(path(at))
+        .and(header("authorization", bearer))
+        .respond_with(answer)
+        .mount(tls.server())
+        .await;
+}
+
+// The registrations of the center close when the file is gone. A proxy in
+// front of the center and a center that lost its files answer 401 too.
+#[tokio::test(flavor = "current_thread")]
+async fn only_the_word_of_the_center_ends_the_membership() {
+    let refused = |code: &str| ResponseTemplate::new(401).set_body_json(json!({ "error": code }));
+    for (answer, stays) in [
+        (refused("removed"), false),
+        (refused("no_member"), true),
+        (ResponseTemplate::new(401).set_body_string("<html>"), true),
+        (ResponseTemplate::new(502), true),
+    ] {
+        let tls = TlsMock::start().await;
+        answers(&tls, "GET", "/api/member/link", answer).await;
+        let root = member(&tls);
+        let terminal = Rc::new(RefCell::new(Console::default()));
+        let attached = Rc::new(Attached::new(root.path()));
+        let following_asked = Rc::clone(&attached.asked);
+        let following = Following {
+            attached,
+            client: tls.trusting(upgrade_builder()).build().unwrap(),
+            served: Nothing,
+            waits: SHORT,
+        };
+        let follow = following.follow(&terminal);
+        // Long enough for several tries.
+        let followed = tokio::time::timeout(Duration::from_millis(400), follow).await;
+        assert!(followed.is_err());
+        let errors = terminal.borrow().errors.concat();
+        assert!(errors.contains("No connection to the center"), "{errors}");
+        assert_eq!(Membership::new(root.path()).is_taken(), stays, "{errors}");
+        // The registrations of the center close at once and not at the next look.
+        let asked = following_asked.notified();
+        let asked = tokio::time::timeout(Duration::from_millis(1), asked).await;
+        assert_eq!(asked.is_err(), stays);
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_server_leaves_also_when_the_center_does_not_hear_it() {
+    for (status, is_told) in [(200, true), (500, false)] {
+        let tls = TlsMock::start().await;
+        let answer = ResponseTemplate::new(status).set_body_json(json!({}));
+        answers(&tls, "POST", "/api/member/leave", answer).await;
+        let root = member(&tls);
+        let mut terminal = Console::default();
+        let client = tls.trusting_client();
+        leave(&client, root.path(), &mut terminal).await.unwrap();
+        assert!(!Membership::new(root.path()).is_taken());
+        assert_eq!(terminal.errors.is_empty(), is_told, "{:?}", terminal.errors);
+
+        let again = leave(&client, root.path(), &mut terminal).await;
+        assert!(matches!(again, Err(MemberError::NoCenter)));
+    }
+}
+
+// A list that leaves one out would close its registration.
+#[test]
+fn one_wrong_address_refuses_the_whole_list() {
+    let share = |more: &str| Share {
+        has_app: true,
+        is_installed: true,
+        repositories: vec![
+            "https://github.com/example-owner/a".to_owned(),
+            more.to_owned(),
+        ],
+        label: None,
+    };
+    assert_eq!(
+        repositories(&share("https://github.com/example-owner/b"))
+            .unwrap()
+            .len(),
+        2
+    );
+    for wrong in [
+        "",
+        "https://github.com/example-org",
+        "https://example.com/a/b",
+        "a/b",
+    ] {
+        assert!(repositories(&share(wrong)).is_err(), "{wrong:?}");
+    }
+}
+
 /// Follows the center `server` until it has seen `count` connections, and
 /// gives what was written.
 async fn follow_for(server: &WsServer, count: usize) -> Vec<String> {
     let root = TempDir::new().unwrap();
-    let membership = Membership::new(root.path());
+    let attached = Rc::new(Attached::new(root.path()));
+    let membership = &attached.membership;
     let url = format!("https://localhost:{}", server.port());
     membership.save(&url, "build-1", TOKEN.to_owned()).unwrap();
     let terminal = Rc::new(RefCell::new(Console::default()));
     let following = Following {
-        membership,
+        attached,
         client: server.trusting(upgrade_builder()).build().unwrap(),
         served: Nothing,
         waits: SHORT,
@@ -162,6 +267,69 @@ async fn follow_for(server: &WsServer, count: usize) -> Vec<String> {
     }
     let written = terminal.borrow();
     [written.errors.clone(), vec![written.output().to_owned()]].concat()
+}
+
+/// The center may not have heard that this server left.
+#[tokio::test(flavor = "current_thread")]
+async fn an_open_connection_ends_when_the_membership_does() {
+    let server = WsServer::start_sending(WsAnswer::Upgrade, None, &[]).await;
+    let root = TempDir::new().unwrap();
+    let attached = Rc::new(Attached::new(root.path()));
+    let url = format!("https://localhost:{}", server.port());
+    let membership = &attached.membership;
+    membership.save(&url, "build-1", TOKEN.to_owned()).unwrap();
+    let following = Following {
+        attached: Rc::clone(&attached),
+        client: server.trusting(upgrade_builder()).build().unwrap(),
+        served: Nothing,
+        waits: SHORT,
+    };
+    let left = async {
+        while attached.caller().is_none() {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        attached.membership.remove().unwrap();
+        while attached.caller().is_some() {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    };
+    let terminal = Rc::new(RefCell::new(Console::default()));
+    tokio::select! {
+        ended = following.follow(&terminal) => panic!("the following ended: {ended:?}"),
+        left = tokio::time::timeout(Duration::from_secs(5), left) => left.expect("it ends"),
+    }
+}
+
+// The owner chose it: no label leads a job of another system here.
+#[test]
+fn a_center_that_gives_no_label_leads_to_registrations_without_one() {
+    let share = |label: Option<&str>| Share {
+        has_app: true,
+        is_installed: true,
+        repositories: Vec::new(),
+        label: label.map(str::to_owned),
+    };
+    assert_eq!(label(&share(None)), Ok(ProductLabel::Without));
+    let fleet = ProductLabel::Named("fleet".to_owned());
+    assert_eq!(label(&share(Some("fleet"))), Ok(fleet));
+    let long = "x".repeat(257);
+    for wrong in ["", " fleet", "a,b", long.as_str()] {
+        assert!(label(&share(Some(wrong))).is_err(), "{wrong:?}");
+    }
+}
+
+#[test]
+fn an_answer_without_a_token_is_a_failure() {
+    let given = given_token(&json!({ "token": "for-tests" })).unwrap();
+    assert_eq!(given.expose(), "for-tests");
+    for wrong in [
+        json!({}),
+        json!({ "token": "" }),
+        json!({ "token": 1 }),
+        json!(null),
+    ] {
+        assert!(given_token(&wrong).is_err(), "{wrong}");
+    }
 }
 
 #[tokio::test(flavor = "current_thread")]

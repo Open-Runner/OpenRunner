@@ -206,6 +206,18 @@ pub struct Outcome {
     pub failure: Option<String>,
 }
 
+/// The `OpenRunner` label of a registration that the service adds for
+/// itself.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub enum ProductLabel {
+    /// The one of the config file.
+    #[default]
+    Own,
+    Named(String),
+    /// The registration has none.
+    Without,
+}
+
 /// The work of one operation. The one on a registration has the arguments
 /// and flags of a command.
 struct Task {
@@ -223,6 +235,7 @@ struct Task {
     /// The number on GitHub of the one registration that an addition may
     /// replace; any one when absent.
     replace_only: Option<u64>,
+    label: ProductLabel,
 }
 
 impl Task {
@@ -388,6 +401,7 @@ impl Operations {
             flags: set(&flags),
             reply: None,
             replace_only: None,
+            label: ProductLabel::Own,
         })
     }
 
@@ -416,6 +430,7 @@ impl Operations {
             flags: set(&[("unattended", true), ("local", removal.local)]),
             reply: None,
             replace_only: None,
+            label: ProductLabel::Own,
         })
     }
 
@@ -439,6 +454,7 @@ impl Operations {
             flags: Vec::new(),
             reply: None,
             replace_only: None,
+            label: ProductLabel::Own,
         })
     }
 
@@ -467,6 +483,7 @@ impl Operations {
             flags: Vec::new(),
             reply: None,
             replace_only: None,
+            label: ProductLabel::Own,
         })
     }
 
@@ -492,6 +509,7 @@ impl Operations {
         name: &str,
         token: Secret,
         replace: Option<u64>,
+        label: ProductLabel,
     ) -> Result<oneshot::Receiver<Outcome>, OperationError> {
         self.start_quietly(Task {
             kind: Kind::Add,
@@ -502,6 +520,7 @@ impl Operations {
             flags: set(&[("unattended", true), ("replace", replace.is_some())]),
             reply: None,
             replace_only: replace,
+            label,
         })
     }
 
@@ -521,6 +540,7 @@ impl Operations {
             flags: vec!["unattended", "local"],
             reply: None,
             replace_only: None,
+            label: ProductLabel::Own,
         })
     }
 
@@ -681,12 +701,18 @@ impl Worker {
     }
 
     async fn add(&self, task: &Task) -> Ended {
+        let mut host = self.host.borrow().clone();
+        match &task.label {
+            ProductLabel::Own => {}
+            ProductLabel::Named(label) => host.label.clone_from(label),
+            ProductLabel::Without => host.label.clear(),
+        }
         let configure = Configure {
             command: task.command(),
             api: self.github.api.clone(),
             client: self.github.client.clone(),
             store: self.store.clone(),
-            host: self.host.borrow().clone(),
+            host,
             registration: Some(task.name.clone()),
             replace_only: task.replace_only,
             policy: self.github.policy,

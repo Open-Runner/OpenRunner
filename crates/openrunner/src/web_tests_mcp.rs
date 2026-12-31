@@ -143,6 +143,7 @@ fn each_path_of_the_web_interface_has_its_tools() {
             | Guarded::ServerCode
             | Guarded::Servers
             | Guarded::RemoveServer
+            | Guarded::ServerRule
             | Guarded::OfServer(..) => &[],
             Guarded::Status => &["get_status"],
             Guarded::Jobs => &["list_jobs"],
@@ -182,6 +183,7 @@ fn each_path_of_the_web_interface_has_its_tools() {
         Guarded::Servers,
         Guarded::ServerCode,
         Guarded::RemoveServer,
+        Guarded::ServerRule,
         Guarded::OfServer(text(), Box::new(Guarded::Status)),
     ]
     .iter()

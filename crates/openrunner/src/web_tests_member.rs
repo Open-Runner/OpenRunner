@@ -1,14 +1,19 @@
 //! The paths of the servers that join this one.
 
-use openrunner_protocol::github::Secret;
+use openrunner_protocol::github::{GitHubUrl, Secret};
 use openrunner_protocol::http::upgrade_builder;
 use openrunner_protocol::link::{self, Answer, Serve};
 use openrunner_protocol::websocket::UpgradeError;
+use openrunner_testkit::TlsMock;
 use url::Url;
 
 use super::*;
+use crate::app_sync::tests::{installations, installed_in, repositories, source, tokens};
+use crate::app_sync::{Live, Mark, Work};
 use crate::center::{JOIN_PATH, LINK_PATH};
-use crate::member::OfCenter;
+use crate::distribution::tests::machine;
+use crate::distribution::{Distributor, RECENT};
+use crate::member::{FromCenter, OfCenter, sync};
 
 /// The headers of an upgrade request, with the sample key of RFC 6455.
 const UPGRADE: [(&str, &str); 4] = [
@@ -58,7 +63,8 @@ impl Server {
         // The client of production refuses plain HTTP.
         let client = upgrade_builder().https_only(false).build().unwrap();
         let opened = link::connect(&client, &self.link_url(), &token).await;
-        let (_caller, calls) = link::caller();
+        let (caller, calls) = link::caller();
+        self.manager.attached().set_caller(Some(caller));
         let running = opened.unwrap().run(served, calls, Pace::USUAL);
         let id = self.center.servers().unwrap().remove(0).id;
         let asked = async {
@@ -246,6 +252,154 @@ async fn a_center_cannot_change_the_environment_or_the_app_of_a_member() {
                 }
             })
             .await;
+    })
+    .await;
+}
+
+/// The center of this process gives out the repositories of an App. The same
+/// process is the member that asks for them.
+#[tokio::test(flavor = "current_thread")]
+async fn a_member_takes_the_repositories_of_its_center_until_it_leaves() {
+    const REPO: &str = "https://github.com/example-owner/repo-a";
+    Server::run(async |server| {
+        let github = TlsMock::start().await;
+        connect_example(server.root.path());
+        let installed = installed_in(&[(11, "example-owner")]);
+        installations(&github, installed, 0..).await;
+        tokens(&github, 11, 0..).await;
+        repositories(&github, 1, &["repo-a"]).await;
+        let distributor = Distributor::new(
+            source(&github, server.root.path()),
+            Rc::new(RefCell::new(machine())),
+            watch::channel(true).1,
+        );
+        let distributor = Rc::new(distributor);
+        server.center.distribute(Rc::clone(&distributor));
+        let own_app = Live {
+            source: distributor,
+            manager: Rc::clone(&server.manager),
+        };
+        assert!(own_app.read().await.unwrap().is_some());
+        let member = server.as_member();
+        let attached = server.manager.attached();
+        let sync = sync(&server.manager, std::time::SystemTime::now);
+        // It goes on without the App of this server.
+        assert!(*sync.is_on.borrow());
+        let mut own = sync.work;
+        // The list of the center can be 10 seconds old, and the read before a
+        // close must be a new one.
+        assert!(own.apart > RECENT);
+        own.apart = Duration::from_millis(300);
+        assert!(own.read().await.unwrap().is_none(), "without a center");
+        server
+            .with_member(&member, async |id| {
+                attached
+                    .membership
+                    .save(URL, "build-1", MCP_TOKEN.to_owned())
+                    .unwrap();
+                // The center asks for a look once it knows the member.
+                let asked = tokio::time::timeout(Duration::from_secs(5), attached.asked.notified());
+                asked.await.expect("the center asks for a look");
+                let selection = own.read().await.unwrap().unwrap();
+                let urls: Vec<&str> = selection
+                    .repositories
+                    .iter()
+                    .map(GitHubUrl::as_str)
+                    .collect();
+                assert_eq!(urls, [REPO]);
+                assert_eq!(selection.machine.as_deref(), Some("build-1"));
+                let first = Instant::now();
+                own.read().await.unwrap();
+                assert!(first.elapsed() >= Duration::from_millis(250));
+                // The App of the member is not read beside the one of the center.
+                assert!(own_app.read().await.unwrap().is_none());
+
+                let cookie = server.cookie().await;
+                let rule = json!({ "id": id, "rule": { "kind": "private" } });
+                let ruled = server.ask("/api/servers/rule", &rule);
+                assert_eq!(send(ruled.header(header::COOKIE, &cookie)).await.0, 200);
+                let asked = tokio::time::timeout(Duration::from_secs(5), attached.asked.notified());
+                asked.await.expect("a new rule asks for a look");
+                assert!(own.token(&selection.repositories[0]).await.is_err());
+            })
+            .await;
+
+        // A center that is only away closes nothing.
+        attached.set_caller(None);
+        assert!(
+            FromCenter::new(Rc::clone(&server.manager))
+                .read()
+                .await
+                .is_err()
+        );
+        // One that was left closes what was opened for it.
+        attached.membership.remove().unwrap();
+        assert!(own.read().await.unwrap().is_none(), "nothing was opened");
+        let mark = Mark {
+            name: "build-1-repo-a".to_owned(),
+            url: REPO.to_owned(),
+            agent_id: 7,
+            closed: false,
+        };
+        attached.marks.write(&[mark]).unwrap();
+        let left = own.read().await.unwrap().unwrap();
+        assert_eq!((left.is_installed, left.repositories), (true, vec![]));
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_rule_that_cannot_be_kept_changes_nothing() {
+    Server::run(async |server| {
+        server.member(&server.center).await;
+        let before = server.center.servers().unwrap();
+        let id = before[0].id.clone();
+        let cookie = server.cookie().await;
+        let private = json!({ "kind": "private" });
+        let account = |name: &str| json!({ "kind": "account", "account": name });
+        for (body, status, code) in [
+            (
+                json!({ "id": "unknown", "rule": private }),
+                404,
+                "unknown_server",
+            ),
+            (
+                json!({ "id": id, "rule": account("a/b") }),
+                400,
+                "bad_request",
+            ),
+            (json!({ "id": id, "rule": account("") }), 400, "bad_request"),
+            (
+                json!({ "id": id, "rule": { "kind": "none" } }),
+                400,
+                "bad_request",
+            ),
+            (json!({ "id": id }), 400, "bad_request"),
+            (json!([]), 400, "bad_request"),
+        ] {
+            let request = server.ask("/api/servers/rule", &body);
+            let refused = refusal(request.header(header::COOKIE, &cookie)).await;
+            assert_eq!(refused, refused_with(status, code), "{body}");
+        }
+        let body = json!({ "id": id, "rule": private });
+        let signed_out = refusal(server.ask("/api/servers/rule", &body)).await;
+        assert_eq!(signed_out.0, 401);
+        assert_eq!(server.center.servers().unwrap(), before);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_member_that_leaves_is_told_so_later() {
+    Server::run(async |server| {
+        let token = server.member(&server.center).await;
+        let leave = || server.request(Method::POST, "/api/member/leave");
+        let guessed = refusal(leave().bearer_auth("guess")).await;
+        assert_eq!(guessed, refused_with(401, "no_member"));
+        assert_eq!(send(leave().bearer_auth(&token)).await.0, 200);
+        assert_eq!(server.center.servers().unwrap(), []);
+        let link = refusal(server.link(&token)).await;
+        assert_eq!(link, refused_with(401, "removed"));
     })
     .await;
 }

@@ -40,12 +40,14 @@ use tokio::time::Instant;
 use crate::access::{Access, SESSION_LIFE};
 use crate::app_connect::{self, Created};
 use crate::app_page::{self, Told};
-use crate::center::{self, Center, CenterError, Join};
+use crate::center::{self, Center, CenterError, Join, Known};
 use crate::command::Terminal;
 use crate::config::LogLevel;
+use crate::distribution::Rule;
 use crate::history_reader::{Cursor, JobFilter, ReadError};
 use crate::manage::Manager;
 use crate::mcp;
+use crate::member;
 use crate::operation::{Operation, OperationError};
 use crate::restart::RestartError;
 use crate::serve::turned;
@@ -211,6 +213,8 @@ impl From<CenterError> for Refusal {
             CenterError::Taken => NAME_TAKEN,
             CenterError::Full => TOO_MANY_SERVERS,
             CenterError::IsMember => IS_MEMBER,
+            CenterError::Rule => BAD_REQUEST,
+            CenterError::Gone => UNKNOWN_SERVER,
             error @ (CenterError::File(_) | CenterError::Broken(_) | CenterError::Random(_)) => {
                 Self::internal(&error)
             }
@@ -237,7 +241,9 @@ const INVALID_NAME: Refusal = Refusal::new(StatusCode::UNPROCESSABLE_ENTITY, "in
 const NAME_TAKEN: Refusal = Refusal::new(StatusCode::CONFLICT, "name_taken");
 const IS_MEMBER: Refusal = Refusal::new(StatusCode::CONFLICT, "is_member");
 const TOO_MANY_SERVERS: Refusal = Refusal::new(StatusCode::CONFLICT, "too_many_servers");
-/// Tells a member that the center knows its token no more.
+/// Tells a member that it was removed, so that it closes what it opened.
+const REMOVED_MEMBER: Refusal = Refusal::new(StatusCode::UNAUTHORIZED, member::REMOVED);
+/// Tells a server that the center does not know its token.
 const NO_MEMBER: Refusal = Refusal::new(StatusCode::UNAUTHORIZED, "no_member");
 pub(crate) const BAD_REQUEST: Refusal = Refusal::new(StatusCode::BAD_REQUEST, "bad_request");
 const WRONG_LOGIN: Refusal = Refusal::new(StatusCode::UNAUTHORIZED, "wrong_login");
@@ -532,6 +538,8 @@ enum Guarded {
     /// Makes the code with which a server joins.
     ServerCode,
     RemoveServer,
+    /// Changes which repositories a server may have.
+    ServerRule,
     /// A path of the server with this id.
     OfServer(String, Box<Self>),
 }
@@ -592,6 +600,7 @@ impl Guarded {
             ["servers"] => Some(Self::Servers),
             ["servers", "code"] => Some(Self::ServerCode),
             ["servers", "remove"] => Some(Self::RemoveServer),
+            ["servers", "rule"] => Some(Self::ServerRule),
             ["servers", id, ref rest @ ..] => {
                 let path = ["/api/", &rest.join("/")].concat();
                 let asked = Self::of(&path).filter(Self::is_for_center)?;
@@ -625,6 +634,7 @@ impl Guarded {
             | Self::Servers
             | Self::ServerCode
             | Self::RemoveServer
+            | Self::ServerRule
             | Self::OfServer(..) => false,
         }
     }
@@ -640,7 +650,8 @@ impl Guarded {
             | Self::ConnectApp
             | Self::ReadApp
             | Self::ServerCode
-            | Self::RemoveServer => "POST",
+            | Self::RemoveServer
+            | Self::ServerRule => "POST",
             Self::Session
             | Self::Status
             | Self::Jobs
@@ -724,12 +735,30 @@ async fn join(request: Request<Incoming>, site: &Site) -> Result<Answer, Refusal
     serialized(Ok(site.manager.center().join(&join)?))
 }
 
+/// Lets the member with the token of the request leave.
+fn leave(request: &Request<Incoming>, site: &Site) -> Result<Answer, Refusal> {
+    check_member(request, site)?;
+    check_method(request, "POST")?;
+    let token = bearer(request.headers()).ok_or(NO_MEMBER)?;
+    let center = site.manager.center();
+    match center.known(token)? {
+        Known::Member(member) => center.remove(&member)?,
+        Known::Removed => return Err(REMOVED_MEMBER),
+        Known::Nobody => return Err(NO_MEMBER),
+    };
+    Ok(json_answer(&json!({})))
+}
+
 /// Changes the connection of a member with its token to a websocket.
 fn link(mut request: Request<Incoming>, site: &Site) -> Result<Answer, Refusal> {
     check_member(&request, site)?;
     check_method(&request, "GET")?;
     let token = bearer(request.headers()).ok_or(NO_MEMBER)?;
-    let member = site.manager.center().member(token)?.ok_or(NO_MEMBER)?;
+    let member = match site.manager.center().known(token)? {
+        Known::Member(member) => member,
+        Known::Removed => return Err(REMOVED_MEMBER),
+        Known::Nobody => return Err(NO_MEMBER),
+    };
     let accept = websocket::accept(request.headers()).ok_or(BAD_REQUEST)?;
     let accept = HeaderValue::from_str(&accept).map_err(|error| Refusal::internal(&error))?;
     let upgrade = hyper::upgrade::on(&mut request);
@@ -749,6 +778,7 @@ async fn route(request: Request<Incoming>, site: &Site) -> Result<Answer, Refusa
         mcp::PATH => return answer_mcp(request, site).await,
         center::JOIN_PATH => return join(request, site).await,
         center::LINK_PATH => return link(request, site),
+        center::LEAVE_PATH => return leave(&request, site),
         _ => {}
     }
     check_source(&request, site)?;
@@ -847,9 +877,11 @@ async fn answer_guarded(
     let token = token.to_owned();
     let user = site.access.user(&token).ok_or(SIGNED_OUT)?;
     let mut answer = match guarded {
-        Guarded::Servers | Guarded::ServerCode | Guarded::RemoveServer | Guarded::OfServer(..) => {
-            of_servers(guarded, request, site).await?
-        }
+        Guarded::Servers
+        | Guarded::ServerCode
+        | Guarded::RemoveServer
+        | Guarded::ServerRule
+        | Guarded::OfServer(..) => of_servers(guarded, request, site).await?,
         guarded => carry_out(guarded, request, &user, &site.manager).await?,
     };
     set_cookie(&mut answer, COOKIE, &token, SESSION_LIFE)?;
@@ -883,9 +915,11 @@ async fn carry_out<B: Sent>(
             Ok(json_answer(&json!({})))
         }
         // They need more than the manager and are answered before.
-        Guarded::Servers | Guarded::ServerCode | Guarded::RemoveServer | Guarded::OfServer(..) => {
-            Err(NOT_FOUND)
-        }
+        Guarded::Servers
+        | Guarded::ServerCode
+        | Guarded::RemoveServer
+        | Guarded::ServerRule
+        | Guarded::OfServer(..) => Err(NOT_FOUND),
         Guarded::Session => Ok(json_answer(&json!({ "user": user }))),
         Guarded::Status => serialized(Ok(manager.status())),
         Guarded::Jobs => {
@@ -917,6 +951,12 @@ struct Password {
 }
 
 #[derive(Deserialize)]
+struct Ruled {
+    id: String,
+    rule: Rule,
+}
+
+#[derive(Deserialize)]
 struct Removed {
     id: String,
 }
@@ -929,28 +969,37 @@ async fn of_servers(
 ) -> Result<Answer, Refusal> {
     let center = site.manager.center();
     match guarded {
-        Guarded::ServerCode => {
-            // An open session alone gives out no code.
-            let Password { password } = read_as(request).await?;
-            let confirmed = site.access.confirms(password).await;
-            if !confirmed.map_err(|error| Refusal::internal(&error))? {
-                return Err(WRONG_PASSWORD);
-            }
-            let url = site.access.url();
-            Ok(json_answer(
-                &json!({ "code": center.make_code()?, "url": url }),
-            ))
-        }
+        Guarded::ServerCode => server_code(request, site).await,
         Guarded::RemoveServer => {
             let Removed { id } = read_as(request).await?;
-            if !center.remove(&id)? {
-                return Err(UNKNOWN_SERVER);
-            }
-            Ok(json_answer(&json!({})))
+            changed(center.remove(&id)?)
+        }
+        Guarded::ServerRule => {
+            let Ruled { id, rule } = read_as(request).await?;
+            changed(center.set_rule(&id, rule)?)
         }
         Guarded::OfServer(id, _) => ask_member(&id, request, center).await,
         _ => serialized(Ok(json!({ "servers": center.servers()? }))),
     }
+}
+
+/// The code with which another server joins. An open session alone gives out
+/// none.
+async fn server_code(request: Request<Incoming>, site: &Site) -> Result<Answer, Refusal> {
+    let Password { password } = read_as(request).await?;
+    let confirmed = site.access.confirms(password).await;
+    if !confirmed.map_err(|error| Refusal::internal(&error))? {
+        return Err(WRONG_PASSWORD);
+    }
+    let code = site.manager.center().make_code()?;
+    Ok(json_answer(
+        &json!({ "code": code, "url": site.access.url() }),
+    ))
+}
+
+/// The answer to a change of a server that was `found` or not.
+fn changed(found: bool) -> Result<Answer, Refusal> {
+    found.then(|| json_answer(&json!({}))).ok_or(UNKNOWN_SERVER)
 }
 
 /// The call that passes a request of the page on to a member.

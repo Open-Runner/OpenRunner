@@ -13,6 +13,7 @@ use std::rc::Rc;
 use std::time::{Duration, SystemTime};
 
 use openrunner_protocol::github::{Api, GitHubUrl, Scope, Secret, TokenKind};
+use openrunner_protocol::github_app::Repository;
 use openrunner_protocol::jwt;
 use openrunner_protocol::timestamp::millisecond_utc;
 use reqwest::Client;
@@ -22,16 +23,21 @@ use tokio::sync::{Notify, oneshot, watch};
 use crate::auto_update::turned_on;
 use crate::command::Terminal;
 use crate::config::LogLevel;
+use crate::distribution::Distributor;
 use crate::files::{self, Access, FileError};
 use crate::gitea_registration;
 use crate::github_app::AppStore;
 use crate::manage::Manager;
-use crate::operation::{OperationError, Outcome, State};
+use crate::operation::{OperationError, Outcome, ProductLabel, State};
 use crate::registration::RegistrationDir;
 use crate::registrations::Registrations;
 use crate::serve::{one_line, turned};
 
 const FILE: &str = "github-app-registrations.json";
+
+/// The marks of the registrations that the center of this server asked for.
+/// A file of its own keeps the one above readable for older versions.
+const CENTER_FILE: &str = "center-registrations.json";
 
 /// The most registrations that the file of the marks is read for.
 const MARK_LIMIT: usize = 1000;
@@ -111,6 +117,14 @@ impl Marks {
     pub fn new(data_dir: &Path) -> Self {
         Self {
             path: data_dir.join(FILE),
+        }
+    }
+
+    /// The marks of what the center of this server asked for.
+    #[must_use]
+    pub fn of_center(data_dir: &Path) -> Self {
+        Self {
+            path: data_dir.join(CENTER_FILE),
         }
     }
 
@@ -278,12 +292,22 @@ pub fn plan(machine: &str, selected: &[GitHubUrl], local: &[Local], marks: &[Mar
     plan
 }
 
-/// The repositories that the owner chose for the App.
-pub struct Selection {
+/// The repositories that the App may see.
+pub struct Listing {
     /// Acts as the App in the account of the owner; none while the App is
     /// installed nowhere.
     pub token: Option<Secret>,
+    pub repositories: Vec<Repository>,
+}
+
+/// The repositories that get a registration on this machine.
+pub struct Selection {
+    /// Whether the owner has installed the App.
+    pub is_installed: bool,
     pub repositories: Vec<GitHubUrl>,
+    /// The name of this machine for the registrations, when it is another
+    /// one than the usual.
+    pub machine: Option<String>,
 }
 
 /// What a look needs from GitHub and from the operations of the process.
@@ -292,7 +316,7 @@ pub(crate) trait Work {
     async fn read(&self) -> Result<Option<Selection>, String>;
 
     /// A registration token for `url`.
-    async fn token(&self, selection: &Selection, url: &GitHubUrl) -> Result<Secret, String>;
+    async fn token(&self, url: &GitHubUrl) -> Result<Secret, String>;
 
     fn add(
         &self,
@@ -319,7 +343,7 @@ impl Source {
     ///
     /// Fails when the file of the App cannot be used or GitHub does not
     /// answer every question.
-    pub async fn read(&self) -> Result<Option<Selection>, String> {
+    pub async fn read(&self) -> Result<Option<Listing>, String> {
         // Another process may have connected the App since the last look.
         let Some((app, key)) = self.apps.key().map_err(|error| error.to_string())? else {
             return Ok(None);
@@ -333,7 +357,7 @@ impl Source {
             .into_iter()
             .find(|installation| installation.account.eq_ignore_ascii_case(&app.owner));
         let Some(owned) = owned else {
-            return Ok(Some(Selection {
+            return Ok(Some(Listing {
                 token: None,
                 repositories: Vec::new(),
             }));
@@ -341,7 +365,7 @@ impl Source {
         let token = api.installation_token(client, &assertion, owned.id).await;
         let token = token.map_err(|error| error.to_string())?;
         let repositories = api.installation_repositories(client, &token).await;
-        Ok(Some(Selection {
+        Ok(Some(Listing {
             repositories: repositories.map_err(|error| error.to_string())?,
             token: Some(token),
         }))
@@ -352,8 +376,8 @@ impl Source {
     /// # Errors
     ///
     /// Fails when the App is not installed or GitHub gives no token.
-    pub async fn token(&self, selection: &Selection, url: &GitHubUrl) -> Result<Secret, String> {
-        let Some(token) = &selection.token else {
+    pub async fn token(&self, listing: &Listing, url: &GitHubUrl) -> Result<Secret, String> {
+        let Some(token) = &listing.token else {
             return Err("the GitHub App is not installed".to_owned());
         };
         let kind = TokenKind::Registration;
@@ -364,17 +388,30 @@ impl Source {
 
 /// GitHub and the operations of a serving process.
 pub struct Live {
-    pub source: Source,
+    pub source: Rc<Distributor>,
     pub manager: Rc<Manager>,
 }
 
 impl Work for Live {
     async fn read(&self) -> Result<Option<Selection>, String> {
-        self.source.read().await
+        // The App of the center chooses the repositories of a member.
+        if self.manager.attached().membership.is_taken() {
+            return Ok(None);
+        }
+        let listing = self.source.read_now().await?;
+        Ok(listing.map(|listing| Selection {
+            is_installed: listing.token.is_some(),
+            repositories: listing
+                .repositories
+                .iter()
+                .map(|repository| repository.url.clone())
+                .collect(),
+            machine: None,
+        }))
     }
 
-    async fn token(&self, selection: &Selection, url: &GitHubUrl) -> Result<Secret, String> {
-        self.source.token(selection, url).await
+    async fn token(&self, url: &GitHubUrl) -> Result<Secret, String> {
+        self.source.token(url).await
     }
 
     fn add(
@@ -384,7 +421,7 @@ impl Work for Live {
     ) -> Result<oneshot::Receiver<Outcome>, OperationError> {
         let Addition { url, name, replace } = addition;
         self.manager
-            .add_quietly(url.as_str(), name, token, *replace)
+            .add_quietly(url.as_str(), name, token, *replace, ProductLabel::Own)
     }
 
     fn close(&self, name: &str) -> Result<oneshot::Receiver<Outcome>, OperationError> {
@@ -415,9 +452,33 @@ enum Found {
     Repositories(usize),
 }
 
+/// Whose App chooses the repositories, for the lines in the log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub enum Chooser {
+    Own,
+    Center,
+}
+
+impl Chooser {
+    fn app(self) -> &'static str {
+        match self {
+            Self::Own => "the GitHub App",
+            Self::Center => "the center",
+        }
+    }
+
+    fn gives(self) -> &'static str {
+        match self {
+            Self::Own => "the GitHub App may see its repository",
+            Self::Center => "the center gives its repository to this server",
+        }
+    }
+}
+
 /// What keeps the registrations of the App in step with its repositories.
 pub(crate) struct AppSync<W> {
     pub work: W,
+    pub chooser: Chooser,
     pub store: Registrations,
     pub marks: Marks,
     /// The name of the machine, with which each name starts.
@@ -499,7 +560,8 @@ impl<W: Work> AppSync<W> {
             Ok(Found::Repositories(count)) => Some(count),
             Err(failure) => {
                 let failure = one_line(&failure);
-                let line = format!("The repositories of the GitHub App were not read: {failure}");
+                let app = self.chooser.app();
+                let line = format!("The repositories of {app} were not read: {failure}");
                 self.tell_once("", &failure, &line, terminal)?;
                 return Ok(Some(LastRead {
                     at,
@@ -529,8 +591,8 @@ impl<W: Work> AppSync<W> {
             Ok(None) => return Ok(Ok(Found::NoApp)),
             Err(failure) => return Ok(Err(failure)),
         };
-        self.change(&selection, plan, pace, terminal).await?;
-        Ok(Ok(if selection.token.is_some() {
+        self.change(plan, pace, terminal).await?;
+        Ok(Ok(if selection.is_installed {
             Found::Repositories(selection.repositories.len())
         } else {
             Found::Nowhere
@@ -546,7 +608,8 @@ impl<W: Work> AppSync<W> {
         };
         let marks = self.marks.read()?;
         let local = self.local()?;
-        let plan = plan(&self.machine, &selection.repositories, &local, &marks);
+        let machine = selection.machine.as_ref().unwrap_or(&self.machine);
+        let plan = plan(machine, &selection.repositories, &local, &marks);
         if plan.kept.len() != marks.len() {
             self.marks.write(&plan.kept)?;
         }
@@ -556,21 +619,20 @@ impl<W: Work> AppSync<W> {
     /// Closes and opens the registrations of `plan`.
     async fn change<T: Terminal>(
         &mut self,
-        selection: &Selection,
         plan: Plan,
         pace: Pace,
         terminal: &Rc<RefCell<T>>,
     ) -> io::Result<()> {
         let mut kept = plan.kept;
+        let app = self.chooser.app();
         for name in &plan.taken {
-            let line = format!(
-                "A repository of the GitHub App gets no registration: the name {name} is taken."
-            );
+            let line =
+                format!("A repository of {app} gets no registration: the name {name} is taken.");
             self.tell_once(name, "name_taken", &line, terminal)?;
         }
         for name in &plan.unread {
             let line = format!(
-                "No registration is added for the GitHub App while the registration {name} \
+                "No registration is added for {app} while the registration {name} \
                  cannot be read."
             );
             self.tell_once(name, "unread", &line, terminal)?;
@@ -583,8 +645,7 @@ impl<W: Work> AppSync<W> {
             if !*self.is_on.borrow() {
                 break;
             }
-            self.add(selection, addition, &mut kept, pace, terminal)
-                .await?;
+            self.add(addition, &mut kept, pace, terminal).await?;
             tokio::time::sleep(pace.between).await;
         }
         Ok(())
@@ -645,7 +706,6 @@ impl<W: Work> AppSync<W> {
 
     async fn add<T: Terminal>(
         &mut self,
-        selection: &Selection,
         addition: &Addition,
         kept: &mut Vec<Mark>,
         pace: Pace,
@@ -656,7 +716,7 @@ impl<W: Work> AppSync<W> {
         if self.store.dir(name).exists() {
             return Ok(());
         }
-        let token = match self.work.token(selection, &addition.url).await {
+        let token = match self.work.token(&addition.url).await {
             Ok(token) => token,
             Err(failure) => return self.not_added(name, "no_token", &failure, terminal),
         };
@@ -684,9 +744,8 @@ impl<W: Work> AppSync<W> {
         }
         self.told
             .retain(|told| !told.starts_with(&[name, "\n"].concat()));
-        let line = format!(
-            "The registration {name} was added, because the GitHub App may see its repository."
-        );
+        let gives = self.chooser.gives();
+        let line = format!("The registration {name} was added, because {gives}.");
         terminal.borrow_mut().log(LogLevel::Info, &line)
     }
 
@@ -698,7 +757,8 @@ impl<W: Work> AppSync<W> {
         terminal: &Rc<RefCell<T>>,
     ) -> io::Result<()> {
         let failure = one_line(failure);
-        let line = format!("The registration {name} for the GitHub App was not added: {failure}");
+        let app = self.chooser.app();
+        let line = format!("The registration {name} for {app} was not added: {failure}");
         self.tell_once(name, code, &line, terminal)
     }
 
@@ -737,9 +797,10 @@ impl<W: Work> AppSync<W> {
             let line = format!("The mark of the registration {name} stays: {failure}");
             return self.tell_once(name, "mark_stays", &line, terminal);
         }
+        let gives = self.chooser.gives();
         let line = format!(
-            "The registration {name} was closed, because the GitHub App may see its repository \
-             no more. GitHub still lists it as offline."
+            "The registration {name} was closed, because {gives} no more. GitHub still lists it \
+             as offline."
         );
         terminal.borrow_mut().log(LogLevel::Info, &line)
     }
@@ -764,4 +825,4 @@ impl<W: Work> AppSync<W> {
 
 #[cfg(test)]
 #[path = "app_sync_tests.rs"]
-mod tests;
+pub(crate) mod tests;

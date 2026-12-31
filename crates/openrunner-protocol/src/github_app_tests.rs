@@ -67,13 +67,13 @@ async fn mount_page(tls: &TlsMock, page: &str, answer: ResponseTemplate, calls: 
         .await;
 }
 
-async fn listed(tls: &TlsMock) -> Result<Vec<GitHubUrl>, RequestError> {
+async fn listed(tls: &TlsMock) -> Result<Vec<Repository>, RequestError> {
     api(tls)
         .installation_repositories(&client(tls), &secret(TOKEN))
         .await
 }
 
-fn is_refused(result: &Result<Vec<GitHubUrl>, RequestError>) -> bool {
+fn is_refused(result: &Result<Vec<Repository>, RequestError>) -> bool {
     matches!(result, Err(RequestError::Invalid { .. }))
 }
 
@@ -243,13 +243,36 @@ async fn the_repositories_of_every_page_become_addresses() {
 
     assert_eq!(found.len(), 101);
     assert_eq!(
-        found[0].as_str(),
+        found[0].url.as_str(),
         "https://github.com/example-owner/example-repo-0"
     );
     assert_eq!(
-        found[100].as_str(),
+        found[100].url.as_str(),
         "https://github.com/example-owner/example-repo-100"
     );
+}
+
+#[tokio::test]
+async fn only_a_repository_that_github_calls_private_is_private() {
+    let tls = TlsMock::start().await;
+    let list: Vec<_> = [json!(true), json!(false), json!(null)]
+        .into_iter()
+        .map(|private| {
+            let mut one = repository("example-owner", "example-repo");
+            if private.is_boolean() {
+                one["private"] = private;
+            } else {
+                one.as_object_mut().unwrap().remove("private");
+            }
+            one
+        })
+        .collect();
+    let body = json!({ "total_count": 3, "repositories": list });
+    mount_page(&tls, "1", ResponseTemplate::new(200).set_body_json(body), 1).await;
+
+    let found = listed(&tls).await.unwrap();
+    let found: Vec<bool> = found.iter().map(|one| one.is_private).collect();
+    assert_eq!(found, [true, false, false]);
 }
 
 #[tokio::test]

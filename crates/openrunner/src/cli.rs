@@ -21,6 +21,8 @@ pub const SETTINGS: &str = "settings";
 pub const SET: &str = "set";
 /// Makes this server a member of a center.
 pub const JOIN: &str = "join";
+/// Ends that.
+pub const LEAVE: &str = "leave";
 pub const WEB_PASSWORD: &str = "web-password";
 pub const MCP_TOKEN: &str = "mcp-token";
 /// The two words of the command `app connect`.
@@ -79,7 +81,7 @@ pub const NAME: &str = "name";
 pub const REGISTRATION: &str = "registration";
 
 /// The commands and their options, in the order they are tested.
-const COMMANDS: [(&str, &[&str]); 15] = [
+const COMMANDS: [(&str, &[&str]); 16] = [
     (CONFIGURE, &CONFIGURE_OPTIONS),
     (REMOVE, &REMOVE_OPTIONS),
     (RUN, &RUN_OPTIONS),
@@ -91,6 +93,7 @@ const COMMANDS: [(&str, &[&str]); 15] = [
     (SETTINGS, &[]),
     (SET, &[REGISTRATION]),
     (JOIN, &[NAME]),
+    (LEAVE, &[]),
     (WEB_PASSWORD, &[]),
     (MCP_TOKEN, &[]),
     (APP, &[]),

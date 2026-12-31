@@ -257,6 +257,8 @@ impl<T: Terminal> Configure<T> {
                 self.host.architecture.as_str(),
                 self.host.label.as_str(),
             ];
+            let system = system.map(str::trim);
+            let system: Vec<&str> = system.into_iter().filter(|it| !it.is_empty()).collect();
             let labels = self.command.get_labels(&system)?;
             self.command.write_line("")?;
             if let Some(added) = self.attempt(server, pool, key, name, &labels).await? {

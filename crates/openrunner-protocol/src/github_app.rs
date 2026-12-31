@@ -45,6 +45,14 @@ pub struct Installation {
     pub account: String,
 }
 
+/// A repository that an installation may see.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Repository {
+    pub url: GitHubUrl,
+    /// False also when GitHub did not tell.
+    pub is_private: bool,
+}
+
 #[derive(Deserialize)]
 struct Account {
     login: String,
@@ -75,6 +83,8 @@ struct RepositoriesAnswer {
 struct RepositoryAnswer {
     name: String,
     owner: Account,
+    #[serde(default)]
+    private: bool,
 }
 
 impl Api {
@@ -149,8 +159,7 @@ impl Api {
         github::non_empty(&endpoint, answer.token, "the answer has no token")
     }
 
-    /// The addresses of the repositories that the installation of `token`
-    /// may see.
+    /// The repositories that the installation of `token` may see.
     ///
     /// # Errors
     ///
@@ -160,7 +169,7 @@ impl Api {
         &self,
         client: &Client,
         token: &Secret,
-    ) -> Result<Vec<GitHubUrl>, RequestError> {
+    ) -> Result<Vec<Repository>, RequestError> {
         let mut found = Vec::new();
         for page in 1..=REPOSITORY_LIMIT / PAGE_SIZE {
             let endpoint = self.endpoint(&format!(
@@ -177,7 +186,10 @@ impl Api {
             }
             let is_last = answer.repositories.len() < PAGE_SIZE;
             for repository in answer.repositories {
-                found.push(repository_url(&endpoint, &repository)?);
+                found.push(Repository {
+                    url: repository_url(&endpoint, &repository)?,
+                    is_private: repository.private,
+                });
             }
             if is_last || found.len() >= answer.total_count {
                 return Ok(found);

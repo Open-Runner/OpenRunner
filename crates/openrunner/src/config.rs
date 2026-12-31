@@ -1307,13 +1307,23 @@ fn parse_name<T: FromStr<Err = String>>(
     }
 }
 
+/// Whether `value` is one label that a list of labels keeps as it is.
+fn is_one_label(value: &str) -> bool {
+    !value.is_empty() && value.trim() == value && !value.contains(',')
+}
+
+/// Whether `value` can be the label of the registrations.
+pub(crate) fn is_label(value: &str) -> bool {
+    is_one_label(value) && value.encode_utf16().count() <= MAX_LABEL_LENGTH
+}
+
 /// One label as a configure with `--labels` keeps it: the list is split at
 /// commas and each part trimmed, and a label has at most 256 UTF-16 units.
 fn parse_label((key, raw): (&'static str, Raw)) -> Result<String, ConfigError> {
     let Some(value) = &raw.value else {
         return Ok(DEFAULT_LABEL.to_owned());
     };
-    if value.is_empty() || value.trim() != value || value.contains(',') {
+    if !is_one_label(value) {
         return Err(invalid(
             key,
             &raw,

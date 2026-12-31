@@ -785,7 +785,10 @@ async fn an_operation_of_the_service_runs_alone_and_is_not_the_one_shown() {
             assert_eq!(shown, done(1, Kind::Remove, "repo-a"));
 
             // The one that GitHub lists has the number 36.
-            let quiet = machine.operations.add_quietly(URL, NAME, token(), Some(36));
+            let quiet =
+                machine
+                    .operations
+                    .add_quietly(URL, NAME, token(), Some(36), ProductLabel::Own);
             let quiet = quiet.unwrap();
             let other = machine
                 .operations
@@ -816,6 +819,37 @@ async fn an_operation_of_the_service_runs_alone_and_is_not_the_one_shown() {
     assert_eq!(machine.logged(), Vec::<String>::new());
 }
 
+/// The center tells a member which label its registrations get.
+#[tokio::test(flavor = "current_thread")]
+async fn an_addition_of_the_service_sends_the_label_that_was_asked_for() {
+    for (label, sent) in [
+        (ProductLabel::Own, Some("openrunner")),
+        (ProductLabel::Named("fleet".to_owned()), Some("fleet")),
+        (ProductLabel::Without, None),
+    ] {
+        let tls = TlsMock::start().await;
+        adding::pipelines_adding(&tls, adding::body(adding::ADD)).await;
+        let machine = Machine::new(&tls, "");
+        let token = Secret::new(REGISTRATION_TOKEN.to_owned());
+        let quiet = machine
+            .operations
+            .add_quietly(URL, NAME, token, None, label);
+        let quiet = quiet.unwrap();
+        let outcome = machine.while_serving(async { quiet.await.unwrap() }).await;
+        assert_eq!(outcome.state, State::Done, "{outcome:?}");
+        let requests = adding::requests(&tls).await;
+        let mut added = requests
+            .iter()
+            .filter(|it| it.url.path() == adding::POOL_AGENTS);
+        let agent: Value = serde_json::from_slice(&added.next().unwrap().body).unwrap();
+        let names = agent["labels"].as_array().unwrap().iter();
+        let names: Vec<&str> = names.map(|label| label["name"].as_str().unwrap()).collect();
+        // The first three name the runner, its system and its processor.
+        assert_eq!(names.get(3).copied(), sent, "{names:?}");
+        assert_eq!(names[0], "self-hosted");
+    }
+}
+
 /// The one that started it writes about the failure, once.
 #[tokio::test(flavor = "current_thread")]
 async fn a_failed_operation_of_the_service_tells_why_without_the_token() {
@@ -825,7 +859,9 @@ async fn a_failed_operation_of_the_service_tells_why_without_the_token() {
     adding::mount(&tls, "POST", TENANT_CALL, refused).await;
     let machine = Machine::new(&tls, "");
     let token = Secret::new(REGISTRATION_TOKEN.to_owned());
-    let quiet = machine.operations.add_quietly(URL, NAME, token, None);
+    let quiet = machine
+        .operations
+        .add_quietly(URL, NAME, token, None, ProductLabel::Own);
     let quiet = quiet.unwrap();
     let ended = async {
         let outcome = quiet.await.unwrap();
@@ -860,7 +896,9 @@ async fn an_operation_of_the_service_replaces_only_the_one_with_the_given_number
         adding::mount(&tls, "GET", adding::SEARCH, found).await;
         let machine = Machine::new(&tls, "");
         let token = Secret::new(REGISTRATION_TOKEN.to_owned());
-        let quiet = machine.operations.add_quietly(URL, NAME, token, replace);
+        let quiet = machine
+            .operations
+            .add_quietly(URL, NAME, token, replace, ProductLabel::Own);
         let quiet = quiet.unwrap();
         let outcome = machine.while_serving(async { quiet.await.unwrap() }).await;
         assert_eq!(

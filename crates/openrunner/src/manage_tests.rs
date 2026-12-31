@@ -61,6 +61,7 @@ fn status(seen: &[(&str, Link, bool)]) -> Status {
         new_version: None,
         can_update: false,
         github_app: AppLink::None,
+        center: CenterView::None,
         registrations: registrations.collect(),
     }
 }
@@ -69,6 +70,20 @@ fn status(seen: &[(&str, Link, bool)]) -> Status {
 fn lines(status: &Status) -> Vec<String> {
     let words = |line: &str| line.split_whitespace().collect::<Vec<_>>().join(" ");
     status.text().lines().map(words).collect()
+}
+
+#[test]
+fn the_status_text_tells_the_center_of_the_server() {
+    let mut status = status(&[]);
+    status.center = CenterView::Joined {
+        url: "https://center.example.com".to_owned(),
+        name: "build-1".to_owned(),
+        connected: false,
+        read: None,
+    };
+    let line = "This server belongs to the center https://center.example.com as build-1 and is \
+                not connected to it.";
+    assert!(lines(&status).contains(&line.to_owned()), "{status:?}");
 }
 
 #[test]

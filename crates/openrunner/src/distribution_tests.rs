@@ -1,0 +1,201 @@
+use std::path::Path;
+
+use openrunner_testkit::TlsMock;
+use serde_json::{Value, json};
+use tempfile::TempDir;
+use wiremock::matchers::{method, path, path_regex};
+use wiremock::{Mock, ResponseTemplate};
+
+use super::*;
+use crate::app_sync::tests::{installations, installed_in, source, tokens};
+use crate::github_app::tests::connect_example;
+
+const PUBLIC: &str = "https://github.com/example-owner/public";
+const PRIVATE: &str = "https://github.com/example-owner/private";
+const OTHER: &str = "https://github.com/example-org/private";
+
+/// The host of the center.
+pub(crate) fn machine() -> Host {
+    Host {
+        default_name: "center-host".to_owned(),
+        version: "3.0.0".to_owned(),
+        os: "Linux".to_owned(),
+        os_description: "Linux".to_owned(),
+        architecture: "X64".to_owned(),
+        label: "openrunner".to_owned(),
+    }
+}
+
+/// GitHub lists `repositories`, each an owner, a name and whether it is
+/// private.
+async fn lists(tls: &TlsMock, repositories: &[(&str, &str, bool)]) {
+    let one = |(owner, name, private): &(&str, &str, bool)| json!({ "name": name, "private": private, "owner": { "login": owner } });
+    let list: Vec<Value> = repositories.iter().map(one).collect();
+    let answer = json!({ "total_count": list.len(), "repositories": list });
+    Mock::given(method("GET"))
+        .and(path("/installation/repositories"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(answer))
+        .up_to_n_times(1)
+        .mount(tls.server())
+        .await;
+}
+
+/// GitHub gives a registration token for each repository, `calls` times.
+async fn registration_tokens(tls: &TlsMock, calls: u64) {
+    Mock::given(method("POST"))
+        .and(path_regex("^/repos/.*/registration-token$"))
+        .respond_with(ResponseTemplate::new(201).set_body_json(json!({ "token": "for-tests" })))
+        .expect(calls)
+        .mount(tls.server())
+        .await;
+}
+
+/// The center whose GitHub is `tls`.
+async fn center(tls: &TlsMock, data: &Path, is_on: bool) -> Distributor {
+    connect_example(data);
+    installations(tls, installed_in(&[(11, "example-owner")]), 0..).await;
+    tokens(tls, 11, 0..).await;
+    Distributor::new(
+        source(tls, data),
+        Rc::new(RefCell::new(machine())),
+        watch::channel(is_on).1,
+    )
+}
+
+async fn three(tls: &TlsMock) {
+    let repositories = [
+        ("example-owner", "public", false),
+        ("example-owner", "private", true),
+        ("example-org", "private", true),
+    ];
+    lists(tls, &repositories).await;
+}
+
+fn account(account: &str) -> Rule {
+    Rule::Account {
+        account: account.to_owned(),
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_member_gets_the_repositories_and_tokens_that_its_rule_allows() {
+    let tls = TlsMock::start().await;
+    let data = TempDir::new().unwrap();
+    let center = center(&tls, data.path(), true).await;
+    three(&tls).await;
+    registration_tokens(&tls, 3).await;
+    for (rule, allowed) in [
+        (Rule::All, vec![PUBLIC, PRIVATE, OTHER]),
+        (Rule::Private {}, vec![PRIVATE, OTHER]),
+        (account("Example-Org"), vec![OTHER]),
+        (account("nobody"), vec![]),
+    ] {
+        // One read of the list answers every question of a short time.
+        let share = center.share(&rule, "Linux", "X64").await.unwrap();
+        assert_eq!(share.repositories, allowed, "{rule:?}");
+        assert!(share.has_app && share.is_installed);
+        for url in [
+            PUBLIC,
+            PRIVATE,
+            OTHER,
+            "https://github.com/example-owner/unknown",
+        ] {
+            let token = center.token_for(&rule, url).await;
+            assert_eq!(token.is_ok(), allowed.contains(&url), "{rule:?} {url}");
+        }
+    }
+}
+
+// The owner chose it: the label leads the jobs that name no system.
+#[tokio::test(flavor = "current_thread")]
+async fn only_a_member_of_the_kind_of_the_center_gets_its_label() {
+    let tls = TlsMock::start().await;
+    let data = TempDir::new().unwrap();
+    let center = center(&tls, data.path(), true).await;
+    three(&tls).await;
+    for (os, architecture, label) in [
+        ("Linux", "X64", Some("openrunner".to_owned())),
+        ("Linux", "ARM64", None),
+        ("Windows", "X64", None),
+        ("macOS", "ARM64", None),
+    ] {
+        let share = center.share(&Rule::All, os, architecture).await.unwrap();
+        assert_eq!(share.label, label, "{os} {architecture}");
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_changed_list_is_told_to_the_members_and_an_unchanged_one_is_not() {
+    let tls = TlsMock::start().await;
+    let data = TempDir::new().unwrap();
+    let center = center(&tls, data.path(), true).await;
+    let mut changes = center.changes();
+    let one = ("example-owner", "public", false);
+    for (list, is_news) in [
+        (vec![one], true),
+        (vec![one], false),
+        // It became private, which can change what a rule allows.
+        (vec![("example-owner", "public", true)], true),
+        (vec![], true),
+    ] {
+        lists(&tls, &list).await;
+        center.read_now().await.unwrap();
+        assert_eq!(changes.has_changed().unwrap(), is_news, "{list:?}");
+        changes.borrow_and_update();
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_center_that_does_not_sync_or_cannot_read_gives_no_list() {
+    let tls = TlsMock::start().await;
+    let data = TempDir::new().unwrap();
+    let off = center(&tls, data.path(), false).await;
+    three(&tls).await;
+    registration_tokens(&tls, 0).await;
+    assert!(off.share(&Rule::All, "Linux", "X64").await.is_err());
+    assert!(off.token_for(&Rule::All, PUBLIC).await.is_err());
+
+    // GitHub lists nothing here, so the read fails.
+    let broken = TlsMock::start().await;
+    let data = TempDir::new().unwrap();
+    let center = center(&broken, data.path(), true).await;
+    assert!(center.share(&Rule::All, "Linux", "X64").await.is_err());
+}
+
+/// A read for each addition would send hundreds of requests for a new App.
+#[tokio::test(flavor = "current_thread")]
+async fn the_tokens_of_many_additions_need_one_read_of_the_list() {
+    let tls = TlsMock::start().await;
+    let data = TempDir::new().unwrap();
+    let center = center(&tls, data.path(), true).await;
+    // GitHub answers one read.
+    three(&tls).await;
+    registration_tokens(&tls, 2).await;
+    center.read_now().await.unwrap();
+    center.recent.lock().await.as_mut().unwrap().at -= RECENT * 2;
+    for url in [PUBLIC, PRIVATE, PRIVATE] {
+        center.token_for(&Rule::All, url).await.unwrap();
+    }
+    // A member that asks for its repositories gets no list of that age.
+    assert!(center.share(&Rule::All, "Linux", "X64").await.is_err());
+}
+
+#[test]
+fn a_rule_is_read_only_as_one_of_the_three() {
+    let read = |value: Value| serde_json::from_value::<Rule>(value).ok();
+    assert_eq!(read(json!({ "kind": "all" })), Some(Rule::All));
+    assert_eq!(read(json!({ "kind": "private" })), Some(Rule::Private {}));
+    let one = read(json!({ "kind": "account", "account": "example-org" })).unwrap();
+    assert!(one.is_valid());
+    for wrong in [
+        json!({}),
+        json!({ "kind": "none" }),
+        json!({ "kind": "account" }),
+    ] {
+        assert_eq!(read(wrong.clone()), None, "{wrong}");
+    }
+    let long = "x".repeat(101);
+    for wrong in ["", "a/b", "a b", "ş", long.as_str()] {
+        assert!(!account(wrong).is_valid(), "{wrong:?}");
+    }
+}

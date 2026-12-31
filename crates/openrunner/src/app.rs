@@ -28,7 +28,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::LocalSet;
 
 use crate::access::Access;
-use crate::app_sync::{AppSync, Live, Marks, Pace, Source};
+use crate::app_sync::{AppSync, Chooser, Live, Marks, Pace, Source};
 use crate::auto_update::AutoUpdate;
 use crate::cache_server::{CacheServer, CacheServing};
 use crate::cli::{self, CommandLine, NotText};
@@ -37,6 +37,7 @@ use crate::config::{Config, ConfigError, LogFormat, LogLevel};
 use crate::configure::{Configure, ConfigureError};
 use crate::configure_gitea::{ConfigureGitea, ConfigureGiteaError};
 use crate::crash_cleanup;
+use crate::distribution::Distributor;
 use crate::doctor::{self, Doctor};
 use crate::followed::Followed;
 use crate::gate::Gate;
@@ -47,7 +48,7 @@ use crate::job_images::JobImages;
 use crate::list::{self, ListError};
 use crate::listener::{Host, Identity, ServiceClients};
 use crate::manage::Manager;
-use crate::member::{self, Following, MemberError, Membership, OfCenter};
+use crate::member::{self, Following, FromCenter, MemberError, OfCenter};
 use crate::metrics::{self, Metrics};
 #[cfg(unix)]
 use crate::open_files;
@@ -223,6 +224,9 @@ fn dispatch<T: Terminal + 'static>(
     if line.has_command(cli::APP) && line.has_command(cli::CONNECT) {
         return connect_app(&env, config_path, terminal);
     }
+    if line.has_command(cli::LEAVE) {
+        return leave_center(&env, config_path, terminal);
+    }
     if line.has_command(cli::JOIN) {
         return join_center(&line, &env, config_path, terminal);
     }
@@ -288,6 +292,19 @@ fn join_center<T: Terminal>(
     let (_, client, _) = client(env, &mut terminal)?;
     let join = member::join(&client, &config.data_dir, address, name, &mut terminal);
     runtime()?.block_on(join)?;
+    Ok(0)
+}
+
+/// `leave`: ends the membership of this server.
+fn leave_center<T: Terminal>(
+    env: &[(String, String)],
+    config_path: &Path,
+    mut terminal: T,
+) -> Result<u8, AppError> {
+    let config = load_config(config_path, env)?;
+    let (_, client, _) = client(env, &mut terminal)?;
+    let leave = member::leave(&client, &config.data_dir, &mut terminal);
+    runtime()?.block_on(leave)?;
     Ok(0)
 }
 
@@ -676,8 +693,8 @@ fn start_serving<T: Terminal + 'static>(
         apps: AppStore::new(&config.data_dir),
         marks: Marks::new(&config.data_dir),
         is_on: syncs_app,
+        host: Rc::clone(&machine),
     });
-    let membership = followed.as_ref().map(|_| Membership::new(&config.data_dir));
     let (operations, worker) = operations(
         github,
         store,
@@ -688,7 +705,6 @@ fn start_serving<T: Terminal + 'static>(
     );
     let watched = Watched {
         app_sync,
-        membership,
         installed: installed.as_ref(),
         start_check: installed.as_ref().map(|_| check),
         settings,
@@ -868,8 +884,6 @@ struct Watched<'a> {
     updates_itself: watch::Receiver<bool>,
     /// There in the process that keeps the registrations of the GitHub App.
     app_sync: Option<AppFollowing>,
-    /// There in the process that owns the data directory.
-    membership: Option<Membership>,
     reloader: Option<Reloader>,
     changes: Option<Changes>,
 }
@@ -881,65 +895,86 @@ struct AppFollowing {
     marks: Marks,
     /// The setting `github_app_sync`.
     is_on: watch::Receiver<bool>,
+    /// What the registrations tell about this host, with the label.
+    host: Rc<RefCell<crate::configure::Host>>,
 }
 
-/// Keeps the registrations of the GitHub App in step with its repositories;
-/// a process without `following` never does.
-async fn follow_app<T: Terminal>(
-    following: Option<AppFollowing>,
-    manager: Rc<Manager>,
+/// The registrations of the App of this server, and those of the App of its
+/// center.
+type Syncs = (AppSync<Live>, AppSync<FromCenter>);
+
+/// What keeps the registrations of the GitHub App in step with its
+/// repositories, here and on the members of this server.
+fn syncs(
+    following: AppFollowing,
+    manager: &Rc<Manager>,
     client: &reqwest::Client,
     clock: fn() -> SystemTime,
-    terminal: &Rc<RefCell<T>>,
-) -> io::Result<()> {
-    let Some(following) = following else {
-        return Ok(());
+) -> Syncs {
+    let source = Source {
+        api: following.api,
+        client: client.clone(),
+        apps: following.apps,
+        clock,
     };
-    let sync = AppSync {
+    let is_on = following.is_on;
+    let source = Rc::new(Distributor::new(source, following.host, is_on.clone()));
+    manager.center().distribute(Rc::clone(&source));
+    let own = AppSync {
         store: manager.registrations().clone(),
         marks: following.marks,
         machine: manager.machine().to_owned(),
-        is_on: following.is_on,
+        is_on,
         seen: manager.app_read(),
         asked: manager.app_asked(),
         clock,
         told: BTreeSet::new(),
+        chooser: Chooser::Own,
         work: Live {
-            source: Source {
-                api: following.api,
-                client: client.clone(),
-                apps: following.apps,
-                clock,
-            },
-            manager,
+            source,
+            manager: Rc::clone(manager),
         },
     };
-    sync.follow(Pace::USUAL, terminal).await
+    (own, member::sync(manager, clock))
+}
+
+/// Follows the repositories; a process without `syncs` never does.
+async fn follow_app<T: Terminal>(
+    syncs: Option<Syncs>,
+    terminal: &Rc<RefCell<T>>,
+) -> io::Result<()> {
+    let Some((own, of_center)) = syncs else {
+        return Ok(());
+    };
+    tokio::try_join!(
+        own.follow(Pace::USUAL, terminal),
+        of_center.follow(Pace::USUAL, terminal),
+    )
+    .map(|_| ())
 }
 
 /// Tells whether an admin sees a new version: here, or at the center that
 /// this server may get while it runs.
-fn shown_to_admin(has_web: bool, membership: Option<Membership>) -> Box<dyn Fn() -> bool> {
-    Box::new(move || has_web || membership.as_ref().is_some_and(Membership::is_taken))
+fn shown_to_admin(has_web: bool, manager: &Manager) -> Box<dyn Fn() -> bool> {
+    let attached = Rc::clone(manager.attached());
+    Box::new(move || has_web || attached.membership.is_taken())
 }
 
-/// What keeps the connection to the center. Only the process that owns the
-/// data directory is the member.
+/// What keeps the connection to the center.
 fn as_member<T: Terminal>(
-    membership: Option<Membership>,
     jobs: &JobSettings,
     manager: &Rc<Manager>,
     terminal: &Rc<RefCell<T>>,
-) -> Option<Following<OfCenter<T>>> {
-    membership.map(|membership| Following {
-        membership,
+) -> Following<OfCenter<T>> {
+    Following {
+        attached: Rc::clone(manager.attached()),
         client: jobs.feed_client.clone(),
         served: OfCenter {
             manager: Rc::clone(manager),
             terminal: Rc::clone(terminal),
         },
         waits: member::Waits::USUAL,
-    })
+    }
 }
 
 /// Keeps the connection to the center of this server; a process without
@@ -1117,15 +1152,12 @@ fn serve_until_stopped<T: Terminal + 'static>(
         // these two go with the watching.
         let asked = Rc::clone(&manager);
         let status = move || asked.status().text();
-        let app_sync = follow_app(
-            watched.app_sync,
-            Rc::clone(&manager),
-            client,
-            jobs.clock,
-            terminal,
-        );
-        let is_shown = shown_to_admin(listen.web.is_some(), watched.membership.clone());
-        let membership = as_member(watched.membership, &jobs, &manager, terminal);
+        // Only the process that owns the data directory is the member.
+        let following = watched.app_sync.as_ref();
+        let following = following.map(|_| as_member(&jobs, &manager, terminal));
+        let app_sync = watched.app_sync;
+        let app_sync = app_sync.map(|it| syncs(it, &manager, client, jobs.clock));
+        let is_shown = shown_to_admin(listen.web.is_some(), &manager);
         let auto_update = AutoUpdate {
             manager: Rc::clone(&manager),
             updates: watched.updates,
@@ -1163,8 +1195,8 @@ fn serve_until_stopped<T: Terminal + 'static>(
                 prune_history(history, jobs.clock, terminal),
                 jobs.gate.follow(&jobs.env, terminal),
                 auto_update.follow(Looks::DAILY, terminal),
-                Box::pin(app_sync),
-                Box::pin(follow_center(membership, terminal)),
+                Box::pin(follow_app(app_sync, terminal)),
+                Box::pin(follow_center(following, terminal)),
             )
             .map(|_| ())
         });

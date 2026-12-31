@@ -208,6 +208,13 @@ fn the_system_labels_come_first_then_the_user_labels() {
 }
 
 #[test]
+fn a_registration_without_the_openrunner_label_keeps_the_others() {
+    let labels = labels("Windows", "X64", "", &["gpu".to_owned()], false).unwrap();
+    let names: Vec<&str> = labels.iter().map(Label::name).collect();
+    assert_eq!(names, ["self-hosted", "Windows", "X64", "gpu"]);
+}
+
+#[test]
 fn no_default_labels_keeps_only_the_user_labels() {
     let Ok(labels) = labels("Linux", "X64", "openrunner", &["gpu".to_owned()], true) else {
         panic!("labels failed");

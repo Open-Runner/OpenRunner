@@ -29,6 +29,7 @@ pub mod contexts;
 pub mod crash_cleanup;
 pub mod dispatch;
 pub mod display_name;
+pub mod distribution;
 pub mod docker_action;
 pub mod doctor;
 mod expression_log;
