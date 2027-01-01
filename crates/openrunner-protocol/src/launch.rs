@@ -322,6 +322,14 @@ fn serialize_request(
     })
 }
 
+/// The failure of an answer that did not come whole.
+fn again(error: &LaunchError) -> StepFailure {
+    StepFailure::Retryable {
+        reason: error.to_string(),
+        retry_after: None,
+    }
+}
+
 async fn handle_resolve_response(
     url: &Url,
     response: Response,
@@ -329,9 +337,12 @@ async fn handle_resolve_response(
     let status = response.status();
     let bytes = http::body_within(response, url.as_str(), MAX_LAUNCH_BODY_BYTES)
         .await
-        .map_err(|err| StepFailure::Fatal(LaunchError::Http(err)))?;
+        .map_err(|error| again(&LaunchError::Http(error)))?;
     if status.is_success() {
-        return parse_resolve_body(url, &bytes).map_err(StepFailure::Fatal);
+        return parse_resolve_body(url, &bytes).map_err(|error| match error {
+            LaunchError::Body { .. } => again(&error),
+            error => StepFailure::Fatal(error),
+        });
     }
     match status {
         StatusCode::UNPROCESSABLE_ENTITY => Err(StepFailure::Fatal(LaunchError::Unresolvable(

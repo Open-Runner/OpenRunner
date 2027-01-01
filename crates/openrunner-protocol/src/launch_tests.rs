@@ -197,10 +197,12 @@ async fn each_resolve_attempt_asks_a_busy_service_four_times() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn resolve_actions_retries_500_then_succeeds() {
+async fn resolve_actions_retries_500_and_a_cut_answer_then_succeeds() {
     let tls = TlsMock::start().await;
     let responder = SequenceResponder::new(vec![
         ResponseTemplate::new(500),
+        // The connection broke in the middle of the answer.
+        ResponseTemplate::new(200).set_body_string("{\"actions\": {\"a/b@v1\": {"),
         ResponseTemplate::new(200).set_body_json(json!({
             "actions": {
                 "a/b@v1": {
@@ -237,7 +239,7 @@ async fn resolve_actions_retries_500_then_succeeds() {
     let Some(requests) = tls.server().received_requests().await else {
         panic!("received_requests");
     };
-    assert_eq!(requests.len(), 2);
+    assert_eq!(requests.len(), 3);
 }
 
 #[tokio::test(flavor = "current_thread")]

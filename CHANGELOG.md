@@ -37,6 +37,7 @@
 - A power loss right after the download of an action no longer leaves a broken action in the cache.
 - A process with `--jitconfig` no longer removes tools from the cache while jobs of another process use them.
 - The command `openrunner app connect` keeps the new GitHub App also when the browser closes its page too early.
+- A connection that breaks while GitHub names the download addresses of the actions no longer fails the job at once. The runner asks again.
 
 ## [2.0.0] - 2027-01-01
 
