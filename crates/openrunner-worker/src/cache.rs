@@ -111,6 +111,9 @@ pub struct KnownArchive {
     pub etag: String,
 }
 
+/// The end of the name of the file beside an entry that everybody may have.
+const OPEN: &str = ".open";
+
 /// The archives that are remembered at the same time.
 const MAX_KNOWN_ARCHIVES: usize = 512;
 
@@ -258,10 +261,32 @@ impl CacheManager {
         if entry.exists() {
             remove_tree(&entry);
         }
+        // The mark of an entry that was here before is not about this one.
+        match fs::remove_file(marker_path(&entry, OPEN)) {
+            Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error.into()),
+            _ => {}
+        }
         fs::rename(staging_dir, &entry)?;
         write_last_used(&last_used, clock())?;
         write_atomic(&completed, &[])?;
         Ok(entry)
+    }
+
+    /// Notes that the server of the entry `key` gives it to everybody.
+    ///
+    /// # Errors
+    ///
+    /// Returns [`CacheError::Io`] on filesystem failure.
+    pub fn mark_open(&self, key: &ActionCacheKey) -> Result<(), CacheError> {
+        let entry = key.entry_dir(&self.inner.borrow().actions_dir);
+        Ok(write_atomic(&marker_path(&entry, OPEN), &[])?)
+    }
+
+    /// Whether [`Self::mark_open`] noted the entry `key`.
+    #[must_use]
+    pub fn is_open(&self, key: &ActionCacheKey) -> bool {
+        let entry = key.entry_dir(&self.inner.borrow().actions_dir);
+        marker_path(&entry, OPEN).is_file()
     }
 
     /// Runs LRU eviction across unpinned action entries (and tool cache entries when idle).
@@ -513,8 +538,8 @@ fn collect_action_entries(actions_dir: &Path) -> Result<Vec<CacheItem>, CacheErr
             let last_used_ns = read_last_used(&last_used).unwrap_or_else(|| mtime_ns(&entry_dir));
             items.push(CacheItem {
                 is_tool: false,
-                path: entry_dir,
-                sidecars: vec![completed, last_used],
+                path: entry_dir.clone(),
+                sidecars: vec![completed, last_used, marker_path(&entry_dir, OPEN)],
                 parent_roots: vec![repo_dir.clone()],
                 bytes,
                 last_used_ns,

@@ -20,6 +20,7 @@ use crate::contexts;
 use crate::gitea_git::{self, GitError, Remote, is_commit, is_short};
 use crate::gitea_uses::server_directory;
 use crate::script;
+use crate::setup::JobSettings;
 
 /// The job variable with the address of the server of the actions whose
 /// reference names none.
@@ -150,7 +151,7 @@ impl GiteaActions {
         wanted: Wanted,
         actions_dir: &Path,
     ) -> Result<(ActionCacheKey, ActionDownloadInfo), String> {
-        let sha = match self.sha_in_cache(&wanted) {
+        let sha = match self.sha_in_cache(source, &wanted)? {
             Some(sha) => sha,
             None => self.get(source, &wanted, actions_dir).await?,
         };
@@ -172,12 +173,29 @@ impl GiteaActions {
     }
 
     /// The commit of an action that needs no request: it cannot change, and
-    /// no server decides whether this job may read it.
-    fn sha_in_cache(&self, wanted: &Wanted) -> Option<String> {
+    /// its server gave it to a job that showed no right to read it. The cache
+    /// is one for the registrations on all servers.
+    fn sha_in_cache(
+        &self,
+        source: ActionSource<'_>,
+        wanted: &Wanted,
+    ) -> Result<Option<String>, String> {
         let is_fixed = is_commit(&wanted.reference.git_ref);
-        let known = wanted.known.as_ref().filter(|_| is_fixed)?;
-        let is_open = self.token_for(&wanted.server).is_none();
-        is_open.then(|| known.sha.clone())
+        let is_own = self.token_for(&wanted.server).is_some();
+        let Some(known) = wanted.known.as_ref().filter(|_| is_fixed && !is_own) else {
+            return Ok(None);
+        };
+        let key = cache_key(&wanted.server, &wanted.reference, &known.sha)?;
+        let is_open = source.settings.cache.is_open(&key);
+        Ok(is_open.then(|| known.sha.clone()))
+    }
+
+    /// Whether everybody gets what this job gets from `server`. Git can have
+    /// a key or a login from the environment of one registration.
+    fn asks_as_anybody(&self, settings: &JobSettings, server: &Url, with_git: bool) -> bool {
+        let of_git = |(name, _): &(String, String)| name.to_ascii_uppercase().starts_with("GIT_");
+        let has_login = server.scheme() == "ssh" || settings.env.iter().any(of_git);
+        self.token_for(server).is_none() && !(with_git && has_login)
     }
 
     async fn get(
@@ -187,16 +205,24 @@ impl GiteaActions {
         actions_dir: &Path,
     ) -> Result<String, String> {
         let staging = Staging::new(&actions_dir.join(".tmp"))?;
+        let mut with_git = false;
         let staged = match self.archive(source, wanted, &staging).await {
             Ok(Found::Cached(sha)) => return Ok(sha),
             Ok(Found::Staged(staged)) => staged,
             Err(reason) => {
                 let exported = self.export(source, wanted, &staging).await;
                 exported.map_err(|error| not_found(&wanted.reference, &reason, &error))?;
+                with_git = true;
                 Staged::default()
             }
         };
-        store(source, wanted, staging, staged).await
+        let sha = store(source, wanted, staging, staged).await?;
+        if self.asks_as_anybody(source.settings, &wanted.server, with_git) {
+            let key = cache_key(&wanted.server, &wanted.reference, &sha)?;
+            let marked = source.settings.cache.mark_open(&key);
+            marked.map_err(|error| error.to_string())?;
+        }
+        Ok(sha)
     }
 
     /// Downloads the archive of `wanted` into `staging`.

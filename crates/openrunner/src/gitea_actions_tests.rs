@@ -233,6 +233,63 @@ async fn a_commit_of_an_open_server_is_asked_for_once() {
     assert_eq!(requests[0].headers.get("authorization"), None);
 }
 
+/// The registrations on all servers share the cache, and the commit of a
+/// private action is no secret.
+#[tokio::test(flavor = "current_thread")]
+async fn a_private_action_of_another_server_is_not_taken_from_the_cache() {
+    let (own, mut fixture) = one().await;
+    let ok = ResponseTemplate::new(200).set_body_bytes(action(Some(ONE), "private"));
+    let with_token = Mock::given(path(format!("/a/b/archive/{ONE}.tar.gz")));
+    let with_token = with_token.and(wiremock::matchers::header_exists("authorization"));
+    with_token.respond_with(ok).mount(own.server()).await;
+    fixture.resolve(None, ONE).await.unwrap();
+
+    let other = TlsMock::start().await;
+    let server = other.url("");
+    fixture.actions = GiteaActions::of(&body(&server, &server, &server)).unwrap();
+    let refused = fixture.resolve(Some(own.url("")), ONE).await;
+    let error = refused.unwrap_err();
+    assert!(error.contains("HTTP 404"), "{error}");
+}
+
+/// A mark must not outlive its entry: the next one can be a private one.
+#[tokio::test(flavor = "current_thread")]
+async fn an_entry_that_comes_again_is_not_open_any_more() {
+    let (own, mut fixture) = one().await;
+    serve(&own, ONE, action(Some(ONE), "x"), "\"e\"").await;
+    let info = fixture.resolve(None, ONE).await.unwrap();
+    let key = ActionCacheKey::new(&info.resolved_name_with_owner, ONE).unwrap();
+    let cache = fixture.settings.cache.clone();
+    assert!(!cache.is_open(&key));
+    cache.mark_open(&key).unwrap();
+    assert!(cache.is_open(&key));
+    std::fs::remove_dir_all(cache.cached_action_dir(&key).unwrap()).unwrap();
+    fixture.resolve(None, ONE).await.unwrap();
+    assert!(!cache.is_open(&key));
+}
+
+/// The environment of one registration can hold a key for git.
+#[test]
+fn only_what_git_gets_without_a_login_is_open() {
+    let root = TempDir::new().unwrap();
+    let mut settings = with_docker(root.path());
+    let own = "https://git.example.com";
+    let actions = GiteaActions::of(&body(own, own, own)).unwrap();
+    let url = |text: &str| Url::parse(text).unwrap();
+    let (other, ssh) = (
+        url("https://other.example.com"),
+        url("ssh://git@other.example.com"),
+    );
+    assert!(actions.asks_as_anybody(&settings, &other, true));
+    assert!(!actions.asks_as_anybody(&settings, &ssh, true));
+    assert!(!actions.asks_as_anybody(&settings, &url(own), false));
+    settings
+        .env
+        .push(("GIT_SSH_COMMAND".to_owned(), "ssh -i key".to_owned()));
+    assert!(!actions.asks_as_anybody(&settings, &other, true));
+    assert!(actions.asks_as_anybody(&settings, &other, false));
+}
+
 /// The default address of an unchanged Forgejo is a public server of somebody
 /// else. A server that gives itself as the default names its public address,
 /// which is not always the one of the registration.
