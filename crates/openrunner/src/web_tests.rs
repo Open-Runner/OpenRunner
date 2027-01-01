@@ -494,9 +494,15 @@ async fn every_answer_keeps_browsers_from_storing_or_framing_it() {
             server.login(PASSWORD),
             server.request(Method::GET, SESSION),
             server.request(Method::GET, "/missing"),
+            server.request(Method::GET, "/"),
+            if_none_match(&server, "/", "*"),
+            if_none_match(&server, SESSION, "*"),
         ] {
-            let (_, headers, _) = send(request).await;
+            let response = request.send().await.unwrap();
+            assert_ne!(response.status(), 304);
+            let headers = response.headers();
             assert_eq!(headers[header::CACHE_CONTROL], "no-store");
+            assert!(!headers.contains_key(header::ETAG));
             assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
             assert_eq!(headers[header::X_FRAME_OPTIONS], "DENY");
             assert_eq!(headers[header::REFERRER_POLICY], "no-referrer");
@@ -513,6 +519,89 @@ async fn every_answer_keeps_browsers_from_storing_or_framing_it() {
                 "{policy}"
             );
         }
+    })
+    .await;
+}
+
+/// A request for `path` from a browser that stored the answers `tags`.
+fn if_none_match(server: &Server, path: &str, tags: &str) -> RequestBuilder {
+    let tags = HeaderValue::from_bytes(tags.as_bytes()).unwrap();
+    server
+        .request(Method::GET, path)
+        .header(header::IF_NONE_MATCH, tags)
+}
+
+/// The tag that `path` has now.
+async fn tag_of(server: &Server, path: &str) -> String {
+    let response = server.request(Method::GET, path).send().await.unwrap();
+    assert_eq!(response.status(), 200, "{path}");
+    assert_eq!(response.headers()[header::CACHE_CONTROL], "no-cache");
+    let tag = response.headers()[header::ETAG].to_str().unwrap();
+    tag.to_owned()
+}
+
+/// RFC 9110, 13.1.2 and 15.4.5: a stored file is asked for again at each
+/// use, and its content is sent only when it is another one.
+#[tokio::test(flavor = "current_thread")]
+async fn a_browser_gets_a_file_of_the_page_only_when_it_has_another_one() {
+    Server::run(async |server| {
+        for path in ["/app.js", "/style.css", "/geist.woff2"] {
+            let tag = tag_of(&server, path).await;
+            let opaque = tag.trim_start_matches("W/");
+            assert!(opaque.len() > 2 && opaque.starts_with('"') && opaque.ends_with('"'));
+            for stored in [
+                tag.clone(),
+                opaque.to_owned(),
+                format!("W/{opaque}"),
+                format!("\"old\", {tag} ,W/\"older\""),
+                "*".to_owned(),
+            ] {
+                let request = if_none_match(&server, path, &stored);
+                let response = request.send().await.unwrap();
+                assert_eq!(response.status(), 304, "{path} {stored}");
+                let headers = response.headers();
+                assert_eq!(headers[header::ETAG], tag);
+                assert_eq!(headers[header::CACHE_CONTROL], "no-cache");
+                assert_eq!(headers[header::X_CONTENT_TYPE_OPTIONS], "nosniff");
+                assert_eq!(headers[header::X_FRAME_OPTIONS], "DENY");
+                assert!(headers.contains_key(header::CONTENT_SECURITY_POLICY));
+                assert!(response.bytes().await.unwrap().is_empty());
+            }
+        }
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_browser_without_the_current_file_gets_all_of_it() {
+    Server::run(async |server| {
+        let tag = tag_of(&server, "/app.js").await;
+        let bare = tag.trim_start_matches("W/").trim_matches('"').to_owned();
+        let file = include_bytes!("../web/app.js");
+        let long = "\"x\",".repeat(1000);
+        for stored in [
+            "",
+            "\"old\"",
+            "W/\"old\"",
+            &bare,
+            &format!("\"{bare}"),
+            &format!("\"{bare}0\""),
+            &format!("w/\"{bare}\""),
+            // A star is good only alone.
+            "\"old\", *",
+            "\"*\"",
+            "\u{fc}",
+            &long,
+        ] {
+            let request = if_none_match(&server, "/app.js", stored);
+            let response = request.send().await.unwrap();
+            assert_eq!(response.status(), 200, "{stored}");
+            assert_eq!(response.headers()[header::ETAG], tag);
+            assert_eq!(response.bytes().await.unwrap(), &file[..], "{stored}");
+        }
+        // A stored file opens nothing under a name the server does not have.
+        let foreign = if_none_match(&server, "/app.js", "*").header(header::HOST, "192.0.2.1");
+        assert_ne!(foreign.send().await.unwrap().status(), 304);
     })
     .await;
 }

@@ -1,9 +1,13 @@
 //! The page of the web interface: its files, which are part of the program,
 //! and the theme and the language that the server puts in it.
 
+use std::sync::LazyLock;
+
+use aws_lc_rs::digest::{Context, SHA256};
 use hyper::header::{self, HeaderMap};
 use serde::Deserialize;
 
+use crate::update::hex_lower;
 use crate::web::cookie;
 
 /// A file of the page.
@@ -154,6 +158,40 @@ const ASSETS: [Asset; 27] = [
         content: include_bytes!("../web/markdown.js"),
     },
 ];
+
+/// The entity tag of every file of the page, made from the content of all of
+/// them: they belong together and change only with the program. It is a weak
+/// one, because a proxy in front of the server may compress a file.
+static TAG: LazyLock<String> = LazyLock::new(|| {
+    let mut content = Context::new(&SHA256);
+    for asset in &ASSETS {
+        content.update(asset.content);
+    }
+    format!("W/\"{}\"", hex_lower(content.finish().as_ref()))
+});
+
+#[must_use]
+pub fn tag() -> &'static str {
+    &TAG
+}
+
+/// Whether a browser that sent `headers` has stored the files with [`tag`].
+/// A star stands for any stored file, and only alone.
+#[must_use]
+pub fn is_stored(headers: &HeaderMap) -> bool {
+    let current = tag().trim_start_matches("W/");
+    headers
+        .get_all(header::IF_NONE_MATCH)
+        .iter()
+        .filter_map(|value| value.to_str().ok())
+        .any(|value| {
+            value.trim() == "*"
+                || value
+                    .split(',')
+                    .map(str::trim)
+                    .any(|known| known.strip_prefix("W/").unwrap_or(known) == current)
+        })
+}
 
 #[must_use]
 pub fn asset(path: &str) -> Option<&'static Asset> {

@@ -83,7 +83,8 @@ const TAKING_LIMIT: Duration = Duration::from_secs(5);
 /// fail at once too.
 pub(crate) const ACCEPT_WAIT: Duration = Duration::from_secs(1);
 
-/// The headers of every answer.
+/// The headers of every answer. A file of the page has another
+/// `Cache-Control`.
 pub(crate) const HEADERS: [(HeaderName, &str); 5] = [
     (
         header::CONTENT_SECURITY_POLICY,
@@ -477,11 +478,31 @@ async fn answer(request: Request<Incoming>, site: &Site) -> Answer {
         }
     };
     for (name, value) in HEADERS {
+        // Only a file of the page sets one of them itself.
         answer
             .headers_mut()
-            .insert(name, HeaderValue::from_static(value));
+            .entry(name)
+            .or_insert(HeaderValue::from_static(value));
     }
     answer
+}
+
+/// The answer with a file of the page. A browser stores it and asks at each
+/// use whether it is still the current one, because a file keeps its name
+/// when a new version of the program changes it.
+fn file_answer(asset: &Asset, headers: &HeaderMap) -> Result<Answer, Refusal> {
+    let mut answer = if web_page::is_stored(headers) {
+        let mut unchanged = Answer::default();
+        *unchanged.status_mut() = StatusCode::NOT_MODIFIED;
+        unchanged
+    } else {
+        text_answer(asset.kind, asset.content)
+    };
+    let tag = HeaderValue::from_str(web_page::tag()).map_err(|error| Refusal::internal(&error))?;
+    let headers = answer.headers_mut();
+    headers.insert(header::ETAG, tag);
+    headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    Ok(answer)
 }
 
 /// The answer to a refused request. It closes the connection, which gives
@@ -882,7 +903,7 @@ async fn answer_open(
             "text/html; charset=utf-8",
             web_page::page(request.headers()),
         )),
-        Open::Asset(asset) => Ok(text_answer(asset.kind, asset.content)),
+        Open::Asset(asset) => file_answer(asset, request.headers()),
         Open::Login => login(request, access).await,
         Open::Logout => logout(request.headers(), access),
         Open::Preferences => preferences(request).await,
