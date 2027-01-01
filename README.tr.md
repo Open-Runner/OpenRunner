@@ -21,8 +21,9 @@ Filmi yüksek kalitede ve sesli izlemek için görüntüye tıklayın.
 - **Gitea ve Forgejo Actions**: GitHub'daki job'ların yanında [bir Gitea veya Forgejo sunucusunun job'larını da çalıştırırsınız](docs/gitea.tr.md).
 - **Host ve container job'ları**: Düz job'lar doğrudan makinede çalışır ve Docker istemez. `container:`, `services:` veya Docker action kullanan job'lar Docker'da çalışır. İsterseniz sunucu veya kayıt için [tek bir mod seçebilir](docs/execution-modes.tr.md), yaygın derleme araçlarını içeren [hazır job image'larını](docs/job-images.tr.md) kullanabilirsiniz.
 - **Web arayüzü ve MCP sunucusu**: Tarayıcıdan veya bir yapay zekâ istemcisinden [çalışan job'ları izler, başarısız job'ın ilk hatasını görür ve ayarları değiştirirsiniz](docs/web-interface.tr.md). İkisi de varsayılan olarak kapalıdır.
-- **Fork koruması**: Fork'lardan gelen pull request'lerin job'ları, siz bir kayıt veya bütün sunucu için izin verene kadar [reddedilir](docs/security-and-hooks.tr.md).
-- **Cache'ler ve sınırlar**: Bağımlılık cache'lerini sunucuda tutabilir ve aynı anda çalışan job sayısını sınırlayabilirsiniz. İkisi de [Yapılandırma](docs/configuration.tr.md) kılavuzunda anlatılır.
+- **Kurum hesabıyla giriş**: Web arayüzü için bir OpenID Connect sağlayıcısıyla [SSO ayarlarsınız](docs/web-interface.tr.md#sso-ile-giriş). Kimlerin girebileceğini e-posta adresi veya domain ile seçersiniz.
+- **Fork koruması**: Fork'lardan gelen pull request'lerin job'ları, siz bir kayıt veya bütün sunucu için izin verene kadar [reddedilir](docs/security-and-hooks.tr.md#fork-pull-request-koruması).
+- **Cache'ler ve sınırlar**: [Bağımlılık cache'lerini sunucuda tutabilir](docs/configuration.tr.md#dependency-cachelerini-sunucuda-tutma) ve [aynı anda çalışan job sayısını sınırlayabilirsiniz](docs/configuration.tr.md#sunucudaki-job-sayısını-sınırlama).
 - **İmzalı güncellemeler**: `openrunner update` her sürümün imzasını denetler. Servis, çalışan job'lar bittikten sonra yeniden başlar.
 
 ## Desteklenen Platformlar
@@ -37,7 +38,7 @@ Filmi yüksek kalitede ve sesli izlemek için görüntüye tıklayın.
 
 ### 1. Kurulum
 
-Sisteminize uygun dosyaları [Sürümler](https://github.com/Open-Runner/OpenRunner/releases) sayfasından indirin ve [Kurulum](docs/installation.tr.md) kılavuzundaki gibi imzalarını doğrulayın. Homebrew, sürümü kendisi indirir. Aşağıdaki komutların her biri servisi de başlatır.
+Sisteminize uygun dosyaları [Sürümler](https://github.com/Open-Runner/OpenRunner/releases) sayfasından indirin ve [imzalarını doğrulayın](docs/installation.tr.md#i̇ndirilen-dosyaları-doğrulama). Homebrew, sürümü kendisi indirir. Aşağıdaki komutların her biri servisi de başlatır.
 
 **Debian ve Ubuntu**
 
@@ -99,7 +100,7 @@ Farklı sistemlerde sunucularınız varsa sistemi de yazın, örneğin `[self-ho
 
 ## Kodlama Agent'ları için Plugin
 
-Plugin, GitHub, Gitea veya Forgejo'daki bir repository'nin Actions job'larını OpenRunner sunucunuza taşıyan bir skill ekler. Plugin'i kurun, repository'yi agent'ınızda açın ve job'ları OpenRunner'a taşımasını isteyin. Skill'in attığı her adımı [rehber](https://openrunner.keremgok.tr/tr/agent-skill/) anlatır.
+Plugin, GitHub, Gitea veya Forgejo'daki bir repository'nin Actions job'larını OpenRunner sunucunuza taşıyan bir skill ekler. Plugin'i kurun, repository'yi agent'ınızda açın ve job'ları OpenRunner'a taşımasını isteyin. Skill'in attığı her adımı [kılavuz](docs/agent-skill.tr.md) anlatır.
 
 | Agent              | Kurulum                                                                                                          | Güncelleme                                                                               |
 |--------------------|------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------|
@@ -117,7 +118,7 @@ Boştaki bellek kullanımı AlmaLinux `arm64` üzerinde, aynı üç repository i
 | Runner       | Servis | Süreç | Thread | Bellek (`Pss`) |
 |--------------|--------|-------|--------|----------------|
 | Resmi runner | 3      | 6     | 65     | 272.278 kB     |
-| OpenRunner   | 1      | 1     | 1      | 10.084 kB      |
+| OpenRunner   | 1      | 1     | 1      | 10.528 kB      |
 
 Test repository'sindeki 13 workflow iki runner'da da aynı sonuçları, çıktıları, maskelenmiş secret'ları ve annotation'ları verdi. Yöntem ve bütün sonuçlar [Performans Karşılaştırmaları](docs/benchmarks.tr.md) sayfasındadır.
 
@@ -126,13 +127,14 @@ Test repository'sindeki 13 workflow iki runner'da da aynı sonuçları, çıktı
 | Kılavuz                                                                 | Konu                                                            |
 |-------------------------------------------------------------------------|-----------------------------------------------------------------|
 | [Hızlı Başlangıç](docs/getting-started.tr.md)                           | İndirmeden ilk job'a kadar                                      |
+| [Yapay Zekâ Agent'ları için Skill](docs/agent-skill.tr.md)              | Job'ları kodlama agent'ınızla sunucunuza taşıma                 |
 | [Kurulum](docs/installation.tr.md)                                      | Paketler, Homebrew, kurulum script'leri ve kaynaktan derleme    |
 | [Yapılandırma](docs/configuration.tr.md)                                | `config.toml`, ortam değişkenleri, sınırlar ve proxy            |
 | [CLI Referansı](docs/cli.tr.md)                                         | Bütün komutlar ve seçenekler                                    |
 | [GitHub App ile Kayıt](docs/github-app.tr.md)                           | Sunucuda token yazmadan, GitHub'da seçilen repository'ler       |
 | [Birden Fazla Sunucu](docs/multiple-servers.tr.md)                      | Bütün sunucular tek web arayüzünde, hepsinde aynı repolar       |
 | [Gitea ve Forgejo Actions](docs/gitea.tr.md)                            | Gitea ve Forgejo kayıtları, label'lar ve sertifikalar           |
-| [Web Arayüzü ve MCP](docs/web-interface.tr.md)                          | Tarayıcıdan veya yapay zekâ istemcisinden yönetim               |
+| [Web Arayüzü ve MCP](docs/web-interface.tr.md)                          | Tarayıcıdan veya yapay zekâ istemcisinden yönetim ve SSO        |
 | [Çalışma Modları](docs/execution-modes.tr.md)                           | Job'ın çalıştığı yer: makine veya Docker                        |
 | [Job Image'ları](docs/job-images.tr.md)                                 | Container job'ları için derleme araçları içeren hazır image'lar |
 | [Güvenlik ve Hook'lar](docs/security-and-hooks.tr.md)                   | Fork pull request'leri, izinler, secret maskeleme ve hook'lar   |
@@ -143,7 +145,7 @@ Test repository'sindeki 13 workflow iki runner'da da aynı sonuçları, çıktı
 
 ## Geliştirme
 
-Rust sürümü `rust-toolchain.toml` dosyasında sabittir. Kontroller ve release derlemeleri [Kurulum](docs/installation.tr.md) kılavuzunun "Kaynaktan Derleme" bölümünde anlatılır. `Makefile` varsayılan olarak `cargo gc` kullanır; `CARGO=cargo` ile yalnızca Cargo kullanılır.
+Rust sürümü `rust-toolchain.toml` dosyasında sabittir. Kontroller ve release derlemeleri [Kaynaktan Derleme](docs/installation.tr.md#kaynaktan-derleme) bölümünde anlatılır. `Makefile` varsayılan olarak `cargo gc` kullanır; `CARGO=cargo` ile yalnızca Cargo kullanılır.
 
 ```sh
 make build CARGO=cargo   # workspace'i derler
