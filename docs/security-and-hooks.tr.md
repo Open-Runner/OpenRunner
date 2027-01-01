@@ -89,6 +89,8 @@ SELinux enforcing sistemlerde `deploy/install.sh`, SELinux politikasını gevşe
 - Servis, tanımadığı bir host adına gelen istekleri ve başka bir sitenin tarayıcınızdan gönderdiği istekleri reddeder.
 - Yanlış şifrenin cevabı bir saniye sonra gelir. Kimsenin girişi kilitlenmez, bu yüzden bir saldırgan sizin girişinizi de kilitleyemez.
 - Oturumlar yalnızca bellekte durur. Oturum cookie'si `HttpOnly`, `Secure` ve `SameSite=Strict` özelliklidir.
+- Açık bir oturum tek başına şifreyi, MCP token'ını ve [SSO ayarlarını](web-interface.tr.md#sso-ile-giris) değiştiremez. Bu değişikliklerin her biri şifreyi yeniden veya sağlayıcıda yeni bir giriş ister. MCP ve merkez bunları hiç değiştiremez.
+- SSO ayarları ve client secret, veri dizinindeki `sso.json` dosyasında `0600` izniyle durur. Hiçbir sayfa, komut veya log secret'ı göstermez. Host job'ı aynı kullanıcıyla çalıştığı için bu dosyayı okuyabilir.
 - Job log'ları metin olarak gösterilir. Özetlerde yalnızca Markdown ile başlık, tablo, liste, kod, `details` ve web bağlantısı gibi zararsız HTML etiketleri işlenir. Script'ler, stiller ve etiketlerin diğer özellikleri etkisizdir, resimler yüklenmez.
 
 Başka sunucuları yöneten bir sunucuya giriş yapan kişi, hepsindeki işleri yönetir. Ayrıntılar: birden fazla sunucu için [Güvenlik](multiple-servers.tr.md#guvenlik).
@@ -106,7 +108,7 @@ Runner ortamında ilgili environment variable'lar tanımlandığında OpenRunner
 
 Bu environment variable'lar bütün kayıtların job'larında geçerlidir. Bir kayda kendi hook'unu vermek için değeri o kaydın [`extra_env`](configuration.tr.md#bir-kaydn-joblarna-environment-variable-verme) bölümüne yazın. O kaydın job'larında yalnızca bu hook çalışır, genel hook çalışmaz. Boş değer, hook'u o kayıt için kapatır.
 
-`extra_env` web arayüzünden ve MCP'den değiştirilebilir. Bu yüzden şifreyi veya MCP token'ını bilen herkes, sunucuda bulunan bir script'i servise çalıştırtabilir.
+`extra_env` web arayüzünden ve MCP'den değiştirilebilir. Bu yüzden giriş yapabilen veya MCP token'ını bilen herkes, sunucuda bulunan bir script'i servise çalıştırtabilir.
 
 ### Desteklenen Hook Script Uzantıları
 

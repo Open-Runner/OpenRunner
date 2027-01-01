@@ -26,7 +26,7 @@ location = /api/member/link {
 ## Adding a Server
 
 1. Open the web interface of the center. Select **Add a server** on the **System** page, or on the **Servers** page when there are other servers already.
-2. Type the password of the web interface. The page then shows a command and a code. The code is good for one server and 10 minutes.
+2. Type the password of the web interface, or [sign in with SSO again](web-interface.md#confirming-a-change). The page then shows a command and a code. The code is good for one server and 10 minutes.
 3. Run the command on the other server and type the code when it asks:
 
     === "Linux (`systemd`)"
@@ -86,7 +86,7 @@ This holds for the registrations that a server opens for the center. A registrat
 
 The center can do what the web interface of that server can do: read jobs and logs, cancel jobs, change settings, add and remove registrations, install an update and restart the service. Two things can be changed only on the server itself:
 
-- its login and its MCP token
+- its login, its SSO settings and its MCP token
 - the environment variables of a registration (`extra_env`), because they can start any program, for example a [hook](security-and-hooks.md#job-lifecycle-hooks)
 
 **Update all** on the **Servers** page updates every server that can install a newer version. Each server downloads the version itself and checks its signature. A failure on one server does not stop the others.
@@ -94,7 +94,7 @@ The center can do what the web interface of that server can do: read jobs and lo
 The MCP tools take the name of a server in the argument `server`. The tool `list_servers` shows the names. Without the argument a tool works on the center.
 
 !!! warning "Whoever controls the center controls the jobs of every server"
-    A person with the login or the MCP token of the center can add a repository of their own on every server and run its jobs there. Protect both like an administrator password of all servers.
+    Everyone who can sign in to the center, and everyone with its MCP token, can add a repository of their own on every server and run its jobs there. Protect both like an administrator password of all servers.
 
 ## Security
 

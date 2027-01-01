@@ -26,7 +26,7 @@ location = /api/member/link {
 ## Sunucu Ekleme
 
 1. Merkezin web arayüzünü açın. **Sistem** sayfasında, başka sunucularınız varsa **Sunucular** sayfasında **Sunucu ekle** düğmesine basın.
-2. Web arayüzünün şifresini yazın. Sayfa bir komut ve bir kod gösterir. Kod tek bir sunucu için ve 10 dakika geçerlidir.
+2. Web arayüzünün şifresini yazın veya [SSO ile yeniden giriş yapın](web-interface.tr.md#bir-degisikligi-onaylama). Sayfa bir komut ve bir kod gösterir. Kod tek bir sunucu için ve 10 dakika geçerlidir.
 3. Komutu diğer sunucuda çalıştırın ve sorduğunda kodu yazın:
 
     === "Linux (`systemd`)"
@@ -86,7 +86,7 @@ Bu kural, sunucunun merkez için açtığı kayıtlarda geçerlidir. Bir sunucud
 
 Merkez, o sunucunun kendi web arayüzünde yapılabilenleri yapar: işleri ve log'ları okur, iş iptal eder, ayar değiştirir, kayıt ekler ve siler, güncelleme yükler ve servisi yeniden başlatır. İki şey yalnızca sunucunun kendisinde değiştirilebilir:
 
-- kullanıcı adı, şifre ve MCP token'ı
+- kullanıcı adı, şifre, SSO ayarları ve MCP token'ı
 - bir kaydın environment variable'ları (`extra_env`), çünkü bunlar herhangi bir programı, örneğin bir [hook](security-and-hooks.tr.md#job-yasam-dongusu-hooklar)'u başlatabilir
 
 **Sunucular** sayfasındaki **Hepsini güncelle** düğmesi, yeni sürümü yükleyebilen bütün sunucuları günceller. Her sunucu sürümü kendisi indirir ve imzasını kendisi denetler. Bir sunucudaki hata diğerlerini durdurmaz.
@@ -94,7 +94,7 @@ Merkez, o sunucunun kendi web arayüzünde yapılabilenleri yapar: işleri ve lo
 MCP tool'ları `server` alanında bir sunucu adı alır. `list_servers` tool'u adları gösterir. Bu alan verilmezse tool merkezde çalışır.
 
 !!! warning "Merkezi yöneten kişi bütün sunuculardaki işleri yönetir"
-    Merkezin şifresini veya MCP token'ını bilen kişi, her sunucuya kendi reposunu ekleyip işlerini orada çalıştırabilir. Bu bilgileri bütün sunucuların yönetici şifresi gibi koruyun.
+    Merkeze giriş yapabilen veya merkezin MCP token'ını bilen herkes, her sunucuya kendi reposunu ekleyip işlerini orada çalıştırabilir. Bu bilgileri bütün sunucuların yönetici şifresi gibi koruyun.
 
 ## Güvenlik
 

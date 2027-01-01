@@ -14,7 +14,7 @@ The running service can serve a web interface and an MCP server. Both are off by
 The web interface is for a browser. The MCP server is for an AI client, for example Claude Code. They share one address and port, and each one has its own secret. You can use one without the other.
 
 !!! warning "Whoever signs in controls the runner"
-    A person with the login or the MCP token can change where jobs run and can register other repositories. Protect both like an administrator password of the server.
+    Everyone who can sign in, and everyone with the MCP token, can change where jobs run and can register other repositories. Protect both like an administrator password of the server.
 
 ## Turning On the Web Interface
 
@@ -68,7 +68,44 @@ The web interface is for a browser. The MCP server is for an AI client, for exam
 
 The service log then shows the address of the web interface. When `web_listen` is set and there is neither a login nor an MCP token, the service does not start.
 
-There is one user. To change the username or the password, edit `config.toml`. The service takes the change without a restart and ends every open session. The web interface and the MCP server never show these values and cannot change them.
+There is one user with a password. To change the username or the password later, open **Settings**, then **Sign-in**. The change holds at once and ends every session that was opened with the password. An edit of `config.toml` does the same.
+
+## Signing In with SSO
+
+People can sign in with the account of their organization. It works with each provider of OpenID Connect, for example Google Workspace, Microsoft Entra ID, Okta, Keycloak, Authentik, or GitLab. SAML is not supported.
+
+You need the [public address with HTTPS](#through-a-reverse-proxy-with-https) in `web_url`, because the provider sends the browser back to it.
+
+1. Open **Settings**, then **Sign-in**, and select **Set up SSO**. The window shows the redirect URI, for example `https://runner.example.com/sso/callback`.
+2. At your provider, register a web application with this redirect URI. The provider gives you a client ID and a client secret.
+3. Type the address of the provider, the client ID, and the client secret into the window:
+
+    | Provider           | Address of the provider                              |
+    |--------------------|------------------------------------------------------|
+    | Google Workspace   | `https://accounts.google.com`                        |
+    | Microsoft Entra ID | `https://login.microsoftonline.com/<tenant ID>/v2.0` |
+    | Okta               | `https://<your organization>.okta.com`               |
+    | Keycloak           | `https://<server>/realms/<realm>`                    |
+    | Authentik          | `https://<server>/application/o/<application>/`      |
+    | GitLab             | `https://gitlab.com`, or the address of your server  |
+
+4. Type who may sign in, one on each line: an e-mail address, or a domain for everyone in it. A domain does not include its subdomains.
+5. Save with the password of the web interface. The service asks the provider at once and saves nothing when it does not answer.
+
+The login page then shows **Sign in with SSO** above the password. You do not restart the service.
+
+- **Rights**: Everyone who signs in can do all that the admin can do. The service log names each person who signs in.
+- **Sessions**: A session ends 12 hours after the login. It ends at once when you take the person off the list or turn SSO off.
+- **Password**: The password stays as the second way in, for the time when the provider does not work.
+- **Groups**: The list has only addresses and domains. Groups of the provider are not read.
+- **Verified addresses**: The provider must tell that it verified the address. Microsoft Entra ID does not tell it, so there only the address of one tenant is accepted, whose addresses your own admin sets. At Google, a private account with the address of your company is refused. Authentik calls every address not verified until you [change that](https://docs.goauthentik.io/add-secure-apps/providers/oauth2/verify-email-address/).
+
+### Confirming a Change
+
+A new password, a new MCP token, a change of the SSO settings, and the code for [another server](multiple-servers.md) need a confirmation. Who signed in with the password types it again. Who signed in with SSO signs in there again, and has 5 minutes for one change then.
+
+!!! note "Google and GitLab"
+    These two do not tell when the person typed the password last. When you are still signed in there, the confirmation can pass without a password.
 
 ## Opening the Web Interface
 
@@ -114,17 +151,17 @@ web_url = "https://runner.example.com"
 
 The language follows your browser and the theme follows your system. Two buttons at the top of each page change them. The search field beside them finds registrations, repositories and settings; the key `/` leads to it.
 
-| Page              | What you do there                                                                                                                                                                                                                                     |
-|-------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **Now**           | See each running job as a line of its steps, with the end of its log; see what went wrong with its first error, and the jobs that ended last                                                                                                          |
-| **Jobs**          | Filter the jobs by state, repository and registration; open a job to see its steps, logs and summaries, follow a running step live, or cancel the job                                                                                                 |
-| **Registrations** | Search the registrations or show only the ones with a problem; open one to see its jobs, change its own settings or remove it; add a repository, an organization, or an enterprise on GitHub or on a [Gitea or Forgejo server](gitea.md) with `https` |
-| **Accounts**      | Connect the server with your [GitHub account](github-app.md) or an organization, choose its repositories, and remove an account                                                                                                                       |
-| **Settings**      | Change the settings of `config.toml` that hold for the whole server; the page names the settings that wait for a restart or for the next command, and locks the ones that an environment variable sets                                                |
-| **System**        | See the version and the machine, install a new version, or restart the service                                                                                                                                                                        |
+| Page              | What you do there                                                                                                                                                                                                                                            |
+|-------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Now**           | See each running job as a line of its steps, with the end of its log; see what went wrong with its first error, and the jobs that ended last                                                                                                                 |
+| **Jobs**          | Filter the jobs by state, repository and registration; open a job to see its steps, logs and summaries, follow a running step live, or cancel the job                                                                                                        |
+| **Registrations** | Search the registrations or show only the ones with a problem; open one to see its jobs, change its own settings or remove it; add a repository, an organization, or an enterprise on GitHub or on a [Gitea or Forgejo server](gitea.md) with `https`        |
+| **Accounts**      | Connect the server with your [GitHub account](github-app.md) or an organization, choose its repositories, and remove an account                                                                                                                              |
+| **Settings**      | Change the settings of `config.toml` that hold for the whole server, and the sign-in with its password, SSO and MCP token; the page names the settings that wait for a restart or for the next command, and locks the ones that an environment variable sets |
+| **System**        | See the version and the machine, install a new version, or restart the service                                                                                                                                                                               |
 
 - **Several servers**: When [other servers](multiple-servers.md) belong to this one, the pages show the jobs and registrations of all of them with the name of the server, and **Servers** takes the place of **System**.
-- **Sessions**: A session ends 7 days after its last use. A restart of the service also ends it.
+- **Sessions**: A session with the password ends 7 days after its last use, and one with [SSO](#signing-in-with-sso) 12 hours after the login. A restart of the service also ends it.
 - **Starting**: After a start, a registration shows as starting while the service cleans up. It takes no job until then. See [Startup Crash Cleanup](observability-and-maintenance.md#startup-crash-cleanup).
 - **Waiting**: While a [limit for new jobs](configuration.md#limiting-the-jobs-of-the-server) is reached, the **Now** page names the reason, and the **Registrations** page shows each idle registration as waiting. GitHub can show such a registration as offline.
 - **Jobs**: The page shows the jobs that this service ran while the web interface or the MCP server was on. See [Job History](observability-and-maintenance.md#job-history).
@@ -137,6 +174,10 @@ The language follows your browser and the theme follows your system. Two buttons
 The service needs write access to the directory of `config.toml`. On Linux, an installation from before the web interface does not give it. Run the new `deploy/install.sh` once, then restart the service with `sudo systemctl restart openrunner` when no job runs. `openrunner update` does not change the `systemd` unit.
 
 ## Turning On the MCP Server
+
+When the web interface is on, open **Settings**, then **Sign-in**, and select **Make a new token**. The window shows the address and the token once. The token works at once.
+
+Without the web interface, do this on the server:
 
 1. Make a token. The command shows the token once and prints the line for `config.toml` with its hash:
 
@@ -169,7 +210,7 @@ The service needs write access to the directory of `config.toml`. On Linux, an i
 
 The address is `<address of the web interface>/mcp`, for example `http://127.0.0.1:8090/mcp` or `https://runner.example.com/mcp`. The [SSH tunnel and the reverse proxy](#opening-the-web-interface) work for it in the same way.
 
-To replace a lost token, make a new one and change the line. The old token stops working as soon as the service reads the file.
+To replace a lost token, make a new one in the same way. The old token then stops working.
 
 ### Connecting a Client
 

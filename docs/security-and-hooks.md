@@ -89,6 +89,8 @@ Both are off by default. While they are on, these rules hold:
 - The service refuses requests for a host name that it does not know, and requests that another website sends from your browser.
 - The answer to a wrong password comes after one second. Nobody is locked out, so an attacker cannot lock you out either.
 - Sessions are only in memory. The session cookie is `HttpOnly`, `Secure`, and `SameSite=Strict`.
+- An open session alone changes neither the password, the MCP token nor the [SSO settings](web-interface.md#signing-in-with-sso). Each of these changes needs the password again, or a new login at the provider. MCP and a center cannot change them at all.
+- The SSO settings with the client secret are in `sso.json` in the data directory, with mode `0600`. No page, command or log shows the secret. A host job runs as the same user, so it can read this file.
 - Job logs are shown as text. In summaries, only Markdown and harmless HTML tags such as headings, tables, lists, code, `details` and web links are used. Scripts, styles and the other attributes of the tags have no effect, and images are not loaded.
 
 A server that manages others gives whoever signs in control of the jobs on all of them. See [Security](multiple-servers.md#security) of several servers.
@@ -106,7 +108,7 @@ OpenRunner runs custom host scripts before and after every job when configured v
 
 These variables hold for the jobs of every registration. To give one registration a hook of its own, set the variable in its [`extra_env`](configuration.md#environment-variables-for-the-jobs-of-one-registration). Its jobs then run only that hook, and the general one does not run. An empty value turns the hook off for the registration.
 
-The web interface and MCP can change `extra_env`. Everyone with the password or the MCP token can therefore make the service run a script that is on the server.
+The web interface and MCP can change `extra_env`. Everyone who can sign in or has the MCP token can therefore make the service run a script that is on the server.
 
 ### Supported Hook Script Extensions
 
