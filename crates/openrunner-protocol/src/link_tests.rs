@@ -196,6 +196,39 @@ async fn more_calls_at_once_than_allowed_end_the_connection() {
     assert!(matches!(ended, Err(LinkError::TooManyCalls)), "{ended:?}");
 }
 
+// The answers would fill the memory of this side.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_side_that_does_not_read_its_answers_ends_the_connection() {
+    let (one, other) = tokio::io::duplex(4096);
+    let mut peer = hostile(other).await;
+    let (_caller, calls) = caller();
+    let accepted = Link::accepted(one).await;
+    let body = "x".repeat(1000);
+    let asks = async {
+        for id in 0..10 * RUNNING_LIMIT {
+            let call = format!(r#"{{"kind":"call","id":{id},"name":"echo","body":"{body}"}}"#);
+            peer.send(Message::text(call)).await.unwrap();
+        }
+    };
+    tokio::select! {
+        ended = accepted.run(&Echo, calls, Pace::USUAL) => {
+            assert!(matches!(ended, Err(LinkError::TooManyCalls)), "{ended:?}");
+        }
+        () = asks => panic!("every call was taken"),
+    }
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn an_answer_that_was_sent_gives_its_place_back() {
+    connected(async |center, _member| {
+        for number in 0..3 * RUNNING_LIMIT {
+            let answer = center.call("echo", json!(number)).await;
+            assert_eq!(answer, Ok(Ok(json!(number))));
+        }
+    })
+    .await;
+}
+
 // A newer version may send what this one does not know, and an answer can
 // come after its caller gave up.
 #[tokio::test(flavor = "current_thread", start_paused = true)]

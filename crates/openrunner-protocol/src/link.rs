@@ -8,6 +8,7 @@
 //! bounded, and a side that sends nothing for [`Pace::silence`] is gone.
 
 use std::collections::HashMap;
+use std::sync::Arc;
 use std::time::Duration;
 
 use futures_util::stream::{FuturesUnordered, SplitSink, SplitStream};
@@ -16,7 +17,7 @@ use reqwest::{Client, Upgraded};
 use serde::{Deserialize, Serialize};
 use serde_json::Value;
 use tokio::io::{AsyncRead, AsyncWrite};
-use tokio::sync::{mpsc, oneshot};
+use tokio::sync::{OwnedSemaphorePermit, Semaphore, mpsc, oneshot};
 use tokio::time::{Instant, MissedTickBehavior};
 use tokio_tungstenite::WebSocketStream;
 use tokio_tungstenite::tungstenite::protocol::{Role, WebSocketConfig};
@@ -33,10 +34,10 @@ pub const MESSAGE_BYTES: usize = 4 * 1024 * 1024;
 /// The own calls that wait for their answer at once.
 pub const WAITING_LIMIT: usize = 32;
 
-/// The calls of the other side that are carried out at once. It is more than
-/// [`WAITING_LIMIT`], since a caller that gave up makes room for a new call
-/// while the old one still runs, so only a side that ignores the protocol
-/// comes over it.
+/// The calls of the other side that are carried out or whose answer is not sent
+/// yet, so that a side that reads no answers cannot fill the memory of this
+/// one. It is more than [`WAITING_LIMIT`], since a caller that gave up makes
+/// room for a new call while the old one still runs.
 pub const RUNNING_LIMIT: usize = 2 * WAITING_LIMIT;
 
 /// How long a caller waits for an answer, and how long a call may run.
@@ -220,14 +221,18 @@ impl<S: AsyncRead + AsyncWrite + Unpin> Link<S> {
     }
 }
 
+/// A message on its way out. The answer to a call keeps the place of the call
+/// until it is sent.
+type Queued = (Message, Option<OwnedSemaphorePermit>);
+
 /// Writes `messages`. It has a place of its own, so that a slow reader on
 /// the other side does not keep this side from reading.
 async fn write<S: AsyncRead + AsyncWrite + Unpin>(
     mut sink: SplitSink<WebSocketStream<S>, Message>,
-    mut messages: mpsc::UnboundedReceiver<Message>,
+    mut messages: mpsc::UnboundedReceiver<Queued>,
     limit: Duration,
 ) -> Result<(), LinkError> {
-    while let Some(message) = messages.recv().await {
+    while let Some((message, _permit)) = messages.recv().await {
         let sent = tokio::time::timeout(limit, sink.send(message)).await;
         sent.map_err(|_| LinkError::Stalled(limit))??;
     }
@@ -288,30 +293,31 @@ async fn read<S: AsyncRead + AsyncWrite + Unpin>(
     mut stream: SplitStream<WebSocketStream<S>>,
     server: &impl Serve,
     mut calls: Calls,
-    out: &mpsc::UnboundedSender<Message>,
+    out: &mpsc::UnboundedSender<Queued>,
     pace: Pace,
 ) -> Result<(), LinkError> {
     let mut waiting = Waiting::default();
     let mut running = FuturesUnordered::new();
+    let free = Arc::new(Semaphore::new(RUNNING_LIMIT));
     let mut heard = Instant::now();
     let mut ping = tokio::time::interval(pace.ping);
     ping.set_missed_tick_behavior(MissedTickBehavior::Delay);
     loop {
         let has_room = waiting.has_room();
-        let frame = tokio::select! {
+        let (frame, permit) = tokio::select! {
             next = stream.next() => {
                 heard = Instant::now();
                 match incoming(next)? {
                     Incoming::End => return Ok(()),
                     Incoming::Nothing => continue,
-                    Incoming::Call { .. } if running.len() >= RUNNING_LIMIT => {
-                        return Err(LinkError::TooManyCalls);
-                    }
                     Incoming::Call { id, name, body } => {
+                        let permit = Arc::clone(&free).try_acquire_owned();
+                        let permit = permit.map_err(|_| LinkError::TooManyCalls)?;
                         running.push(async move {
                             let call = server.serve(&name, body);
                             let answer = tokio::time::timeout(ANSWER_LIMIT, call).await;
-                            answered(id, answer.unwrap_or(Err(CALL_TIMEOUT.to_owned())))
+                            let answer = answer.unwrap_or(Err(CALL_TIMEOUT.to_owned()));
+                            (answered(id, answer), Some(permit))
                         });
                         continue;
                     }
@@ -322,7 +328,7 @@ async fn read<S: AsyncRead + AsyncWrite + Unpin>(
                 }
             },
             call = calls.recv(), if has_room => match call {
-                Some(call) => waiting.add(call),
+                Some(call) => (waiting.add(call), None),
                 None => return Ok(()),
             },
             Some(answer) = running.next() => answer,
@@ -331,11 +337,11 @@ async fn read<S: AsyncRead + AsyncWrite + Unpin>(
                     return Err(LinkError::Silent(pace.silence));
                 }
                 // The writer ends only together with this reader.
-                out.send(Message::Ping(tungstenite::Bytes::new())).ok();
+                out.send((Message::Ping(tungstenite::Bytes::new()), None)).ok();
                 continue;
             }
         };
-        out.send(message(&frame)?).ok();
+        out.send((message(&frame)?, permit)).ok();
     }
 }
 

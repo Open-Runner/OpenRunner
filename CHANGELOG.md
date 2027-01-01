@@ -6,6 +6,7 @@
 - The protection from fork pull requests also refuses pull requests that were pushed to Gitea or Forgejo without a fork (`refs/for/<branch>`), those from the original repository into your fork, and those whose source repository was deleted. In a repository that is a fork itself, pull requests from its own branches now run.
 - Every job gets its own copy of the actions it uses. A job that changed a file of an action changed it for all later jobs before.
 - The copies of the actions in the work folders are removed when a job ends. They stayed for good before, so `cache_max_size` did not free their space.
+- A server that is connected to a center and does not read its answers can no longer fill the memory of the center.
 
 ## [2.0.0] - 2027-01-01
 
