@@ -1,0 +1,10 @@
+{#- The contents of the page at the right. The home page is short and has none. -#}
+{% set sections = (page.toc | first).children if page.toc | first else [] %}
+{% if sections and page.file.name != "index" %}
+  <nav class="md-nav md-nav--secondary" aria-label="{{ lang.t('toc') }}">
+    <p class="md-nav__title">{{ lang.t("toc") }}</p>
+    <ul class="md-nav__list" data-md-component="toc">
+      {% for toc_item in sections %}{% include "partials/toc-item.html" %}{% endfor %}
+    </ul>
+  </nav>
+{% endif %}

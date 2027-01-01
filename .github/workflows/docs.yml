@@ -8,12 +8,18 @@ on:
       - "docs/**"
       - "mkdocs.yml"
       - "tools/mkdocs_hooks.py"
+      - "tools/docs-theme/**"
+      - "crates/openrunner/web/geist.woff2"
+      - "crates/openrunner/web/favicon.svg"
       - ".github/workflows/docs.yml"
   pull_request:
     paths:
       - "docs/**"
       - "mkdocs.yml"
       - "tools/mkdocs_hooks.py"
+      - "tools/docs-theme/**"
+      - "crates/openrunner/web/geist.woff2"
+      - "crates/openrunner/web/favicon.svg"
       - ".github/workflows/docs.yml"
   workflow_dispatch:
 

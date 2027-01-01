@@ -2,6 +2,16 @@
 
 OpenRunner ships prebuilt release binaries for Linux, Apple Silicon macOS, and Windows, deployment scripts for `systemd`, `LaunchAgent`, and the Windows service, and reproducible build targets for compiling from source.
 
+## Supported Platforms
+
+| Target              | Release Artifact               | Service Manager                           | Hybrid `auto` Behavior                                                 |
+|---------------------|--------------------------------|-------------------------------------------|------------------------------------------------------------------------|
+| Linux `x86_64`      | `openrunner-linux-x64`         | `systemd` (`deploy/install.sh`)           | Host steps native; `container:`/`services:`/Docker actions via Docker  |
+| Linux `aarch64`     | `openrunner-linux-arm64`       | `systemd` (`deploy/install.sh`)           | Host steps native; `container:`/`services:`/Docker actions via Docker  |
+| macOS Apple Silicon | `openrunner-darwin-arm64`      | `LaunchAgent` (`deploy/install-macos.sh`) | Host steps native; `container:`/`services:`/Docker actions via Docker  |
+| Windows `x64`       | `openrunner-windows-x64.exe`   | Windows service (`deploy/install.ps1`)    | Host steps native; `container:`/`services:`/Docker actions are refused |
+| Windows `arm64`     | `openrunner-windows-arm64.exe` | Windows service (`deploy/install.ps1`)    | Host steps native; `container:`/`services:`/Docker actions are refused |
+
 ## Release Artifacts
 
 Each GitHub Release publishes:

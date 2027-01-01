@@ -1,0 +1,22 @@
+{#- The page. On a narrow screen its contents fold out below the title. -#}
+{% set parts = page.content.split("</h1>", 1) %}
+{% set sections = (page.toc | first).children if page.toc | first else [] %}
+{% if parts | length == 2 %}
+  {{ parts[0] }}</h1>
+  {% if sections | length > 2 and page.file.name != "index" %}
+    <details class="or-contents">
+      <summary>{{ lang.t("toc") }}</summary>
+      <ul>
+        {% for section in sections %}
+          <li><a href="{{ section.url }}">{{ section.title }}</a></li>
+        {% endfor %}
+      </ul>
+    </details>
+  {% endif %}
+  {{ parts[1] }}
+{% else %}
+  {{ page.content }}
+{% endif %}
+{% if page.edit_url and page.file.name != "index" %}
+  <p class="or-edit"><a href="{{ page.edit_url }}" rel="edit">{{ lang.t("action.edit") }}</a></p>
+{% endif %}

@@ -2,6 +2,16 @@
 
 OpenRunner; Linux, Apple Silicon macOS ve Windows için önceden derlenmiş release binary'leri, `systemd`, `LaunchAgent` ve Windows servisi için kurulum script'leri ile kaynaktan derleme hedefleri sunar.
 
+## Desteklenen Platformlar
+
+| Hedef               | Release Artifact'ı             | Servis Yöneticisi                         | Hibrit `auto` Davranışı                                                            |
+|---------------------|--------------------------------|-------------------------------------------|------------------------------------------------------------------------------------|
+| Linux `x86_64`      | `openrunner-linux-x64`         | `systemd` (`deploy/install.sh`)           | Düz step'ler host üzerinde; `container:`/`services:`/Docker action'ları Docker ile |
+| Linux `aarch64`     | `openrunner-linux-arm64`       | `systemd` (`deploy/install.sh`)           | Düz step'ler host üzerinde; `container:`/`services:`/Docker action'ları Docker ile |
+| macOS Apple Silicon | `openrunner-darwin-arm64`      | `LaunchAgent` (`deploy/install-macos.sh`) | Düz step'ler host üzerinde; `container:`/`services:`/Docker action'ları Docker ile |
+| Windows `x64`       | `openrunner-windows-x64.exe`   | Windows servisi (`deploy/install.ps1`)    | Düz step'ler host üzerinde; `container:`/`services:`/Docker action'ları reddedilir |
+| Windows `arm64`     | `openrunner-windows-arm64.exe` | Windows servisi (`deploy/install.ps1`)    | Düz step'ler host üzerinde; `container:`/`services:`/Docker action'ları reddedilir |
+
 ## Release Artifact'ları
 
 Her GitHub Release aşağıdaki dosyaları yayınlar:

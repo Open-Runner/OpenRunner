@@ -1,45 +1,65 @@
-# OpenRunner
+# GitHub Actions on your own machine
 
-OpenRunner is an open-source self-hosted runner for GitHub Actions (`github.com`), written in Rust. It also runs the jobs of [Gitea and Forgejo](gitea.md).
+OpenRunner runs the jobs of your workflows on your own server or Mac. One service is enough for all your repositories.
 
-One `openrunner` process serves multiple repository, organization, and enterprise registrations concurrently while using minimal memory while idle.
+## Install
 
-## Key Capabilities
+=== "macOS"
 
-- **Single-process multi-registration**: Configure multiple repositories, organizations, or enterprises under one `data_dir` and run them from one service.
-- **Low idle footprint**: Connects with a single-threaded Tokio runtime, minimal dependencies, and static musl binaries on Linux. In idle memory measurements with 3 registrations on AlmaLinux arm64, OpenRunner used about 10 MB (`Pss`), and the official runner used at least 272 MB. The [Benchmarks](benchmarks.md) page has every value.
-- **Hybrid execution (`auto`, `host`, `container`)**: By default (`execution_mode = "auto"`), plain jobs execute directly on the host without requiring Docker, while jobs using `container:`, `services:`, Docker registry actions, or Dockerfile actions run in Docker containers when Docker is available.
-- **Cross-platform support**: Published static Linux binaries (`linux-x64` and `linux-arm64`), an Apple Silicon macOS binary (`darwin-arm64`), and Windows binaries (`windows-x64` and `windows-arm64`), each signed with `minisign` and verified during `openrunner update`.
-- **Drop-in `systemd`, `LaunchAgent`, and Windows service deployment**: Install scripts (`deploy/install.sh`, `deploy/install-macos.sh`, and `deploy/install.ps1`) preview changes in dry-run mode first, let only the service account and the administrators read the settings, apply SELinux `bin_t` labels where enforcing, and switch versions atomically.
-- **Built-in observability and controls**: Optional Prometheus `/metrics` endpoint, fork pull requests refused by default, shared action/tool cache size limits, startup crash cleanup, and pre/post-job hook scripts.
-- **Optional web interface and MCP server**: Follow jobs live, read their logs, change settings, add registrations, and install updates from a browser or from an AI client. Both are off by default and listen only on the machine itself.
+    ```sh
+    brew install --cask KilimcininKorOglu/tap/openrunner
+    ```
 
-## Supported Platforms
+=== "Linux"
 
-| Target              | Release Artifact               | Service Manager                           | Hybrid `auto` Behavior                                                 |
-|---------------------|--------------------------------|-------------------------------------------|------------------------------------------------------------------------|
-| Linux `x86_64`      | `openrunner-linux-x64`         | `systemd` (`deploy/install.sh`)           | Host steps native; `container:`/`services:`/Docker actions via Docker  |
-| Linux `aarch64`     | `openrunner-linux-arm64`       | `systemd` (`deploy/install.sh`)           | Host steps native; `container:`/`services:`/Docker actions via Docker  |
-| macOS Apple Silicon | `openrunner-darwin-arm64`      | `LaunchAgent` (`deploy/install-macos.sh`) | Host steps native; `container:`/`services:`/Docker actions via Docker  |
-| Windows `x64`       | `openrunner-windows-x64.exe`   | Windows service (`deploy/install.ps1`)    | Host steps native; `container:`/`services:`/Docker actions are refused |
-| Windows `arm64`     | `openrunner-windows-arm64.exe` | Windows service (`deploy/install.ps1`)    | Host steps native; `container:`/`services:`/Docker actions are refused |
+    Download the package from the [latest release](https://github.com/Open-Runner/OpenRunner/releases/latest), then install it with the command of your distribution.
 
-## Documentation Map
+    ```sh
+    sudo apt install ./openrunner_<version>_amd64.deb
+    sudo dnf install ./openrunner-<version>-1.x86_64.rpm
+    ```
 
-| Guide                                                             | Topic                                                                                                                 |
-|-------------------------------------------------------------------|-----------------------------------------------------------------------------------------------------------------------|
-| [Quick Start](getting-started.md)                                 | Download, verify, install, register, and run your first job                                                           |
-| [Installation](installation.md)                                   | Release verification, Linux `systemd`, macOS `LaunchAgent`, Windows, and source builds                                |
-| [CLI Reference](cli.md)                                           | Commands, flags, compatibility options, and `ACTIONS_RUNNER_INPUT_*` variables                                        |
-| [Configuration](configuration.md)                                 | `config.toml`, `OPENRUNNER_*` environment overrides, limits, proxies, and HTTP tuning                                 |
-| [Registrations Through a GitHub App](github-app.md)               | Connecting a server once and choosing its repositories on GitHub, without a token on the server                       |
-| [Several Servers with One Center](multiple-servers.md)            | All servers in one web interface, with the same repositories for all of them                                          |
-| [Gitea and Forgejo Actions](gitea.md)                             | Registrations on Gitea and Forgejo, labels, certificates, and what differs from GitHub                                |
-| [Web Interface and MCP](web-interface.md)                         | Turning both on, SSH tunnel and reverse proxy, the pages, MCP tools, and what to know before you connect an AI client |
-| [Execution Modes](execution-modes.md)                             | How `auto`, `host`, and `container` modes select host runtimes and Docker containers                                  |
-| [Job Images](job-images.md)                                       | Images with the common build tools and one language each, their tags, and fixed versions                              |
-| [Security and Hooks](security-and-hooks.md)                       | Fork PR blocking, file permissions, secret masking, TLS, hardening, and job hooks                                     |
-| [Observability and Maintenance](observability-and-maintenance.md) | Prometheus `/metrics`, startup crash cleanup, shared caches, and diagnostic logs                                      |
-| [Updating and Troubleshooting](updating-and-troubleshooting.md)   | Signed `openrunner update`, service restarts, and common issue diagnostics                                            |
-| [Benchmarks](benchmarks.md)                                       | Side-by-side memory and workflow benchmarks against `actions/runner`                                                  |
-| [Runner Protocol](protocol.md)                                    | Wire protocol specification backed by source references and scrubbed captures                                         |
+=== "Windows"
+
+    Download the program and `install.ps1` from the [latest release](https://github.com/Open-Runner/OpenRunner/releases/latest). Run this in PowerShell as an administrator.
+
+    ```powershell
+    powershell -ExecutionPolicy Bypass -File .\install.ps1 -Binary .\openrunner-windows-x64.exe -Version <version> -Apply
+    ```
+
+## Connect GitHub
+
+Open the address that the command prints and choose your repositories.
+
+=== "macOS"
+
+    ```sh
+    openrunner app connect
+    ```
+
+=== "Linux"
+
+    ```sh
+    sudo -u openrunner openrunner app connect
+    ```
+
+=== "Windows"
+
+    ```powershell
+    openrunner app connect
+    ```
+
+## Change your workflow
+
+The next run of the workflow starts on your machine.
+
+```yaml
+runs-on: [self-hosted, openrunner]
+```
+
+## Go on
+
+- [Web Interface and MCP](web-interface.md): follow the jobs in the browser
+- [Configuration](configuration.md): change limits, caches, and the proxy
+- [Quick Start](getting-started.md): verify the download and register with a token
+- [Gitea and Forgejo](gitea.md): run the jobs of these servers too

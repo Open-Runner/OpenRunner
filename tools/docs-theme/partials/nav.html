@@ -1,0 +1,18 @@
+{#- Every guide in its group, always open. -#}
+{% macro entry(item) %}
+  <li>
+    <a href="{{ item.url | url }}" class="or-link"{% if item.active %} aria-current="page"{% endif %}>{{ item.title }}</a>
+  </li>
+{% endmacro %}
+<nav class="or-nav" aria-label="{{ lang.t('nav') }}">
+  {% for item in nav.items %}
+    {% if item.children %}
+      <p class="or-group" id="group-{{ loop.index }}">{{ item.title }}</p>
+      <ul aria-labelledby="group-{{ loop.index }}">
+        {% for child in item.children %}{{ entry(child) }}{% endfor %}
+      </ul>
+    {% else %}
+      <ul>{{ entry(item) }}</ul>
+    {% endif %}
+  {% endfor %}
+</nav>

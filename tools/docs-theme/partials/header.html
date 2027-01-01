@@ -1,0 +1,26 @@
+{#- The top of the menu: logo, search, and the links at the right. On a narrow screen it is the top bar. -#}
+<header class="md-header" data-md-component="header">
+  <nav class="md-header__inner" aria-label="{{ lang.t('header') }}">
+    <label class="md-header__button md-icon or-open" for="__drawer">
+      {% include ".icons/" ~ config.theme.icon.menu ~ ".svg" %}
+    </label>
+    <a href="{{ nav.homepage.url | url }}" class="or-brand" data-md-component="logo">
+      <img src="{{ config.theme.logo | url }}" alt="" width="28" height="28">
+      {{ config.site_name }}
+    </a>
+    <label class="md-header__button md-icon or-find" for="__search">
+      {% include ".icons/" ~ config.theme.icon.search ~ ".svg" %}
+    </label>
+    {% include "partials/search.html" %}
+    <div class="or-tools">
+      <a class="or-tool or-repo" href="{{ config.repo_url }}">GitHub</a>
+      {% for alt in config.extra.alternate %}
+        {% if alt.lang != lang.t("language") %}
+          <a class="or-tool" href="{{ alt.link | url }}" hreflang="{{ alt.lang }}" lang="{{ alt.lang }}" title="{{ alt.name }}">{{ alt.lang | upper }}</a>
+        {% endif %}
+      {% endfor %}
+      {% include "partials/palette.html" %}
+      {% include "partials/javascripts/palette.html" %}
+    </div>
+  </nav>
+</header>
