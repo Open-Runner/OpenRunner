@@ -1,0 +1,62 @@
+{% extends "base.html" %}
+{#- The head of a page: its own title and description, both languages with their full address, and what a shared link shows. -#}
+
+{%- set path = page.canonical_url[config.site_url | length:] %}
+{%- set turkish = path.startswith("tr/") %}
+{%- set path = path[3:] if turkish else path %}
+{%- set heading = (page.toc | first).title | striptags %}
+{%- set description = page.meta.description %}
+{%- set picture = config.site_url ~ "assets/social-" ~ ("tr" if turkish else "en") ~ ".png" %}
+
+{% block site_meta %}
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width,initial-scale=1">
+  <meta name="description" content="{{ description | e }}">
+  <link rel="canonical" href="{{ page.canonical_url }}">
+  {% if page.previous_page %}
+    <link rel="prev" href="{{ page.previous_page.url | url }}">
+  {% endif %}
+  {% if page.next_page %}
+    <link rel="next" href="{{ page.next_page.url | url }}">
+  {% endif %}
+  <link rel="alternate" hreflang="en" href="{{ config.site_url ~ path }}">
+  <link rel="alternate" hreflang="tr" href="{{ config.site_url ~ "tr/" ~ path }}">
+  <link rel="alternate" hreflang="x-default" href="{{ config.site_url ~ path }}">
+  <link rel="icon" href="{{ config.theme.favicon | url }}" type="image/svg+xml">
+  <link rel="icon" href="{{ "favicon.ico" | url }}" sizes="48x48">
+  <link rel="apple-touch-icon" href="{{ "assets/apple-touch-icon.png" | url }}">
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="{{ config.site_name }}">
+  <meta property="og:title" content="{{ heading | e }}">
+  <meta property="og:description" content="{{ description | e }}">
+  <meta property="og:url" content="{{ page.canonical_url }}">
+  <meta property="og:locale" content="{{ "tr_TR" if turkish else "en_US" }}">
+  <meta property="og:image" content="{{ picture }}">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="{{ "OpenRunner logosu" if turkish else "Logo of OpenRunner" }}">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="generator" content="mkdocs-{{ mkdocs_version }}">
+{% endblock %}
+
+{% block htmltitle %}
+  <title>{{ heading | e }} - {{ config.site_name }}</title>
+{% endblock %}
+
+{% block extrahead %}
+  {% if page.is_homepage %}
+    {%- set site = {"@type": "WebSite", "name": config.site_name, "url": config.site_url, "inLanguage": ["en", "tr"]} %}
+    {%- set program = {
+      "@type": "SoftwareApplication",
+      "name": config.site_name,
+      "description": description,
+      "url": page.canonical_url,
+      "image": config.site_url ~ "assets/apple-touch-icon.png",
+      "applicationCategory": "DeveloperApplication",
+      "operatingSystem": "macOS, Linux, Windows",
+      "downloadUrl": config.repo_url ~ "/releases/latest",
+      "sameAs": [config.repo_url],
+    } %}
+    <script type="application/ld+json">{{ {"@context": "https://schema.org", "@graph": [site, program]} | tojson }}</script>
+  {% endif %}
+{% endblock %}

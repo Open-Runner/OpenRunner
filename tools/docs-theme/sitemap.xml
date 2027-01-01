@@ -1,0 +1,17 @@
+{#- The addresses come from the files, because one language is written before the pages of the other one are there. -#}
+{%- macro address(file) %}{{ config.site_url ~ ("" if file.url == "./" else file.url) | e }}{% endmacro -%}
+<?xml version="1.0" encoding="UTF-8"?>
+<urlset xmlns="http://www.sitemaps.org/schemas/sitemap/0.9" xmlns:xhtml="http://www.w3.org/1999/xhtml">
+{%- for files in i18n_alternates.values() %}
+{%- for file in files if file.page and not file.page.is_link %}
+    <url>
+        <loc>{{ address(file) }}</loc>
+        <lastmod>{{ file.page.update_date }}</lastmod>
+    {%- for language, other in file.alternates.items() %}
+        <xhtml:link rel="alternate" hreflang="{{ language }}" href="{{ address(other) }}"/>
+    {%- endfor %}
+        <xhtml:link rel="alternate" hreflang="x-default" href="{{ address(file.alternates["en"]) }}"/>
+    </url>
+{%- endfor %}
+{%- endfor %}
+</urlset>
