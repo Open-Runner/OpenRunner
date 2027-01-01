@@ -8,6 +8,8 @@ on:
 
 permissions:
   contents: write
+  # The result of the tests.
+  actions: read
 
 env:
   CARGO: cargo
@@ -16,6 +18,32 @@ env:
   PUBLIC_KEY: RWT+F3tg1ymau20Fp1+X/qYlFg3t2Cxma9m5NAbiRDahte+riGekwKIy
 
 jobs:
+  # The push of the version starts CI for the same commit. Nothing is signed or
+  # published before its tests passed.
+  tests:
+    name: Wait for the tests of this commit
+    runs-on: ubuntu-24.04
+    timeout-minutes: 150
+    steps:
+      - name: Wait for a successful CI run
+        if: github.ref_type == 'tag'
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          state=''
+          while [ "${state%% *}" != completed ]; do
+            sleep 20
+            # A failed question is asked again until the job times out.
+            state=$(gh run list -R "$GITHUB_REPOSITORY" --workflow ci.yml --event push \
+              --commit "$GITHUB_SHA" --limit 1 --json status,conclusion \
+              --jq '.[] | .status + " " + .conclusion') || state=''
+            echo "CI: ${state:-no answer yet}"
+          done
+          if [ "$state" != 'completed success' ]; then
+            echo "::error::CI did not pass for this commit. Run its failed jobs again, then the ones of this release."
+            exit 1
+          fi
+
   build:
     name: Build (${{ matrix.asset }})
     runs-on: ubuntu-24.04
@@ -159,7 +187,7 @@ jobs:
 
   release:
     name: Sign and publish release
-    needs: [build, build-macos, build-windows]
+    needs: [tests, build, build-macos, build-windows]
     runs-on: ubuntu-24.04
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
