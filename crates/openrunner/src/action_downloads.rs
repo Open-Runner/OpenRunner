@@ -11,7 +11,7 @@ use openrunner_protocol::guid::new_guid;
 use openrunner_protocol::launch::{ActionDownloadInfo, DownloadAuth, download_tarball};
 use openrunner_worker::archive::{ArchiveError, DEFAULT_MAX_EXTRACT_BYTES, extract_tar_gz};
 use openrunner_worker::blocking::off_thread;
-use openrunner_worker::cache::ActionCacheKey;
+use openrunner_worker::cache::{ActionCacheKey, sync_tree};
 use openrunner_worker::unzip::{extract_zip, single_directory};
 use reqwest::Client;
 
@@ -119,10 +119,13 @@ impl ActionSource<'_> {
         // The files go with the work, so they are removed after it also when
         // nobody waits for it any more.
         let archive = staging.archive.clone();
-        let (_staging, action) =
-            off_thread(move || staging.unpack(IS_ZIP).map(|action| (staging, action)))
-                .await
-                .map_err(|error| unpack_error(&error, &archive, info))?;
+        let (_staging, action) = off_thread(move || {
+            let action = staging.unpack(IS_ZIP)?;
+            sync_tree(&action)?;
+            Ok((staging, action))
+        })
+        .await
+        .map_err(|error| unpack_error(&error, &archive, info))?;
         let stored = self.settings.cache.store_extracted(key, &action);
         stored.map_err(|error| error.to_string())
     }

@@ -12,7 +12,7 @@ use openrunner_protocol::launch::{ActionDownloadInfo, ActionReference};
 use openrunner_worker::archive::{ArchiveError, DEFAULT_MAX_EXTRACT_BYTES, extract_tar_gz};
 use openrunner_worker::artifact_gate;
 use openrunner_worker::blocking::off_thread;
-use openrunner_worker::cache::{ActionCacheKey, CacheLease, KnownArchive};
+use openrunner_worker::cache::{ActionCacheKey, CacheLease, KnownArchive, sync_tree};
 use reqwest::Url;
 
 use crate::action_downloads::{ActionSource, MAX_ACTION_ARCHIVE_BYTES, Staging};
@@ -289,6 +289,7 @@ async fn store(
         // Only these jobs use the entry, so the actions of others stay as
         // they are.
         artifact_gate::open(unpacked)?;
+        sync_tree(unpacked)?;
         Ok::<_, ArchiveError>((staging, comment))
     });
     let (staging, comment) = unpacked.await.map_err(|error| error.to_string())?;

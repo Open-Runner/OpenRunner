@@ -631,6 +631,48 @@ fn nanoseconds(time: SystemTime) -> u128 {
         .as_nanos()
 }
 
+/// Waits until everything under `dir` is on the disk. An entry of the cache
+/// counts as complete by its marker alone, so its files must come first.
+///
+/// # Errors
+///
+/// A file could not be read or written.
+#[cfg(target_os = "linux")]
+pub fn sync_tree(dir: &Path) -> io::Result<()> {
+    Ok(rustix::fs::syncfs(File::open(dir)?)?)
+}
+
+/// Gives everything under `dir` to the disk. An entry of the cache counts as
+/// complete by its marker alone, so its files must come first.
+///
+/// # Errors
+///
+/// A file could not be read or written.
+#[cfg(not(target_os = "linux"))]
+pub fn sync_tree(dir: &Path) -> io::Result<()> {
+    for entry in fs::read_dir(dir)? {
+        let entry = entry?;
+        let kind = entry.file_type()?;
+        if kind.is_dir() {
+            sync_tree(&entry.path())?;
+        } else if kind.is_file() {
+            sync_file(&entry.path())?;
+        }
+    }
+    Ok(())
+}
+
+/// The sync of the marker also empties the cache of the drive.
+#[cfg(all(unix, not(target_os = "linux")))]
+fn sync_file(path: &Path) -> io::Result<()> {
+    Ok(rustix::fs::fsync(File::open(path)?)?)
+}
+
+#[cfg(windows)]
+fn sync_file(path: &Path) -> io::Result<()> {
+    File::options().write(true).open(path)?.sync_all()
+}
+
 fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {
     let Some(parent) = path.parent() else {
         return Err(io::Error::new(

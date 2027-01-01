@@ -238,6 +238,17 @@ async fn a_path_of_a_job_writes_nothing_outside_the_tool_cache() {
     assert!(!tools.join("none").exists());
 }
 
+#[test]
+fn a_tree_with_links_and_empty_directories_goes_to_the_disk() {
+    let dir = tempdir().unwrap();
+    write_sample_action(&dir.path().join("a/b"), b"x");
+    fs::create_dir(dir.path().join("empty")).unwrap();
+    #[cfg(unix)]
+    std::os::unix::fs::symlink("missing", dir.path().join("link")).unwrap();
+    sync_tree(dir.path()).unwrap();
+    sync_tree(&dir.path().join("none")).unwrap_err();
+}
+
 fn write_tool_entry(entry: &Path, last_used: &[u8]) {
     write_sample_action(entry, &[b't'; 80]);
     if let Err(err) = fs::write(marker_path(entry, ".last_used"), last_used) {
