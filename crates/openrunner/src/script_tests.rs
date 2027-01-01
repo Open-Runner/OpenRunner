@@ -1682,6 +1682,27 @@ async fn run_on_machine(
     (ran, sink.lines)
 }
 
+/// A step that runs as root can leave a file here that only root can read. The
+/// next steps then miss the directories of this one.
+#[cfg(unix)]
+#[tokio::test]
+async fn a_path_file_that_cannot_be_read_fails_the_step() {
+    for (end, is_failed) in [("mkdir \"$GITHUB_PATH\"", true), ("true", false)] {
+        let fixture = fixture();
+        let script = format!("rm \"$GITHUB_PATH\"\n{end}");
+        let inputs = [("script", script.as_str()), ("shell", "sh")];
+        let (ran, lines) = run_on_machine(&fixture, &inputs, None, &[]).await;
+        assert_eq!(ran.outcome, Outcome::Succeeded, "{lines:?}");
+        assert_eq!(ran.command_failed, is_failed, "{lines:?}");
+        let told = "##[error]Unable to process file command 'path' successfully.";
+        assert_eq!(
+            lines.iter().any(|line| line == told),
+            is_failed,
+            "{lines:?}"
+        );
+    }
+}
+
 /// A directory with a program `name` that runs `sh` after it wrote `line`.
 #[cfg(unix)]
 fn shell_directory(fixture: &Fixture, directory: &str, name: &str, line: &str) -> PathBuf {

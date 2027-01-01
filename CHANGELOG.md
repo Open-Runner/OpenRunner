@@ -58,6 +58,7 @@
 - A login with SSO after the end of a session opens a new tab, so the page keeps what you typed.
 - An action whose `image` holds letters outside ASCII no longer ends the runner.
 - The image of a Docker action is pulled up to three times, and the image of a downloaded action is built up to three times, as with the official runner.
+- A step fails when its `GITHUB_PATH` file cannot be read. Before, the directories were lost without a word.
 
 ## [2.0.0] - 2027-01-01
 

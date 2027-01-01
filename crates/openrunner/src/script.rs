@@ -1343,7 +1343,9 @@ impl FileRunner<'_, '_> {
         step_name: &str,
         command_failed: &mut bool,
     ) {
-        self.process_path_file();
+        if let Err(err) = self.process_path_file() {
+            report_file_error(self.log, "path", &err, command_failed);
+        }
         if let Err(err) = self.process_env_file() {
             report_file_error(self.log, "env", &err, command_failed);
         }
@@ -1356,16 +1358,19 @@ impl FileRunner<'_, '_> {
         }
     }
 
-    fn process_path_file(&mut self) {
+    fn process_path_file(&mut self) -> Result<(), String> {
         let Ok(path) = github_text(self.contexts, "path") else {
-            return;
+            return Ok(());
         };
-        let Ok(contents) = fs::read(&path) else {
-            return;
+        let contents = match fs::read(&path) {
+            Ok(contents) => contents,
+            Err(error) if error.kind() == std::io::ErrorKind::NotFound => return Ok(()),
+            Err(error) => return Err(error.to_string()),
         };
         for entry in parse_path_file(&file_text(&contents)) {
             append_prepend_path(&mut self.job.prepend_path, &entry);
         }
+        Ok(())
     }
 
     fn process_env_file(&mut self) -> Result<(), String> {
