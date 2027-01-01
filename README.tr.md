@@ -12,7 +12,7 @@ Filmi yüksek kalitede ve sesli izlemek için görüntüye tıklayın.
 
 - **Bütün kayıtlar için tek servis**: Yeni bir repository, organization veya enterprise eklemek için ikinci bir kurulum ya da yeniden başlatma gerekmez.
 - **Host ve container job'ları**: Düz job'lar doğrudan makinede çalışır ve Docker istemez. `container:`, `services:` veya Docker action kullanan job'lar Docker'da çalışır. İsterseniz sunucu veya kayıt için [tek bir mod seçebilirsiniz](docs/execution-modes.tr.md).
-- **GitHub App ile kayıt**: [Sunucuyu bir kez bağlarsınız](docs/github-app.tr.md), ardından repository'leri GitHub'da seçersiniz.
+- **GitHub App ile kayıt**: [Sunucuyu](docs/github-app.tr.md) hesabınıza ve organization'larınıza bağlarsınız, ardından repository'leri GitHub'da seçersiniz.
 - **Birden fazla sunucu, tek sayfa**: Linux, Windows ve macOS sunucularınızı [birinin web arayüzünden yönetirsiniz](docs/multiple-servers.tr.md).
 - **Gitea ve Forgejo Actions**: GitHub'daki job'ların yanında [bir Gitea veya Forgejo sunucusunun job'larını da çalıştırırsınız](docs/gitea.tr.md).
 - **Web arayüzü ve MCP sunucusu**: Tarayıcıdan veya bir yapay zekâ istemcisinden [job'ları izler, log'ları okur ve ayarları değiştirirsiniz](docs/web-interface.tr.md). İkisi de varsayılan olarak kapalıdır.
@@ -112,7 +112,7 @@ Test repository'sindeki 13 workflow iki runner'da da aynı sonuçları, çıktı
 | [Yapılandırma](docs/configuration.tr.md)                                | `config.toml`, ortam değişkenleri, sınırlar ve proxy            |
 | [CLI Referansı](docs/cli.tr.md)                                         | Bütün komutlar ve seçenekler                                    |
 | [GitHub App ile Kayıt](docs/github-app.tr.md)                           | Sunucuda token yazmadan, GitHub'da seçilen repository'ler       |
-| [Birden Fazla Sunucu](docs/multiple-servers.tr.md)                      | Bütün sunucular tek web arayüzünde, hepsi için tek GitHub App   |
+| [Birden Fazla Sunucu](docs/multiple-servers.tr.md)                      | Bütün sunucular tek web arayüzünde, hepsinde aynı repolar       |
 | [Gitea ve Forgejo Actions](docs/gitea.tr.md)                            | Gitea ve Forgejo kayıtları, label'lar ve sertifikalar           |
 | [Web Arayüzü ve MCP](docs/web-interface.tr.md)                          | Tarayıcıdan veya yapay zekâ istemcisinden yönetim               |
 | [Çalışma Modları](docs/execution-modes.tr.md)                           | Job'ın çalıştığı yer: makine veya Docker                        |

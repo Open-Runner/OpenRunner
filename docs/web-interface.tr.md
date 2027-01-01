@@ -114,13 +114,14 @@ web_url = "https://runner.example.com"
 
 Arayüzün dili tarayıcınıza, teması sisteminize göre seçilir. İkisini de her sayfanın üstündeki iki düğmeyle değiştirebilirsiniz. Düğmelerin yanındaki arama alanı kayıtları, repoları ve ayarları bulur. `/` tuşu sizi bu alana götürür.
 
-| Sayfa        | Yapabilecekleriniz                                                                                                                                                                                                                                                                                                                                        |
-|--------------|-----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **Şu an**    | Çalışan her işi adımlarından oluşan bir hat olarak ve log'unun son satırlarıyla görürsünüz. Hata veren işler ilk hatalarıyla birlikte, son biten işler de yanlarında listelenir                                                                                                                                                                           |
-| **İşler**    | İşleri duruma, repoya ve kayda göre filtrelersiniz. Bir işin adımlarını, log'larını ve özetlerini açar, çalışan adımı canlı izler veya işi iptal edersiniz                                                                                                                                                                                                |
-| **Kayıtlar** | Kayıtlarda arama yapar veya yalnızca sorunlu olanları gösterirsiniz. Bir kaydı açınca işlerini görür, kendi ayarlarını değiştirir veya kaydı silersiniz. GitHub'da veya `https` kullanan bir [Gitea veya Forgejo sunucusunda](gitea.tr.md) repository, organization veya enterprise eklersiniz; sunucuyu bir [GitHub App](github-app.tr.md)'e bağlarsınız |
-| **Ayarlar**  | `config.toml` dosyasındaki, bütün sunucuda geçerli ayarları değiştirirsiniz. Sayfa, yeniden başlatmayı veya sonraki komutu bekleyen ayarları belirtir ve bir environment variable'ın belirlediği ayarları kilitler                                                                                                                                        |
-| **Sistem**   | Sürümü ve makineyi görür, yeni sürümü yükler veya servisi yeniden başlatırsınız                                                                                                                                                                                                                                                                           |
+| Sayfa        | Yapabilecekleriniz                                                                                                                                                                                                                                                                             |
+|--------------|------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Şu an**    | Çalışan her işi adımlarından oluşan bir hat olarak ve log'unun son satırlarıyla görürsünüz. Hata veren işler ilk hatalarıyla birlikte, son biten işler de yanlarında listelenir                                                                                                                |
+| **İşler**    | İşleri duruma, repoya ve kayda göre filtrelersiniz. Bir işin adımlarını, log'larını ve özetlerini açar, çalışan adımı canlı izler veya işi iptal edersiniz                                                                                                                                     |
+| **Kayıtlar** | Kayıtlarda arama yapar veya yalnızca sorunlu olanları gösterirsiniz. Bir kaydı açınca işlerini görür, kendi ayarlarını değiştirir veya kaydı silersiniz. GitHub'da veya `https` kullanan bir [Gitea veya Forgejo sunucusunda](gitea.tr.md) repository, organization veya enterprise eklersiniz |
+| **Hesaplar** | Sunucuyu [GitHub hesabınıza](github-app.tr.md) veya bir organization'a bağlar, repolarını seçer ve hesabı çıkarırsınız                                                                                                                                                                         |
+| **Ayarlar**  | `config.toml` dosyasındaki, bütün sunucuda geçerli ayarları değiştirirsiniz. Sayfa, yeniden başlatmayı veya sonraki komutu bekleyen ayarları belirtir ve bir environment variable'ın belirlediği ayarları kilitler                                                                             |
+| **Sistem**   | Sürümü ve makineyi görür, yeni sürümü yükler veya servisi yeniden başlatırsınız                                                                                                                                                                                                                |
 
 - **Birden fazla sunucu**: Bu sunucuya [başka sunucular](multiple-servers.tr.md) bağlıysa sayfalar hepsinin işlerini ve kayıtlarını sunucu adıyla gösterir. **Sistem** sayfasının yerini **Sunucular** sayfası alır.
 - **Oturum**: Oturum, son kullanımdan 7 gün sonra kapanır. Servis yeniden başlayınca da kapanır.
@@ -196,26 +197,27 @@ JSON ile ayarlanan istemciler genellikle şu biçimi kullanır:
 
 ### Tool'lar
 
-| Tool                  | Değişiklik yapar mı? | Ne yapar?                                                                                    |
-|-----------------------|----------------------|----------------------------------------------------------------------------------------------|
-| `get_status`          | Hayır                | Sürümü, varsa yeni sürümü, kayıtları ve yeni iş alınmıyorsa nedenini gösterir                |
-| `list_servers`        | Hayır                | Bu sunucuya bağlı [diğer sunucuları](multiple-servers.tr.md) gösterir                        |
-| `list_jobs`           | Hayır                | Geçmişteki işleri listeler, bir sayfada 25 iş vardır. Duruma, repoya ve kayda göre filtreler |
-| `get_job`             | Hayır                | Bir işi, adımlarını ve hatalarını gösterir                                                   |
-| `get_step_log`        | Hayır                | Bir adımın log'unu en çok 32 KiB'lık parçalarla okur                                         |
-| `get_step_summary`    | Hayır                | Bir adımın özetini en çok 32 KiB'lık parçalarla okur                                         |
-| `cancel_job`          | Evet                 | Çalışan bir işi iptal eder                                                                   |
-| `get_settings`        | Hayır                | Ayarları ve her değişikliğin ne zaman uygulandığını gösterir                                 |
-| `change_settings`     | Evet                 | `config.toml` ayarlarını değiştirir                                                          |
-| `add_registration`    | Evet                 | Repository, organization veya enterprise ekler                                               |
-| `connect_github_app`  | Evet                 | Servisi kendisine ait bir [GitHub App](github-app.tr.md)'e bağlayan sayfanın adresini verir  |
-| `read_github_app`     | Evet                 | GitHub App için seçilen repoları hemen okur                                                  |
-| `remove_registration` | Evet                 | Kaydı ve `config.toml` içindeki kendi ayarlarını siler                                       |
-| `install_update`      | Evet                 | `get_status` tool'unun gösterdiği yeni sürümü yükler                                         |
-| `get_operation`       | Hayır                | Son kayıt ekleme, kayıt silme veya sürüm yükleme işleminin sonucunu gösterir                 |
-| `restart_service`     | Evet                 | Çalışan işler bitince servisi yeniden başlatır                                               |
+| Tool                    | Değişiklik yapar mı? | Ne yapar?                                                                                         |
+|-------------------------|----------------------|---------------------------------------------------------------------------------------------------|
+| `get_status`            | Hayır                | Sürümü, varsa yeni sürümü, kayıtları ve yeni iş alınmıyorsa nedenini gösterir                     |
+| `list_servers`          | Hayır                | Bu sunucuya bağlı [diğer sunucuları](multiple-servers.tr.md) gösterir                             |
+| `list_jobs`             | Hayır                | Geçmişteki işleri listeler, bir sayfada 25 iş vardır. Duruma, repoya ve kayda göre filtreler      |
+| `get_job`               | Hayır                | Bir işi, adımlarını ve hatalarını gösterir                                                        |
+| `get_step_log`          | Hayır                | Bir adımın log'unu en çok 32 KiB'lık parçalarla okur                                              |
+| `get_step_summary`      | Hayır                | Bir adımın özetini en çok 32 KiB'lık parçalarla okur                                              |
+| `cancel_job`            | Evet                 | Çalışan bir işi iptal eder                                                                        |
+| `get_settings`          | Hayır                | Ayarları ve her değişikliğin ne zaman uygulandığını gösterir                                      |
+| `change_settings`       | Evet                 | `config.toml` ayarlarını değiştirir                                                               |
+| `add_registration`      | Evet                 | Repository, organization veya enterprise ekler                                                    |
+| `connect_github_app`    | Evet                 | Servisi bir GitHub hesabına ve oradaki [App](github-app.tr.md)'e bağlayan sayfanın adresini verir |
+| `read_github_app`       | Evet                 | GitHub'da seçilen repoları hemen okur                                                             |
+| `remove_github_account` | Evet                 | Bir GitHub hesabının bağlantısını bitirir ve servisin onun için eklediği kayıtları kapatır        |
+| `remove_registration`   | Evet                 | Kaydı ve `config.toml` içindeki kendi ayarlarını siler                                            |
+| `install_update`        | Evet                 | `get_status` tool'unun gösterdiği yeni sürümü yükler                                              |
+| `get_operation`         | Hayır                | Son kayıt ekleme, kayıt silme veya sürüm yükleme işleminin sonucunu gösterir                      |
+| `restart_service`       | Evet                 | Çalışan işler bitince servisi yeniden başlatır                                                    |
 
-Tool'lar `server` alanında başka bir sunucunun adını alır. `list_servers` ve GitHub App'in iki tool'u bu alanı almaz. Alan verilmezse tool bu sunucuda çalışır.
+Tool'lar `server` alanında başka bir sunucunun adını alır. `list_servers` ve GitHub hesaplarının üç tool'u bu alanı almaz. Alan verilmezse tool bu sunucuda çalışır.
 
 ### Yapay Zekâ İstemcisine Erişim Vermeden Önce
 

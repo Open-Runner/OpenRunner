@@ -3,7 +3,7 @@
 Birden fazla OpenRunner sunucusunu tek web arayüzünden yönetebilirsiniz. Sunucularınızdan biri merkez olur. Diğerleri, örneğin ikinci bir Linux sunucu, bir Windows bilgisayar ve bir Mac, bu merkeze bağlanır. Merkez eskisi gibi iş çalıştırmaya devam eder.
 
 - Bütün sunucuların çalışan ve biten işlerini, kayıtlarını ve ayarlarını tek yerde görürsünüz.
-- Tek bir [GitHub App](github-app.tr.md) bağlar ve repoları bir kez seçersiniz. Her sunucu bu repolar için kayıt alır.
+- [GitHub hesaplarınızı](github-app.tr.md) tek bir sunucuya bağlar ve repoları bir kez seçersiniz. Her sunucu bu repolar için kayıt alır.
 - Her sunucu GitHub ile kendisi konuşur. Merkez kapalıyken diğer sunucuların işleri ve kayıtları sürer. Yalnızca ortak sayfa ve repo seçimindeki değişiklikler bekler.
 
 ## Gerekenler
@@ -53,7 +53,7 @@ location = /api/member/link {
 
 ## Bir Sunucunun Alacağı Repolar
 
-Yeni sunucu, GitHub App için seçtiğiniz bütün repoları alır. Bunu sunucunun **Sunucular** altındaki sayfasından değiştirebilirsiniz:
+Yeni sunucu, GitHub'da seçtiğiniz bütün repoları alır. Bunu sunucunun **Sunucular** altındaki sayfasından değiştirebilirsiniz:
 
 | Seçim                                 | Sunucunun aldığı                                       |
 |---------------------------------------|--------------------------------------------------------|
@@ -63,7 +63,9 @@ Yeni sunucu, GitHub App için seçtiğiniz bütün repoları alır. Bunu sunucun
 
 Kayıtların adı `<sunucu>-<repo>` biçimindedir. Bir sunucuda kendi eklediğiniz kayıtlar olduğu gibi kalır ve o repolar orada ikinci bir kayıt almaz.
 
-Diğer sunucunun kendi GitHub App'i varsa, sunucu merkeze bağlı olduğu sürece okunmaz. App silinmez ve kayıtları çalışmaya devam eder.
+Diğer sunucunun kendi GitHub hesapları varsa, sunucu merkeze bağlı olduğu sürece bunlar okunmaz. Hesaplar bağlı kalır ve kayıtları çalışmaya devam eder.
+
+Merkez, hesaplarından birini okuyamazsa hiçbir sunucuya yeni liste gitmez. Hesap yeniden okunana veya siz onu çıkarana kadar sunucularda hiçbir şey değişmez. Bir sunucu, merkezi için 10.000 kayıt tutabilir. Eski bir sürüm 1.000 kayıt tutabilir: daha fazlası için ona bir kural verin veya onu güncelleyin.
 
 ## Label'lar: İşi Hangi Sunucu Çalıştırır
 
@@ -96,7 +98,7 @@ MCP tool'ları `server` alanında bir sunucu adı alır. `list_servers` tool'u a
 
 ## Güvenlik
 
-- **Anahtarlar**: GitHub App'in private key'i merkezde kalır. Sunucu her yeni kayıt için merkezden bir registration token ister. Merkez bu token'ı yalnızca o sunucunun kuralına uyan repolar için verir. Her kaydın anahtarı kendi sunucusunda kalır.
+- **Anahtarlar**: GitHub App'lerin private key'leri merkezde kalır. Sunucu her yeni kayıt için merkezden bir registration token ister. Merkez bu token'ı yalnızca o sunucunun kuralına uyan repolar için verir. Her kaydın anahtarı kendi sunucusunda kalır.
 - **Sunucunun kimliği**: Sunucu merkeze `<data_dir>/center.json` dosyasıyla bağlanır. Merkez, `<data_dir>/servers.json` dosyasında bu kimliğin yalnızca hash'ini saklar. `host` modunda çalışan bir iş, servisin dosyalarını okuyabilir. Bu dosyayla, sunucunun alabildiği repolara kendi runner'ını ekleyebilir. İşlerine artık güvenmediğiniz sunucuyu merkezden çıkarın. Kimliği hemen geçersiz olur.
 - **Sunucudan gelen cevaplar**: Merkez bunları yabancı bir metin olarak ele alır. Bir sunucu merkezde hiçbir işlem başlatamaz.
 

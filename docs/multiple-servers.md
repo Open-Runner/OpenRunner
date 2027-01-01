@@ -3,7 +3,7 @@
 You can manage several OpenRunner servers from one web interface. One of your servers becomes the center. The others, for example a second Linux server, a Windows computer and a Mac, belong to it. The center runs jobs like before.
 
 - You see the running and the ended jobs, the registrations and the settings of all servers in one place.
-- You connect one [GitHub App](github-app.md) and choose the repositories once. Every server gets a registration for them.
+- You connect your [GitHub accounts](github-app.md) with one server and choose the repositories once. Every server gets a registration for them.
 - Each server talks to GitHub itself. While the center is off, the jobs and the registrations of the other servers go on. Only the common page and changes in the choice of repositories wait.
 
 ## What You Need
@@ -53,7 +53,7 @@ An AI client on the [MCP server](web-interface.md#turning-on-the-mcp-server) can
 
 ## Which Repositories a Server Takes
 
-A new server takes every repository that you chose for the GitHub App. Its page under **Servers** has a list to change that:
+A new server takes every repository that you chose on GitHub. Its page under **Servers** has a list to change that:
 
 | Choice                              | What the server gets                                          |
 |-------------------------------------|---------------------------------------------------------------|
@@ -63,7 +63,9 @@ A new server takes every repository that you chose for the GitHub App. Its page 
 
 The registrations have the name `<server>-<repository>`. Registrations that you added yourself on a server stay as they are, and their repositories get no second one there.
 
-A GitHub App of the other server itself is not read while the server belongs to a center. It is not deleted, and its registrations keep running.
+The GitHub accounts of the other server itself are not read while the server belongs to a center. They stay connected, and their registrations keep running.
+
+When the center cannot read one of its accounts, no server gets a new list, and nothing changes on the servers until the account can be read again or you remove it. A server can keep 10,000 registrations for its center. An older version can keep 1,000: with more, give it a rule or update it.
 
 ## Labels: Which Server Runs a Job
 
@@ -96,7 +98,7 @@ The MCP tools take the name of a server in the argument `server`. The tool `list
 
 ## Security
 
-- **Keys**: The private key of the GitHub App stays at the center. A server asks the center for a registration token for each new registration, and the center gives one only for a repository that the rule of that server allows. The key of each registration stays on its own server.
+- **Keys**: The private keys of the GitHub Apps stay at the center. A server asks the center for a registration token for each new registration, and the center gives one only for a repository that the rule of that server allows. The key of each registration stays on its own server.
 - **The identity of a server**: `<data_dir>/center.json` lets the server connect to the center. The center keeps only a hash of it in `<data_dir>/servers.json`. In `host` mode a job can read the files of the service. With this file it could add a runner of its own to the repositories that the server may have. Remove a server whose jobs you do not trust any more; its identity ends at once.
 - **Answers of a server**: The center treats them as text of a stranger. A server cannot start anything at the center.
 

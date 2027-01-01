@@ -33,7 +33,7 @@ One `openrunner` process serves multiple repository, organization, and enterpris
 | [CLI Reference](cli.md)                                           | Commands, flags, compatibility options, and `ACTIONS_RUNNER_INPUT_*` variables                                        |
 | [Configuration](configuration.md)                                 | `config.toml`, `OPENRUNNER_*` environment overrides, limits, proxies, and HTTP tuning                                 |
 | [Registrations Through a GitHub App](github-app.md)               | Connecting a server once and choosing its repositories on GitHub, without a token on the server                       |
-| [Several Servers with One Center](multiple-servers.md)            | All servers in one web interface, with one GitHub App for all of them                                                 |
+| [Several Servers with One Center](multiple-servers.md)            | All servers in one web interface, with the same repositories for all of them                                          |
 | [Gitea and Forgejo Actions](gitea.md)                             | Registrations on Gitea and Forgejo, labels, certificates, and what differs from GitHub                                |
 | [Web Interface and MCP](web-interface.md)                         | Turning both on, SSH tunnel and reverse proxy, the pages, MCP tools, and what to know before you connect an AI client |
 | [Execution Modes](execution-modes.md)                             | How `auto`, `host`, and `container` modes select host runtimes and Docker containers                                  |

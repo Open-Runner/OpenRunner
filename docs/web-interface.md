@@ -114,13 +114,14 @@ web_url = "https://runner.example.com"
 
 The language follows your browser and the theme follows your system. Two buttons at the top of each page change them. The search field beside them finds registrations, repositories and settings; the key `/` leads to it.
 
-| Page              | What you do there                                                                                                                                                                                                                                                                                            |
-|-------------------|--------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
-| **Now**           | See each running job as a line of its steps, with the end of its log; see what went wrong with its first error, and the jobs that ended last                                                                                                                                                                 |
-| **Jobs**          | Filter the jobs by state, repository and registration; open a job to see its steps, logs and summaries, follow a running step live, or cancel the job                                                                                                                                                        |
-| **Registrations** | Search the registrations or show only the ones with a problem; open one to see its jobs, change its own settings or remove it; add a repository, an organization, or an enterprise on GitHub or on a [Gitea or Forgejo server](gitea.md) with `https`; connect the server with a [GitHub App](github-app.md) |
-| **Settings**      | Change the settings of `config.toml` that hold for the whole server; the page names the settings that wait for a restart or for the next command, and locks the ones that an environment variable sets                                                                                                       |
-| **System**        | See the version and the machine, install a new version, or restart the service                                                                                                                                                                                                                               |
+| Page              | What you do there                                                                                                                                                                                                                                     |
+|-------------------|-------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------|
+| **Now**           | See each running job as a line of its steps, with the end of its log; see what went wrong with its first error, and the jobs that ended last                                                                                                          |
+| **Jobs**          | Filter the jobs by state, repository and registration; open a job to see its steps, logs and summaries, follow a running step live, or cancel the job                                                                                                 |
+| **Registrations** | Search the registrations or show only the ones with a problem; open one to see its jobs, change its own settings or remove it; add a repository, an organization, or an enterprise on GitHub or on a [Gitea or Forgejo server](gitea.md) with `https` |
+| **Accounts**      | Connect the server with your [GitHub account](github-app.md) or an organization, choose its repositories, and remove an account                                                                                                                       |
+| **Settings**      | Change the settings of `config.toml` that hold for the whole server; the page names the settings that wait for a restart or for the next command, and locks the ones that an environment variable sets                                                |
+| **System**        | See the version and the machine, install a new version, or restart the service                                                                                                                                                                        |
 
 - **Several servers**: When [other servers](multiple-servers.md) belong to this one, the pages show the jobs and registrations of all of them with the name of the server, and **Servers** takes the place of **System**.
 - **Sessions**: A session ends 7 days after its last use. A restart of the service also ends it.
@@ -196,26 +197,27 @@ Clients with a JSON configuration often take this form:
 
 ### Tools
 
-| Tool                  | Changes something | What it does                                                                                        |
-|-----------------------|-------------------|-----------------------------------------------------------------------------------------------------|
-| `get_status`          | No                | Shows the version, a newer version, each registration, and why no new job is taken                  |
-| `list_servers`        | No                | Shows the [other servers](multiple-servers.md) that belong to this one                              |
-| `list_jobs`           | No                | Lists the jobs in the history, 25 on a page, all or by state, repository and registration           |
-| `get_job`             | No                | Shows a job with its steps and errors                                                               |
-| `get_step_log`        | No                | Reads the log of a step in parts of at most 32 KiB                                                  |
-| `get_step_summary`    | No                | Reads the summary of a step in parts of at most 32 KiB                                              |
-| `cancel_job`          | Yes               | Cancels a running job                                                                               |
-| `get_settings`        | No                | Shows the settings and when a change of each one is used                                            |
-| `change_settings`     | Yes               | Changes settings in `config.toml`                                                                   |
-| `add_registration`    | Yes               | Adds a repository, an organization, or an enterprise                                                |
-| `connect_github_app`  | Yes               | Gives the address of a page that connects the service with a [GitHub App](github-app.md) of its own |
-| `read_github_app`     | Yes               | Reads at once which repositories the owner chose for the GitHub App                                 |
-| `remove_registration` | Yes               | Removes a registration and its own values in `config.toml`                                          |
-| `install_update`      | Yes               | Installs the newer version that `get_status` shows                                                  |
-| `get_operation`       | No                | Shows the result of the last added or removed registration or installed version                     |
-| `restart_service`     | Yes               | Restarts the service after its running jobs                                                         |
+| Tool                    | Changes something | What it does                                                                                             |
+|-------------------------|-------------------|----------------------------------------------------------------------------------------------------------|
+| `get_status`            | No                | Shows the version, a newer version, each registration, and why no new job is taken                       |
+| `list_servers`          | No                | Shows the [other servers](multiple-servers.md) that belong to this one                                   |
+| `list_jobs`             | No                | Lists the jobs in the history, 25 on a page, all or by state, repository and registration                |
+| `get_job`               | No                | Shows a job with its steps and errors                                                                    |
+| `get_step_log`          | No                | Reads the log of a step in parts of at most 32 KiB                                                       |
+| `get_step_summary`      | No                | Reads the summary of a step in parts of at most 32 KiB                                                   |
+| `cancel_job`            | Yes               | Cancels a running job                                                                                    |
+| `get_settings`          | No                | Shows the settings and when a change of each one is used                                                 |
+| `change_settings`       | Yes               | Changes settings in `config.toml`                                                                        |
+| `add_registration`      | Yes               | Adds a repository, an organization, or an enterprise                                                     |
+| `connect_github_app`    | Yes               | Gives the address of a page that connects the service with a GitHub account and its [App](github-app.md) |
+| `read_github_app`       | Yes               | Reads at once which repositories the owners chose on GitHub                                              |
+| `remove_github_account` | Yes               | Ends the connection with a GitHub account and closes the registrations that the service added for it     |
+| `remove_registration`   | Yes               | Removes a registration and its own values in `config.toml`                                               |
+| `install_update`        | Yes               | Installs the newer version that `get_status` shows                                                       |
+| `get_operation`         | No                | Shows the result of the last added or removed registration or installed version                          |
+| `restart_service`       | Yes               | Restarts the service after its running jobs                                                              |
 
-The tools take the name of another server in the argument `server`, except `list_servers` and the two tools of the GitHub App. Without it they work on this server.
+The tools take the name of another server in the argument `server`, except `list_servers` and the three tools of the GitHub accounts. Without it they work on this server.
 
 ### Before You Give an AI Client Access
 

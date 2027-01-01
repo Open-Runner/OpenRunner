@@ -226,19 +226,24 @@ The token goes to standard error and the line goes to standard output. The token
 
 ## `openrunner app connect`
 
-Connects this server with a GitHub App of its own in your GitHub account. The command has no options.
+Connects this server with a GitHub account, which gets a GitHub App for this server. Run it once for each account.
 
 ```sh
 sudo -u openrunner openrunner app connect
+sudo -u openrunner openrunner app connect --organization example-org
 ```
+
+| Option                  | Description                                                                |
+|-------------------------|----------------------------------------------------------------------------|
+| `--organization string` | The organization to connect. Without it, the command connects your account |
 
 The command prints an address of this server (`http://127.0.0.1:<port>/...`) and waits. Open the address in a browser on the server. From another computer, first open the SSH tunnel that the command prints (`ssh -L <port>:127.0.0.1:<port> SERVER`, with your SSH name for the server) and keep it open. Then open the same address in the browser of that computer.
 
-The page sends the request of the server to GitHub, and you confirm the App there. GitHub sends the browser back to the same address of the server, so the code of the App reaches no other site. The command then gets the App and its key from GitHub, keeps them in `<data_dir>/github-app.json` (mode `0600`), sends the browser on to the page where you choose the repositories of the App, prints the address of that page, and ends.
+The page sends the request of the server to GitHub, and you confirm the App there. GitHub sends the browser back to the same address of the server, so the code of the App reaches no other site. The command then gets the App and its key from GitHub, keeps them in `<data_dir>` (mode `0600`), sends the browser on to the page where you choose the repositories of the App, prints the address of that page, and ends.
 
-The address is good for one hour and for one use, and the command ends without an App after that hour. A server keeps one App, so the command refuses a server that has one. The exit code is `1` when the server got no App. GitHub registers the App before the command gets it: when the command fails after you confirmed, delete the new App on GitHub (Settings, Developer settings, GitHub Apps) before you start again.
+The address is good for one hour and for one use, and the command ends without an App after that hour. The command refuses an organization that is connected already, and a server that has 50 accounts. The exit code is `1` when the server got no App. GitHub registers the App before the command gets it: when the command fails after you confirmed, delete the new App on GitHub (Settings, Developer settings, GitHub Apps) before you start again.
 
-The Registrations page of the web interface connects the App with one button, without this command. [Registrations Through a GitHub App](github-app.md) tells what the server does with the App.
+The **Accounts** page of the web interface does the same without this command, and it removes an account too. [Registrations Through a GitHub App](github-app.md) tells what the server does with the App.
 
 ## `openrunner join`
 

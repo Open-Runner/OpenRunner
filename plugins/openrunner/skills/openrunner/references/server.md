@@ -44,13 +44,13 @@ echo "== settings"; own settings | hide
 echo "== resources"; nproc; free -m | sed -n 2p; df -h "$data" | tail -1
 echo "== docker"; as_user docker info --format "{{.ServerVersion}}" 2>&1
 echo "== root-owned shared dirs"; as_user find "$data" -maxdepth 3 -user root -not -path "*/versions/*" 2>/dev/null
-echo "== GitHub App"; as_user test -f "$data/github-app.json" && echo connected || echo "not connected"
+echo "== GitHub Apps"; as_user find "$data" -maxdepth 2 \( -name github-app.json -o -path "*/github-apps/*.json" ! -name "*-registrations.json" \) | wc -l
 '
 ```
 
 `list`, `status` and `settings` exist in version 1.3.0 and later (facts 35). On an older version, `list` fails and the call reads the addresses from the `.runner` files instead.
 
-Record from the output: the binary version, the unit `User` and hardening values, any `Environment=` keys that start with `OPENRUNNER_` (they override the file, see facts 8), the global `execution_mode` (missing means `auto`), `default_image` (when it is missing, facts 14 and 30 name the default of the version), `label` (missing means `openrunner`), `fork_pull_requests`, `fork_pull_requests_disabled`, `max_concurrent_jobs` and `min_free_disk` (facts 1), `cache_server`, `keep_workspace`, `metrics_listen`, every `[registrations.*]` table, the registration names with their addresses, which registrations `status` does not show as connected, CPU count, total and available memory, free disk, Docker version, root-owned shared directories (facts 21), and whether the server is connected with a GitHub App (facts 33).
+Record from the output: the binary version, the unit `User` and hardening values, any `Environment=` keys that start with `OPENRUNNER_` (they override the file, see facts 8), the global `execution_mode` (missing means `auto`), `default_image` (when it is missing, facts 14 and 30 name the default of the version), `label` (missing means `openrunner`), `fork_pull_requests`, `fork_pull_requests_disabled`, `max_concurrent_jobs` and `min_free_disk` (facts 1), `cache_server`, `keep_workspace`, `metrics_listen`, every `[registrations.*]` table, the registration names with their addresses, which registrations `status` does not show as connected, CPU count, total and available memory, free disk, Docker version, root-owned shared directories (facts 21), and with how many GitHub accounts the server is connected (facts 33).
 
 ## 3. Tool probes
 
