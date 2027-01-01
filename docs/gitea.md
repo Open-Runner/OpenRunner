@@ -80,7 +80,7 @@ When the server redirects a request to another address, OpenRunner does not foll
 
 ## Actions
 
-`uses: owner/repo@ref` downloads the action from the address that the server names. Unless the administrator changed it, this is `github.com` for Gitea and `data.forgejo.org` for Forgejo. A full address such as `uses: https://git.example.com/owner/repo@v1` works too.
+`uses: owner/repo@ref` downloads the action from the address that the server names. Unless the administrator changed it, this is `github.com` for Gitea and `data.forgejo.org` for Forgejo. A full address such as `uses: https://git.example.com/owner/repo@v1` works too. OpenRunner sends the token of the job only to the server of the job, so actions on another server must be public.
 
 OpenRunner needs no `git` for this. It uses the `git` of the machine only when the server offers no archive or when the address begins with `ssh://`. Actions that are written in Go need Go on the machine or in the image.
 

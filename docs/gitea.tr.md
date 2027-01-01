@@ -82,7 +82,7 @@ Sunucu bir isteği başka bir adrese yönlendirirse OpenRunner yönlendirmeyi iz
 
 ## Action'lar
 
-`uses: owner/repo@ref`, action'ı sunucunun bildirdiği adresten indirir. Yönetici değiştirmediyse bu adres Gitea'da `github.com`, Forgejo'da `data.forgejo.org` olur. `uses: https://git.example.com/owner/repo@v1` gibi tam adresler de çalışır.
+`uses: owner/repo@ref`, action'ı sunucunun bildirdiği adresten indirir. Yönetici değiştirmediyse bu adres Gitea'da `github.com`, Forgejo'da `data.forgejo.org` olur. `uses: https://git.example.com/owner/repo@v1` gibi tam adresler de çalışır. OpenRunner, job'ın token'ını yalnızca job'ın geldiği sunucuya gönderir. Bu yüzden başka bir sunucudaki action'lar herkese açık olmalıdır.
 
 OpenRunner bunun için `git` istemez. Makinedeki `git` programını yalnızca sunucu arşiv vermiyorsa veya adres `ssh://` ile başlıyorsa kullanır. Go ile yazılmış action'lar için makinede veya image'da Go bulunmalıdır.
 

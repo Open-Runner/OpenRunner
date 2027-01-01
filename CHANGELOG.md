@@ -9,6 +9,7 @@
 - A server that is connected to a center and does not read its answers can no longer fill the memory of the center.
 - A registration that the service adds for a GitHub App or a center while it stops or restarts is still closed when its repository is not chosen any more.
 - On Linux, a host job that runs out of memory no longer stops the service and the jobs of all other registrations. An installed service gets this with the new unit file: install the new package or run `deploy/install.sh` again, then run `systemctl restart openrunner` while no job runs.
+- The token of a Forgejo job is no longer sent to `data.forgejo.org`, or to another server that the administrator chose for the actions. Only the server of the job gets it.
 
 ## [2.0.0] - 2027-01-01
 

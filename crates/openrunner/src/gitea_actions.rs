@@ -24,7 +24,9 @@ use crate::script;
 /// The job variable with the address of the server of the actions whose
 /// reference names none.
 pub(crate) const DEFAULT_SERVER: &str = "system.gitea.default_actions_url";
-const GITHUB: &str = "https://github.com";
+/// The job variable with the address that the server of the job gives itself.
+/// The one of the registration can be another, for example inside a network.
+pub(crate) const REPORTED_SERVER: &str = "system.gitea.server_url";
 
 /// The servers of the actions of one job.
 pub(crate) struct GiteaActions {
@@ -32,7 +34,8 @@ pub(crate) struct GiteaActions {
     own: Url,
     default: Url,
     token: Option<Secret>,
-    /// The token is also for `default`.
+    /// `default` is the server of the job under the address that it gives
+    /// itself, so the token is also for it.
     is_default_own: bool,
 }
 
@@ -74,10 +77,12 @@ impl GiteaActions {
             Some(host) => address(&format!("https://{host}"))?,
             None => own.clone(),
         };
+        let reported = contexts::variable(body, REPORTED_SERVER);
+        let reported = reported.and_then(|url| Url::parse(url).ok());
         let token = contexts::variable(body, contexts::GITHUB_TOKEN);
         let token = token.filter(|token| !token.is_empty());
         Ok(Self {
-            is_default_own: !is_same_origin(&default, &address(GITHUB)?),
+            is_default_own: reported.is_some_and(|url| is_same_origin(&default, &url)),
             own,
             default,
             token: token.map(|token| Secret::new(token.to_owned())),

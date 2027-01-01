@@ -376,6 +376,7 @@ fn a_job_of_a_forgejo_server_has_the_names_of_that_server() {
         "forgejo_runtime_token": "fake-runtime-token",
         "forgejo_server_version": "17.0.5",
         "run_id": "8",
+        "server_url": "https://forgejo.example.com/",
         "sha": "0123",
     });
     let task = task("jobs: {a: {steps: []}}", context);
@@ -417,9 +418,14 @@ fn a_job_of_a_forgejo_server_has_the_names_of_that_server() {
     assert_eq!(of_others, None);
 
     let places = of_forgejo.variables.iter();
-    let place = places.clone().find(|(name, _)| name == DEFAULT_SERVER);
-    let expected = VariableValue::Plain("https://actions.example.com".to_owned());
-    assert_eq!(place.map(|(_, value)| value), Some(&expected));
+    for (name, address) in [
+        (DEFAULT_SERVER, "https://actions.example.com"),
+        (REPORTED_SERVER, "https://forgejo.example.com/"),
+    ] {
+        let place = places.clone().find(|(variable, _)| variable == name);
+        let expected = VariableValue::Plain(address.to_owned());
+        assert_eq!(place.map(|(_, value)| value), Some(&expected), "{name}");
+    }
     let runtime = &of_forgejo.endpoints[0].parameters[0].1;
     assert_eq!(runtime.expose(), "fake-runtime-token");
     assert!(!read(&of_forgejo, "toJSON(github)").contains("fake-runtime-token"));

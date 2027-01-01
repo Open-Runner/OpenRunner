@@ -62,12 +62,15 @@ pub(crate) fn archive(commit: Option<&str>, files: &[(&str, &str)]) -> Vec<u8> {
     builder.into_inner().unwrap().finish().unwrap()
 }
 
-fn body(own: &str, default: &str) -> JobBody {
+/// The job of the server at `own`, which names `default` for its actions and
+/// `reported` as its own address.
+fn body(own: &str, default: &str, reported: &str) -> JobBody {
     let plain = |value: &str| VariableValue::Plain(value.to_owned());
     JobBody {
         server: Some(ServerType::Gitea),
         variables: vec![
             (DEFAULT_SERVER.to_owned(), plain(default)),
+            (REPORTED_SERVER.to_owned(), plain(reported)),
             (contexts::GITHUB_TOKEN.to_owned(), plain("t0k")),
         ],
         endpoints: vec![Endpoint {
@@ -98,7 +101,7 @@ impl Fixture {
         Self {
             client,
             lease: settings.cache.begin_job(),
-            actions: GiteaActions::of(&body(&own, &own)).unwrap(),
+            actions: GiteaActions::of(&body(&own, &own, &own)).unwrap(),
             settings,
             root,
         }
@@ -230,32 +233,100 @@ async fn a_commit_of_an_open_server_is_asked_for_once() {
     assert_eq!(requests[0].headers.get("authorization"), None);
 }
 
+/// The default address of an unchanged Forgejo is a public server of somebody
+/// else. A server that gives itself as the default names its public address,
+/// which is not always the one of the registration.
 #[test]
-fn the_token_goes_to_the_servers_of_the_job() {
-    let own = "https://git.example.com";
+fn the_token_goes_to_the_server_of_the_job_only() {
+    const OWN: &str = "https://git.example.com";
+    const INSIDE: &str = "http://gitea:3000";
     let url = |text: &str| Url::parse(text).unwrap();
-    for (default, server, is_sent) in [
-        ("https://github.com", own, true),
-        ("https://github.com", "https://github.com", false),
-        ("github.com", "https://github.com", false),
+    for (own, default, reported, server, is_sent) in [
+        (OWN, "https://github.com", OWN, OWN, true),
+        (OWN, "https://github.com", OWN, "https://github.com", false),
+        (OWN, "github.com", OWN, "https://github.com", false),
+        (OWN, OWN, OWN, OWN, true),
+        (INSIDE, OWN, "https://git.example.com/", OWN, true),
+        (INSIDE, OWN, OWN, INSIDE, true),
+        // The server of somebody else.
         (
-            "https://mirror.example.com",
-            "https://mirror.example.com",
-            true,
+            OWN,
+            "https://data.forgejo.org",
+            OWN,
+            "https://data.forgejo.org",
+            false,
         ),
-        ("https://github.com", "http://git.example.com", false),
-        ("https://github.com", "https://git.example.com:8443", false),
         (
-            "https://github.com",
+            INSIDE,
+            "https://mirror.example.com",
+            OWN,
+            "https://mirror.example.com",
+            false,
+        ),
+        // The server does not tell its address.
+        (INSIDE, OWN, "", OWN, false),
+        (INSIDE, OWN, "git.example.com", OWN, false),
+        // Almost the address of the server.
+        (
+            INSIDE,
+            "http://git.example.com",
+            OWN,
+            "http://git.example.com",
+            false,
+        ),
+        (
+            INSIDE,
+            "https://git.example.com:8443",
+            OWN,
+            "https://git.example.com:8443",
+            false,
+        ),
+        (
+            OWN,
+            "https://git.example.com.evil.example",
+            OWN,
             "https://git.example.com.evil.example",
             false,
         ),
-        ("https://github.com", "ssh://git@git.example.com", false),
+        (
+            OWN,
+            "https://github.com",
+            OWN,
+            "http://git.example.com",
+            false,
+        ),
+        (
+            OWN,
+            "https://github.com",
+            OWN,
+            "ssh://git@git.example.com",
+            false,
+        ),
     ] {
-        let actions = GiteaActions::of(&body(own, default)).unwrap();
+        let actions = GiteaActions::of(&body(own, default, reported)).unwrap();
         let token = actions.token_for(&url(server));
-        assert_eq!(token.is_some(), is_sent, "{default} {server}");
+        assert_eq!(
+            token.is_some(),
+            is_sent,
+            "{own} {default} {reported} {server}"
+        );
     }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn the_default_server_of_somebody_else_gets_no_token() {
+    let (own, mut fixture) = one().await;
+    let other = TlsMock::start().await;
+    fixture.client = other.trusting(http::client_builder()).build().unwrap();
+    let own = own.url("");
+    fixture.actions = GiteaActions::of(&body(&own, &other.url(""), &own)).unwrap();
+    serve(&other, "v1", action(Some(ONE), "x"), "\"e\"").await;
+
+    fixture.resolve(None, "v1").await.unwrap();
+
+    let requests = other.server().received_requests().await.unwrap();
+    assert_eq!(requests.len(), 1);
+    assert_eq!(requests[0].headers.get("authorization"), None);
 }
 
 #[tokio::test(flavor = "current_thread")]
