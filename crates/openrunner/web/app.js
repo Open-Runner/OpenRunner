@@ -2,7 +2,7 @@
 
 import { ssoFailureOf } from "./access.js";
 import { accountsView } from "./accounts.js";
-import { get, post } from "./api.js";
+import { get, post, Problems, report } from "./api.js";
 import { ask } from "./ask.js";
 import { el, icon, loading, nameTab, nextTheme, show } from "./dom.js";
 import { fleetView } from "./fleet.js";
@@ -59,6 +59,7 @@ let created = answerOf(location.search);
 let chosen = hasChosen(location.search);
 /** A text that the notice shows until the reader goes to another view. */
 let lasting = null;
+const problems = new Problems();
 /** Why a login through the provider failed, until the page has told it. */
 let ssoFailure = ssoFailureOf(location.search);
 if (ssoFailure) {
@@ -85,10 +86,11 @@ window.addEventListener("beforeunload", (event) => {
 });
 
 window.addEventListener("problem", ({ detail }) => {
-  if (detail === "signed_out") {
+  if (detail.code === "signed_out") {
     loginPage();
   } else {
-    say(detail ? errorText(detail) : lasting);
+    problems.hear(detail);
+    say(problems.code ? errorText(problems.code) : lasting);
   }
 });
 
@@ -97,7 +99,7 @@ async function prefer(choice) {
   try {
     await post("/api/preferences", choice);
   } catch (error) {
-    say(errorText(error.code));
+    report(error);
   }
 }
 
@@ -196,6 +198,7 @@ async function loginPage() {
   dropSecret();
   window.onhashchange = null;
   draw = loginPage;
+  problems.clear();
   say(null);
   nameTab(t("login.submit"));
   const isSso = await hasSso();
@@ -255,7 +258,7 @@ async function signOut() {
     unsaved = () => null;
     loginPage();
   } catch (error) {
-    say(errorText(error.code));
+    report(error);
   }
 }
 
@@ -300,6 +303,7 @@ function route(main, links, kept) {
   view = new AbortController();
   unsaved = () => null;
   lasting = null;
+  problems.clear();
   say(null);
   const { path, query, section, name, place } = addressOf(location.hash);
   const isKnown = Object.hasOwn(VIEWS, section);

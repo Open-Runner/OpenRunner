@@ -4,6 +4,7 @@ import { aboutAccount } from "../accounts.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
+import { post, Problems, repeat, report } from "../api.js";
 import { nextTheme } from "../dom.js";
 import {
   answerOf,
@@ -1271,3 +1272,45 @@ test("the SSO row names what the admin has to do first", () => {
   const sso = { issuer: "https://sso.example.com" };
   assert.deepEqual(ssoState({ ...access, sso }), ["access.sso.on", sso]);
 });
+
+/** What the page shows while `work` runs on it; each answer of the server is `ok`. */
+async function onPage(ok, work) {
+  const problems = new Problems();
+  const fetch = globalThis.fetch;
+  globalThis.window = new EventTarget();
+  globalThis.document = { hidden: false };
+  globalThis.fetch = async () => ({ ok, json: async () => ({ error: "internal" }) });
+  globalThis.window.addEventListener("problem", ({ detail }) => problems.hear(detail));
+  try {
+    await work(problems);
+  } finally {
+    globalThis.fetch = fetch;
+    delete globalThis.window;
+    delete globalThis.document;
+  }
+}
+
+test("the error of an action stays over the polls, until the next action", () =>
+  onPage(true, async (problems) => {
+    const poll = (work) => repeat(new AbortController().signal, 0, work);
+    report({ code: "internal" });
+    await poll(async () => false);
+    assert.equal(problems.code, "internal");
+    await post("/api/accounts/remove", {});
+    assert.equal(problems.code, null);
+  }));
+
+test("the error of a poll goes when a poll works again", () =>
+  onPage(true, async (problems) => {
+    const seen = [];
+    let runs = 0;
+    await repeat(new AbortController().signal, 0, async () => {
+      seen.push(problems.code);
+      runs += 1;
+      if (runs === 1) {
+        throw Object.assign(new Error(), { code: "offline" });
+      }
+      return false;
+    });
+    assert.deepEqual([...seen, problems.code], [null, "offline", null]);
+  }));

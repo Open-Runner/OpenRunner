@@ -31,7 +31,9 @@ export function get(path, signal) {
   return call(path, { signal });
 }
 
+/** Asks for a change. The failure of the action before it is old news then. */
 function send(method, path, body) {
+  report(null);
   return call(path, {
     method,
     headers: { "Content-Type": "application/json" },
@@ -47,10 +49,44 @@ export function put(path, body) {
   return send("PUT", path, body);
 }
 
-/** Tells the page about a failed call, or with null that calls work again. */
-export function report(error) {
+function tell(error, isPoll) {
   const code = error === null ? null : (error.code ?? "internal");
-  window.dispatchEvent(new CustomEvent("problem", { detail: code }));
+  globalThis.window?.dispatchEvent(new CustomEvent("problem", { detail: { code, isPoll } }));
+}
+
+/** Tells the page that something the reader did failed. */
+export function report(error) {
+  tell(error, false);
+}
+
+/** Tells the page that a read which is repeated failed, or with null that it works. */
+export function reportPoll(error) {
+  tell(error, true);
+}
+
+/** The failures of the page. A read that works says nothing about a failed action. */
+export class Problems {
+  #poll = null;
+  #action = null;
+
+  hear({ code, isPoll }) {
+    if (isPoll) {
+      this.#poll = code;
+    } else {
+      this.#action = code;
+    }
+  }
+
+  /** Forgets all of them, for another view. */
+  clear() {
+    this.#poll = null;
+    this.#action = null;
+  }
+
+  /** The one to show, or null. */
+  get code() {
+    return this.#poll ?? this.#action;
+  }
 }
 
 function sleep(wait, signal) {
@@ -84,7 +120,7 @@ function seen(signal) {
  * goes to `tell`, as null does after a run that worked, and the work is tried
  * again.
  */
-export async function repeat(signal, wait, work, tell = report) {
+export async function repeat(signal, wait, work, tell = reportPoll) {
   while (!signal.aborted) {
     try {
       const again = await work();

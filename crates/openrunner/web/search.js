@@ -1,6 +1,6 @@
 /** The search field at the top of each page. */
 
-import { get, report } from "./api.js";
+import { get, reportPoll } from "./api.js";
 import { el, icon } from "./dom.js";
 import { placeOf } from "./jobs.js";
 import { together } from "./registrations.js";
@@ -156,7 +156,7 @@ export function searchField(signal) {
       }
     } catch (error) {
       if (!signal.aborted) {
-        report(error);
+        reportPoll(error);
       }
     }
   };
