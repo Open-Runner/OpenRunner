@@ -33,6 +33,7 @@ fn counters_and_gauges_render_prometheus_exposition_format() {
     m.record_job_result(JobResult::Succeeded, Duration::from_millis(1500));
     m.record_job_result(JobResult::Failed, Duration::from_millis(500));
     m.record_job_result(JobResult::Canceled, Duration::from_millis(250));
+    m.record_job_result(JobResult::Skipped, Duration::from_millis(1));
     m.inc_lock_renew_errors();
     m.add_crash_cleanups(4);
 
@@ -45,6 +46,7 @@ fn counters_and_gauges_render_prometheus_exposition_format() {
         "openrunner_jobs_total{result=\"succeeded\"} 1",
         "openrunner_jobs_total{result=\"failed\"} 1",
         "openrunner_jobs_total{result=\"canceled\"} 1",
+        "openrunner_jobs_total{result=\"skipped\"} 1",
         "# TYPE openrunner_job_duration_seconds summary",
         "openrunner_job_duration_seconds_sum 2.25",
         "openrunner_job_duration_seconds_count 3",

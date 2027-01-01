@@ -1063,3 +1063,11 @@ fn a_stopped_job_is_concluded_by_its_stop() {
     let unreadable = verdict(Stop::Shutdown, false, failed);
     assert_eq!(unreadable, (Conclusion::Failed, Some(failed)));
 }
+
+/// A server that runs a job with `if: failure()` in each good run must not
+/// show canceled jobs.
+#[test]
+fn a_job_that_its_condition_skipped_does_not_count_as_canceled() {
+    let counted = metric_result(Outcome::Completed(Conclusion::Skipped));
+    assert_eq!(counted, crate::metrics::JobResult::Skipped);
+}

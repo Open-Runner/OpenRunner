@@ -641,7 +641,8 @@ pub(crate) fn metric_result(outcome: Outcome) -> JobResult {
             JobResult::Succeeded
         }
         Outcome::Completed(Conclusion::Failed) => JobResult::Failed,
-        Outcome::Completed(Conclusion::Canceled | Conclusion::Skipped | Conclusion::Abandoned)
+        Outcome::Completed(Conclusion::Skipped) => JobResult::Skipped,
+        Outcome::Completed(Conclusion::Canceled | Conclusion::Abandoned)
         | Outcome::LockLost
         | Outcome::Cancelled
         | Outcome::Abandoned => JobResult::Canceled,

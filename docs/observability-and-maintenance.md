@@ -24,7 +24,7 @@ Server limits and behavior:
 | `openrunner_registrations_connected` | `gauge`   | None                                         | Number of currently connected registrations                 |
 | `openrunner_reconnects_total`        | `counter` | None                                         | Total session or poll reconnections across registrations    |
 | `openrunner_jobs_running`            | `gauge`   | None                                         | Number of currently executing jobs                          |
-| `openrunner_jobs_total`              | `counter` | `result` (`succeeded`, `failed`, `canceled`) | Total completed jobs partitioned by final result            |
+| `openrunner_jobs_total`              | `counter` | `result` (`succeeded`, `failed`, `canceled`, `skipped`) | Total completed jobs partitioned by final result            |
 | `openrunner_job_duration_seconds`    | `summary` | None (`_sum`, `_count`)                      | Execution duration summary across completed jobs in seconds |
 | `openrunner_lock_renew_errors_total` | `counter` | None                                         | Total failed job lock renewal attempts                      |
 | `openrunner_crash_cleanups_total`    | `counter` | None                                         | Total stale artifacts removed during startup crash cleanup  |

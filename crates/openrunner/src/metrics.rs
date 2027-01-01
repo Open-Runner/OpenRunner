@@ -19,6 +19,8 @@ pub enum JobResult {
     Succeeded,
     Failed,
     Canceled,
+    /// Its `if` was false, so none of its steps ran.
+    Skipped,
 }
 
 /// Process-wide counters and gauges updated on the runner's `current_thread` runtime.
@@ -30,6 +32,7 @@ pub struct Metrics {
     jobs_succeeded: Cell<u64>,
     jobs_failed: Cell<u64>,
     jobs_canceled: Cell<u64>,
+    jobs_skipped: Cell<u64>,
     job_duration_sum_secs: Cell<f64>,
     job_duration_count: Cell<u64>,
     lock_renew_errors_total: Cell<u64>,
@@ -47,6 +50,7 @@ impl Metrics {
             jobs_succeeded: Cell::new(0),
             jobs_failed: Cell::new(0),
             jobs_canceled: Cell::new(0),
+            jobs_skipped: Cell::new(0),
             job_duration_sum_secs: Cell::new(0.0),
             job_duration_count: Cell::new(0),
             lock_renew_errors_total: Cell::new(0),
@@ -84,8 +88,13 @@ impl Metrics {
             JobResult::Succeeded => &self.jobs_succeeded,
             JobResult::Failed => &self.jobs_failed,
             JobResult::Canceled => &self.jobs_canceled,
+            JobResult::Skipped => &self.jobs_skipped,
         };
         cell.set(cell.get().saturating_add(1));
+        // It took no time, and would lower the average.
+        if result == JobResult::Skipped {
+            return;
+        }
         self.job_duration_sum_secs
             .set(self.job_duration_sum_secs.get() + elapsed.as_secs_f64());
         self.job_duration_count
@@ -128,6 +137,7 @@ openrunner_jobs_running {}\n\
 openrunner_jobs_total{{result=\"succeeded\"}} {}\n\
 openrunner_jobs_total{{result=\"failed\"}} {}\n\
 openrunner_jobs_total{{result=\"canceled\"}} {}\n\
+openrunner_jobs_total{{result=\"skipped\"}} {}\n\
 # HELP openrunner_job_duration_seconds Summary of job execution duration in seconds.\n\
 # TYPE openrunner_job_duration_seconds summary\n\
 openrunner_job_duration_seconds_sum {}\n\
@@ -144,6 +154,7 @@ openrunner_crash_cleanups_total {}",
             self.jobs_succeeded.get(),
             self.jobs_failed.get(),
             self.jobs_canceled.get(),
+            self.jobs_skipped.get(),
             safe_sum,
             self.job_duration_count.get(),
             self.lock_renew_errors_total.get(),

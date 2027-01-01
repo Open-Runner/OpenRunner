@@ -24,7 +24,7 @@ Sunucu sınırları ve davranışı:
 | `openrunner_registrations_connected` | `gauge`   | Yok                                          | Bağlı olan kayıt sayısı                                               |
 | `openrunner_reconnects_total`        | `counter` | Yok                                          | Kayıtlar genelindeki toplam session veya poll yeniden bağlanma sayısı |
 | `openrunner_jobs_running`            | `gauge`   | Yok                                          | Şu anda çalışan job sayısı                                            |
-| `openrunner_jobs_total`              | `counter` | `result` (`succeeded`, `failed`, `canceled`) | Sonuca göre ayrılmış tamamlanan job toplamı                           |
+| `openrunner_jobs_total`              | `counter` | `result` (`succeeded`, `failed`, `canceled`, `skipped`) | Sonuca göre ayrılmış tamamlanan job toplamı                           |
 | `openrunner_job_duration_seconds`    | `summary` | Yok (`_sum`, `_count`)                       | Tamamlanan job'ların saniye cinsinden çalışma süresi özeti            |
 | `openrunner_lock_renew_errors_total` | `counter` | Yok                                          | Başarısız job lock yenileme denemesi toplamı                          |
 | `openrunner_crash_cleanups_total`    | `counter` | Yok                                          | Açılış crash cleanup sırasında silinen eski artifakt toplamı          |
