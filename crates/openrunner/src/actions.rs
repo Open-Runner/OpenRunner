@@ -1013,16 +1013,16 @@ pub fn load_action(
 }
 
 fn load_local_action(
-    store: &mut ActionStore,
+    store: &ActionStore,
     workspace: &Path,
     rel: &str,
 ) -> Result<LoadedAction, String> {
-    let dir = if rel.is_empty() || rel == "." {
-        workspace.to_path_buf()
-    } else {
-        join_safe_rel(workspace, rel)?
-    };
-    let manifest = load_or_parse_manifest(&dir, store)?;
+    // The job can start any program in that place itself, so the path may
+    // lead out of the workspace. The steps before can change the action, so it
+    // is read each time.
+    let dir = workspace.join(rel.replace('\\', "/"));
+    let dir: PathBuf = dir.components().collect();
+    let manifest = parse_manifest_from_dir(&dir, store.self_repository.gitea().is_some())?;
     Ok(LoadedAction {
         action_dir: dir,
         manifest,

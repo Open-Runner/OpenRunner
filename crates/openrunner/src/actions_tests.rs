@@ -751,6 +751,47 @@ async fn a_gitea_job_gets_its_actions_without_a_launch_service() {
     assert_eq!(logged, ["outer", "inner"]);
 }
 
+/// The official runner joins the workspace and the path of a local action
+/// without a check, and reads the action anew each time it runs.
+#[test]
+fn a_local_action_may_lie_outside_the_workspace_and_is_read_each_time() {
+    let root = TempDir::new().unwrap();
+    let workspace = root.path().join("ws/ws");
+    fs::create_dir_all(&workspace).unwrap();
+    let mut store = gitea_store(root.path(), "https://git.example.com");
+    let parent = LoadedAction {
+        action_dir: PathBuf::new(),
+        manifest: synthetic_docker_manifest("x"),
+        origin: None,
+        is_local: true,
+    };
+    let write = |dir: &str, name: &str| {
+        let dir = root.path().join(dir);
+        fs::create_dir_all(&dir).unwrap();
+        let manifest = format!("name: '{name}'\nruns:\n  using: node24\n  main: main.js\n");
+        fs::write(dir.join("action.yml"), manifest).unwrap();
+    };
+    for (uses, dir) in [
+        ("./", "ws/ws"),
+        ("./.github/actions/own", "ws/ws/.github/actions/own"),
+        ("./a/./b/", "ws/ws/a/b"),
+        ("./../beside", "ws/beside"),
+        ("./../../_actions/current/setup", "_actions/current/setup"),
+        (r"./..\..\_actions\other", "_actions/other"),
+    ] {
+        let reference = store.resolve_use(uses, &parent).unwrap();
+        for name in ["first", "second"] {
+            write(dir, name);
+            let loaded = load_action(&mut store, &reference, &workspace);
+            let name_there = loaded.map(|loaded| (loaded.manifest.name, loaded.is_local));
+            assert_eq!(name_there, Ok((name.to_owned(), true)), "{uses}");
+        }
+    }
+    let reference = store.resolve_use("./../none", &parent).unwrap();
+    let missing = load_action(&mut store, &reference, &workspace).unwrap_err();
+    assert!(missing.contains("action.yml"), "{missing}");
+}
+
 #[test]
 fn the_same_action_of_two_servers_is_two_actions() {
     let root = TempDir::new().unwrap();

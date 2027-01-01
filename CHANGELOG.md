@@ -18,6 +18,7 @@
 - On macOS, an upgrade with Homebrew or `install-macos.sh` keeps the environment variables that you added to the `LaunchAgent`, such as the job hooks. They were lost before, and the next login started the service without them.
 - Requests with a very long address can no longer hold up the service and its jobs. They needed no sign-in.
 - On Linux, a job that runs on the host can no longer use the next package upgrade or run of `install.sh` to become root. The installer now works in the directories of the service as the user `openrunner`.
+- A composite action can use a local action outside the workspace, such as `./../../_actions/current/setup`, and a local action that an earlier step changed is read anew.
 
 ## [2.0.0] - 2027-01-01
 
