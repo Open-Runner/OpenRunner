@@ -238,6 +238,25 @@ async fn a_path_of_a_job_writes_nothing_outside_the_tool_cache() {
     assert!(!tools.join("none").exists());
 }
 
+/// Every manager has locks of its own, as another process has.
+#[tokio::test]
+async fn a_tool_stays_while_a_job_of_another_process_runs() {
+    let dir = tempdir().unwrap();
+    let (service, other) = (caches(dir.path(), 10), caches(dir.path(), 10));
+    let tool = dir.path().join("tools/go/1.25.0/arm64");
+    install_tool(&tool, 1_000);
+    let first = service.begin_job();
+    let second = service.begin_job();
+    other.evict_if_needed().await.unwrap();
+    assert!(tool.exists());
+    drop(first);
+    other.evict_if_needed().await.unwrap();
+    assert!(tool.exists());
+    drop(second);
+    other.evict_if_needed().await.unwrap();
+    assert!(!tool.exists());
+}
+
 #[test]
 fn a_tree_with_links_and_empty_directories_goes_to_the_disk() {
     let dir = tempdir().unwrap();

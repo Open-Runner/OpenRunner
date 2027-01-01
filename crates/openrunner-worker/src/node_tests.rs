@@ -197,6 +197,36 @@ async fn ensure_node_downloads_verifies_extracts_and_reuses_cache() {
 }
 
 /// An update of the program can pin another version for the same directory.
+/// Two processes share the runtimes of a data directory. Each has locks of its
+/// own, and the second one must not take away what the first one uses.
+#[tokio::test(flavor = "current_thread")]
+async fn two_processes_install_a_runtime_once() {
+    let work = tempdir().unwrap();
+    let (bytes, sha256) = make_node_tarball(work.path(), Some("node"), b"new");
+    let tls = TlsMock::start().await;
+    let answer = ResponseTemplate::new(200)
+        .set_body_bytes(bytes)
+        .set_delay(Duration::from_millis(100));
+    Mock::given(method("GET"))
+        .respond_with(answer)
+        .mount(tls.server())
+        .await;
+    let spec = NodeBundleSpec {
+        url: Box::leak(tls.url("/node.tar.gz").into_boxed_str()),
+        sha256: Box::leak(sha256.into_boxed_str()),
+        ..*bundle_spec(NodeArch::X64, ContainerLibc::Glibc)
+    };
+    let client = build_tls_client(&tls);
+    let externals = work.path().join("externals");
+    let install = || async {
+        let locks = NodeLocks::default();
+        ensure_node(&externals, &spec, &client, &locks, |_| Duration::ZERO).await
+    };
+    let (first, second) = tokio::join!(install(), install());
+    assert_eq!(first.unwrap(), second.unwrap());
+    assert_eq!(tls.server().received_requests().await.unwrap().len(), 1);
+}
+
 /// The marker was empty before it named the archives.
 #[tokio::test(flavor = "current_thread")]
 async fn ensure_node_replaces_a_runtime_of_another_version() {

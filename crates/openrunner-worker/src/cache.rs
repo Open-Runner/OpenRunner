@@ -165,9 +165,12 @@ impl CacheManager {
     pub fn begin_job(&self) -> CacheLease {
         let mut state = self.inner.borrow_mut();
         state.active_jobs = state.active_jobs.saturating_add(1);
+        // Without the lock no process can have it alone, so the tools stay.
+        let tools = state.open_tools_lock().ok();
         CacheLease {
             manager: self.clone(),
             pinned: Vec::new(),
+            _tools: tools.filter(|lock| lock.lock_shared().is_ok()),
         }
     }
 
@@ -318,9 +321,10 @@ impl CacheManager {
         let evicted = self.evicted_dir();
         let state = self.inner.borrow();
         let pinned = state.pinned_dirs();
+        let unused_tools = state.unused_tools();
         let is_free = |item: &CacheItem| {
             if item.is_tool {
-                state.active_jobs == 0
+                unused_tools.is_some()
             } else {
                 !pinned.contains(&item.path)
             }
@@ -348,8 +352,9 @@ impl CacheManager {
     /// Removes the directories that `gone` leaves empty; those of a tool only
     /// while no job runs, which may be installing one there.
     fn remove_empty_parents(&self, gone: &[CacheItem]) {
-        let is_idle = self.inner.borrow().active_jobs == 0;
-        for item in gone.iter().filter(|item| is_idle || !item.is_tool) {
+        let unused_tools = self.inner.borrow().unused_tools();
+        let may_remove = |item: &&CacheItem| unused_tools.is_some() || !item.is_tool;
+        for item in gone.iter().filter(may_remove) {
             for parent in &item.parent_roots {
                 let _ = fs::remove_dir(parent);
             }
@@ -363,12 +368,28 @@ impl CacheState {
         let keys = self.pinned_actions.keys();
         keys.map(|key| key.entry_dir(&self.actions_dir)).collect()
     }
+
+    fn open_tools_lock(&self) -> io::Result<File> {
+        modes::open_lock(&self.actions_dir.with_file_name(TOOLS_LOCK))
+    }
+
+    /// Holds back the jobs of every process that are about to start, or gives
+    /// none while a job runs that may use a tool.
+    fn unused_tools(&self) -> Option<File> {
+        if self.active_jobs > 0 {
+            return None;
+        }
+        let lock = self.open_tools_lock().ok()?;
+        lock.try_lock().is_ok().then_some(lock)
+    }
 }
 
 /// RAII pin holding a job's used cache keys protected until job end.
 pub struct CacheLease {
     manager: CacheManager,
     pinned: Vec<ActionCacheKey>,
+    /// Shared with the jobs of all processes.
+    _tools: Option<File>,
 }
 
 impl CacheLease {
@@ -406,6 +427,10 @@ struct CacheItem {
 
 /// The directory beside those of the caches for what leaves them.
 const EVICTED: &str = "evicted";
+
+/// The file beside the directories of the caches that each job locks, so that
+/// no process removes a tool while a job of another one may use it.
+const TOOLS_LOCK: &str = "tools.lock";
 
 /// The tool cache in a job container.
 const CONTAINER_TOOLS: &str = "/__t";

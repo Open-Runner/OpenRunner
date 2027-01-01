@@ -12,14 +12,13 @@ use openrunner_worker::container::{Directories, instance_label};
 use openrunner_worker::containers::{
     StaleCleanup, ToolsOwner, ToolsRepair, cleanup_stale, repair_tools_owner, tools_owner,
 };
-use openrunner_worker::modes::remove_entry;
+use openrunner_worker::modes::{open_lock, remove_entry};
 use openrunner_worker::prepare;
 use openrunner_worker::which;
 
 use crate::cache_store;
 use crate::command::Terminal;
 use crate::config::{ExecutionPolicy, KeepWorkspace, LogLevel};
-use crate::files;
 use crate::registrations::{self, AnyRegistration};
 use crate::serve::Served;
 use crate::setup::JobSettings;
@@ -302,7 +301,7 @@ fn registration_targets(
 /// tells the processes that start later that this one does.
 fn claim_pages(pages: &Path) -> StartupCleanupReport {
     let path = pages.with_extension("lock");
-    let claimed = files::open_lock(&path).and_then(|lock| {
+    let claimed = open_lock(&path).and_then(|lock| {
         let report = match lock.try_lock() {
             Ok(()) => {
                 let report = clean_pages(pages);

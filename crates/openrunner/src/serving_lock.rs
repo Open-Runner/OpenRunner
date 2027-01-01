@@ -5,7 +5,7 @@ use std::fs::{File, TryLockError};
 use std::io;
 use std::path::Path;
 
-use crate::files;
+use openrunner_worker::modes::open_lock;
 
 /// The lock of the process that serves the data directory.
 const SERVING: &str = "serving.lock";
@@ -21,7 +21,7 @@ pub(crate) fn claim(data_dir: &Path) -> io::Result<File> {
         let text = format!("{}: {reason}", data_dir.display());
         io::Error::new(kind, text)
     };
-    let lock = files::open_lock(&data_dir.join(SERVING)).map_err(|error| {
+    let lock = open_lock(&data_dir.join(SERVING)).map_err(|error| {
         failed(
             error.kind(),
             format!("'{SERVING}' cannot be opened: {error}"),

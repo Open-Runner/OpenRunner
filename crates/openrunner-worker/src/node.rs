@@ -2,7 +2,7 @@
 
 use std::collections::BTreeMap;
 use std::fmt;
-use std::fs::{self, File};
+use std::fs::{self, File, TryLockError};
 use std::io::{self, BufRead, BufReader, Read};
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
@@ -329,6 +329,9 @@ pub enum NodeError {
     Canceled,
 }
 
+/// The wait before another look at the lock of a runtime.
+const LOCK_LOOK: Duration = Duration::from_millis(200);
+
 /// What every download of a runtime needs.
 struct Downloads<'a, 'c> {
     client: &'a Client,
@@ -364,6 +367,12 @@ pub async fn ensure_node(
         return Ok(bin);
     }
 
+    create_dir_0755(externals_dir)?;
+    let _other_processes = lock_runtime(externals_dir, spec, cancel).await?;
+    if spec.is_installed(&target) {
+        return Ok(bin);
+    }
+
     let tmp_root = externals_dir.join(".tmp");
     create_dir_0755(&tmp_root)?;
     let id = new_guid()?;
@@ -389,6 +398,28 @@ pub async fn ensure_node(
     let _ = fs::remove_dir_all(&staging);
     res?;
     Ok(bin)
+}
+
+/// Waits until no other process installs the runtime of `spec`.
+async fn lock_runtime(
+    externals_dir: &Path,
+    spec: &NodeBundleSpec,
+    cancel: &mut Cancel<'_>,
+) -> Result<File, NodeError> {
+    let path = externals_dir.join(format!("{}.lock", spec.dir_name));
+    let lock = crate::modes::open_lock(&path)?;
+    loop {
+        match lock.try_lock() {
+            Ok(()) => return Ok(lock),
+            Err(TryLockError::WouldBlock) => {}
+            Err(TryLockError::Error(error)) => return Err(error.into()),
+        }
+        tokio::select! {
+            biased;
+            () = cancel.wait() => return Err(NodeError::Canceled),
+            () = tokio::time::sleep(LOCK_LOOK) => {}
+        }
+    }
 }
 
 async fn install_from_archive(

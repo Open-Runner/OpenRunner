@@ -35,6 +35,7 @@
 - An update checks that the signed files are of the version that the release names. An old signed version could be published as a new one before.
 - A full tool cache now loses the tools that no job used for the longest time. It lost the ones that were installed first, also when every job used them.
 - A power loss right after the download of an action no longer leaves a broken action in the cache.
+- A process with `--jitconfig` no longer removes tools from the cache while jobs of another process use them.
 
 ## [2.0.0] - 2027-01-01
 
