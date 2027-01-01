@@ -1017,8 +1017,12 @@ async fn first_renew<O: Output>(renewal: &Renewal<'_, O>) -> Option<Locked> {
         }
         match renewal.renew().await {
             Ok(until) => return Some(Locked(until)),
-            Err(RunServiceError::JobNotFound { .. }) => return None,
-            Err(_) => {}
+            Err(error) => {
+                renewal.settings.metrics.inc_lock_renew_errors();
+                if matches!(error, RunServiceError::JobNotFound { .. }) {
+                    return None;
+                }
+            }
         }
     }
     None

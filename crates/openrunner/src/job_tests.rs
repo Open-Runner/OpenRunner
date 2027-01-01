@@ -114,6 +114,41 @@ async fn session_and_token(tls: &TlsMock) {
 }
 
 /// Opens a session and handles `messages` in order.
+/// The line of the failed renewals in the metrics of `listener`.
+fn renew_errors<O: Output, P>(listener: &Listener<O, P>) -> String
+where
+    P: FnMut(Duration) -> Duration + Copy,
+{
+    let metrics = listener.job_inputs().settings.metrics.render();
+    let mut lines = metrics.lines();
+    let line = lines.find(|line| line.starts_with("openrunner_lock_renew_errors_total"));
+    line.unwrap().to_owned()
+}
+
+/// The jobs that were lost at their first renewal must not be missing in the
+/// metrics.
+#[tokio::test(flavor = "current_thread")]
+async fn each_failed_first_renew_counts() {
+    for (answer, count) in [(renew_gone(), 1), (ResponseTemplate::new(500), 6)] {
+        let tls = TlsMock::start().await;
+        session_and_token(&tls).await;
+        let took = ResponseTemplate::new(200);
+        mount(&tls, "POST", "/acknowledge", took, 100).await;
+        let job = json_answer(200, &job_message(&tls, "basic"));
+        mount(&tls, "POST", "/run/acquirejob", job, 100).await;
+        mount(&tls, "POST", "/job/renewjob", answer, 100).await;
+        let message = job_request(&tls);
+        let (line, _) = with_listener(&tls, false, async |listener| {
+            listener.open().await.unwrap();
+            let throttle = &mut AcquireThrottle::default();
+            handle_and_run(listener, &message, throttle).await.unwrap();
+            renew_errors(listener)
+        })
+        .await;
+        assert_eq!(line, format!("openrunner_lock_renew_errors_total {count}"));
+    }
+}
+
 async fn handle_all(tls: &TlsMock, messages: &[Message]) -> (Vec<Next>, Run) {
     with_listener(tls, false, async |listener| {
         listener.open().await.unwrap();
@@ -924,7 +959,8 @@ async fn a_job_the_run_service_loses_while_it_runs_ends_as_abandoned() {
     let run = run_renewing(&tls).await;
     assert_eq!(renews(&tls).await, 2);
     assert_eq!(requests(&tls, "POST", "/job/completejob").await.len(), 1);
-    assert!(run.lines.has("Job basic completed with result: Abandoned"));
+    let line = "Job basic completed with result: Abandoned";
+    assert!(run.lines.has(line));
     assert!(!run.lines.has("completed with result: Failed"));
 }
 
@@ -938,7 +974,8 @@ async fn a_renew_that_fails_after_the_lock_and_its_grace_ends_the_job_as_abandon
     held_job(&tls, answers, Duration::from_millis(600)).await;
     let run = run_renewing(&tls).await;
     assert_eq!(renews(&tls).await, 1 + 5);
-    assert!(run.lines.has("Job basic completed with result: Abandoned"));
+    let line = "Job basic completed with result: Abandoned";
+    assert!(run.lines.has(line));
 }
 
 #[tokio::test(flavor = "current_thread")]
