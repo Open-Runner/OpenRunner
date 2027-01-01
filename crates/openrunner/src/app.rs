@@ -1,7 +1,6 @@
 //! The process: the command line, the environment and the command.
 
 use std::cell::{Cell, RefCell};
-use std::collections::BTreeSet;
 use std::ffi::OsString;
 use std::io;
 use std::net::SocketAddr;
@@ -28,7 +27,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::LocalSet;
 
 use crate::access::Access;
-use crate::app_sync::{AppSync, Chooser, Live, Marks, Pace, Source};
+use crate::app_sync::{AccountSyncs, AppSync, LiveWorks, Pace, Source};
 use crate::auto_update::AutoUpdate;
 use crate::cache_server::{CacheServer, CacheServing};
 use crate::cli::{self, CommandLine, NotText};
@@ -41,7 +40,7 @@ use crate::distribution::Distributor;
 use crate::doctor::{self, Doctor};
 use crate::followed::Followed;
 use crate::gate::Gate;
-use crate::github_app::AppStore;
+use crate::github_app::Apps;
 use crate::history::History;
 use crate::host::{self, HostError};
 use crate::job_images::JobImages;
@@ -222,7 +221,7 @@ fn dispatch<T: Terminal + 'static>(
         );
     }
     if line.has_command(cli::APP) && line.has_command(cli::CONNECT) {
-        return connect_app(&env, config_path, terminal);
+        return connect_app(&line, &env, config_path, terminal);
     }
     if line.has_command(cli::LEAVE) {
         return leave_center(&env, config_path, terminal);
@@ -259,8 +258,9 @@ fn inspect<T: Terminal>(
     make_secret(line, terminal)
 }
 
-/// `app connect`: the exit code tells whether the server has its App now.
+/// `app connect`: the exit code tells whether the server got the App.
 fn connect_app<T: Terminal>(
+    line: &CommandLine,
     env: &[(String, String)],
     config_path: &Path,
     mut terminal: T,
@@ -268,9 +268,10 @@ fn connect_app<T: Terminal>(
     let config = load_config(config_path, env)?;
     let machine = host::detect(&config)?.default_name;
     let (_, client, _) = client(env, &mut terminal)?;
-    let apps = AppStore::new(&config.data_dir);
+    let apps = Apps::new(&config.data_dir);
     let api = Api::github();
-    let connect = app_listen::connect(&api, &client, &apps, &machine, &mut terminal);
+    let organization = line.arg(cli::ORGANIZATION);
+    let connect = app_listen::connect(&api, &client, &apps, &machine, organization, &mut terminal);
     let connected = runtime()?.block_on(LocalSet::new().run_until(connect))?;
     Ok(exit_code(connected))
 }
@@ -690,15 +691,14 @@ fn start_serving<T: Terminal + 'static>(
     // them for the GitHub App.
     let app_sync = followed.as_ref().map(|_| AppFollowing {
         api: Api::github(),
-        apps: AppStore::new(&config.data_dir),
-        marks: Marks::new(&config.data_dir),
+        apps: Apps::new(&config.data_dir),
         is_on: syncs_app,
         host: Rc::clone(&machine),
     });
     let (operations, worker) = operations(
         github,
         store,
-        AppStore::new(&config.data_dir),
+        Apps::new(&config.data_dir),
         machine,
         Rc::clone(&settings),
         Rc::clone(&updates),
@@ -888,22 +888,21 @@ struct Watched<'a> {
     changes: Option<Changes>,
 }
 
-/// What the registrations of the GitHub App are kept with.
+/// What the registrations of the GitHub Apps are kept with.
 struct AppFollowing {
     api: Api,
-    apps: AppStore,
-    marks: Marks,
+    apps: Apps,
     /// The setting `github_app_sync`.
     is_on: watch::Receiver<bool>,
     /// What the registrations tell about this host, with the label.
     host: Rc<RefCell<crate::configure::Host>>,
 }
 
-/// The registrations of the App of this server, and those of the App of its
+/// The registrations of the Apps of this server, and those of the Apps of its
 /// center.
-type Syncs = (AppSync<Live>, AppSync<FromCenter>);
+type Syncs = (AccountSyncs<LiveWorks>, AppSync<FromCenter>);
 
-/// What keeps the registrations of the GitHub App in step with its
+/// What keeps the registrations of the GitHub Apps in step with their
 /// repositories, here and on the members of this server.
 fn syncs(
     following: AppFollowing,
@@ -914,26 +913,25 @@ fn syncs(
     let source = Source {
         api: following.api,
         client: client.clone(),
-        apps: following.apps,
         clock,
     };
     let is_on = following.is_on;
-    let source = Rc::new(Distributor::new(source, following.host, is_on.clone()));
+    let apps = following.apps;
+    let source = Distributor::new(source, apps.clone(), following.host, is_on.clone());
+    let source = Rc::new(source);
     manager.center().distribute(Rc::clone(&source));
-    let own = AppSync {
+    let own = AccountSyncs {
+        works: LiveWorks {
+            source,
+            manager: Rc::clone(manager),
+        },
+        apps,
         store: manager.registrations().clone(),
-        marks: following.marks,
         machine: manager.machine().to_owned(),
         is_on,
         seen: manager.app_read(),
         asked: manager.app_asked(),
         clock,
-        told: BTreeSet::new(),
-        chooser: Chooser::Own,
-        work: Live {
-            source,
-            manager: Rc::clone(manager),
-        },
     };
     (own, member::sync(manager, clock))
 }

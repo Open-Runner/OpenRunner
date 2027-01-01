@@ -15,7 +15,7 @@ use serde_json::json;
 use thiserror::Error;
 use tokio::time::Instant;
 
-use crate::github_app::{AppStore, AppStoreError, ConnectedApp};
+use crate::github_app::{AppStoreError, Apps, ConnectedApp};
 use crate::password::PasswordError;
 use crate::token;
 
@@ -29,7 +29,7 @@ const NAME_START: &str = "openrunner-";
 /// accounts of GitHub.
 const NAME_END: usize = 6;
 
-const REGISTER: &str = "https://github.com/settings/apps/new";
+const GITHUB: &str = "https://github.com";
 const HOME: &str = "https://github.com/Open-Runner/OpenRunner";
 
 /// The path of the page of the server that sends the form, for an admin
@@ -103,7 +103,9 @@ struct Out {
 pub struct Pending(RefCell<Option<Out>>);
 
 impl Pending {
-    /// The form for the server `machine`; GitHub sends the browser back to
+    /// The form for the server `machine`, which registers the App in
+    /// `organization` or in the account that the browser is signed in with;
+    /// GitHub sends the browser back to
     /// `redirect`, and again after each choice of repositories when that
     /// address is one with HTTPS. An address of this host may lead nowhere
     /// when the owner changes the choice later, so the App does not keep
@@ -112,9 +114,14 @@ impl Pending {
     /// # Errors
     ///
     /// Fails when the system gives no random bytes.
-    pub fn open(&self, machine: &str, redirect: &str) -> Result<Form, PasswordError> {
+    pub fn open(
+        &self,
+        machine: &str,
+        redirect: &str,
+        organization: Option<&str>,
+    ) -> Result<Form, PasswordError> {
         let setup = redirect.starts_with("https://").then_some(redirect);
-        let (state, form) = form(machine, redirect, setup)?;
+        let (state, form) = form(machine, redirect, setup, organization)?;
         self.0.replace(Some(Out {
             state,
             since: Instant::now(),
@@ -123,8 +130,8 @@ impl Pending {
         Ok(form)
     }
 
-    /// The address of the page that sends the form for the server
-    /// `machine`, which browsers reach at `origin`. GitHub sends the
+    /// The address of the page that sends the form of [`Self::open`] for the
+    /// server `machine`, which browsers reach at `origin`. GitHub sends the
     /// browser back to [`CREATED`] there. The address holds a secret,
     /// because the page shows the secret of the form. It takes the place
     /// of the form before it.
@@ -132,8 +139,14 @@ impl Pending {
     /// # Errors
     ///
     /// Fails when the system gives no random bytes.
-    pub fn open_page(&self, machine: &str, origin: &str) -> Result<String, PasswordError> {
-        let (state, form) = form(machine, &format!("{origin}{CREATED}"), None)?;
+    pub fn open_page(
+        &self,
+        machine: &str,
+        origin: &str,
+        organization: Option<&str>,
+    ) -> Result<String, PasswordError> {
+        let redirect = format!("{origin}{CREATED}");
+        let (state, form) = form(machine, &redirect, None, organization)?;
         let secret = token::random()?;
         let address = format!("{origin}{START}{secret}");
         self.0.replace(Some(Out {
@@ -181,11 +194,12 @@ fn is_same(known: &str, given: &str) -> bool {
 
 /// A new secret and the form with it for the server `machine`. GitHub sends
 /// the browser to `redirect` with the code, and to `setup` after the owner
-/// chose the repositories.
+/// chose the repositories. The name of `organization` was checked before.
 fn form(
     machine: &str,
     redirect: &str,
     setup: Option<&str>,
+    organization: Option<&str>,
 ) -> Result<(String, Form), PasswordError> {
     let state = token::random()?;
     let name = name(machine, &token::random()?);
@@ -202,8 +216,9 @@ fn form(
         manifest["setup_url"] = json!(setup);
         manifest["setup_on_update"] = json!(true);
     }
+    let account = organization.map_or_default(|name| format!("/organizations/{name}"));
     let form = Form {
-        action: format!("{REGISTER}?state={state}"),
+        action: format!("{GITHUB}{account}/settings/apps/new?state={state}"),
         manifest: manifest.to_string(),
         name,
     };
@@ -237,21 +252,19 @@ pub enum ExchangeError {
 
 /// Changes `code` at GitHub for the App and its key, and keeps them in
 /// `apps`. The code is good for one exchange, so it is not spent while the
-/// server has an App.
+/// server cannot keep an App.
 ///
 /// # Errors
 ///
-/// Fails when the server has an App, GitHub does not give one for the code
+/// Fails when the server cannot keep an App, GitHub does not give one for the code
 /// or the App cannot be kept.
 pub async fn exchange(
     api: &Api,
     client: &Client,
-    apps: &AppStore,
+    apps: &Apps,
     code: &str,
 ) -> Result<ConnectedApp, ExchangeError> {
-    if apps.is_taken() {
-        return Err(AppStoreError::Connected.into());
-    }
+    apps.check_room()?;
     let app = api.convert_manifest(client, code).await?;
     Ok(apps.save(&app)?)
 }

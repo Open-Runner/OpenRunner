@@ -44,6 +44,7 @@ use crate::center::{self, Center, CenterError, Join, Known};
 use crate::command::Terminal;
 use crate::config::LogLevel;
 use crate::distribution::Rule;
+use crate::github_app::AppStoreError;
 use crate::history_reader::{Cursor, JobFilter, ReadError};
 use crate::manage::Manager;
 use crate::mcp;
@@ -185,6 +186,18 @@ impl From<SettingsError> for Refusal {
     }
 }
 
+impl From<AppStoreError> for Refusal {
+    fn from(error: AppStoreError) -> Self {
+        match error {
+            AppStoreError::Connected => APP_CONNECTED,
+            AppStoreError::Full => TOO_MANY_ACCOUNTS,
+            AppStoreError::Unknown => UNKNOWN_ACCOUNT,
+            AppStoreError::Organization => INVALID_ORGANIZATION,
+            error => Self::internal(&error),
+        }
+    }
+}
+
 impl From<OperationError> for Refusal {
     fn from(error: OperationError) -> Self {
         match error {
@@ -195,7 +208,7 @@ impl From<OperationError> for Refusal {
             OperationError::Label => LONG_LABEL,
             OperationError::NoNewVersion => NO_NEW_VERSION,
             OperationError::CannotInstall => CANNOT_INSTALL,
-            OperationError::Connected => APP_CONNECTED,
+            OperationError::App(error) => error.into(),
             OperationError::State => WRONG_STATE,
             OperationError::Restart(error) => error.into(),
             error @ (OperationError::Store(_)
@@ -269,6 +282,10 @@ const LONG_LABEL: Refusal = Refusal::new(StatusCode::UNPROCESSABLE_ENTITY, "long
 const NO_NEW_VERSION: Refusal = Refusal::new(StatusCode::CONFLICT, "no_new_version");
 const CANNOT_INSTALL: Refusal = Refusal::new(StatusCode::CONFLICT, "cannot_install");
 const APP_CONNECTED: Refusal = Refusal::new(StatusCode::CONFLICT, "app_connected");
+const TOO_MANY_ACCOUNTS: Refusal = Refusal::new(StatusCode::CONFLICT, "too_many_accounts");
+const UNKNOWN_ACCOUNT: Refusal = Refusal::new(StatusCode::NOT_FOUND, "unknown_account");
+const INVALID_ORGANIZATION: Refusal =
+    Refusal::new(StatusCode::UNPROCESSABLE_ENTITY, "invalid_organization");
 const WRONG_STATE: Refusal = Refusal::new(StatusCode::FORBIDDEN, "wrong_state");
 const TIMEOUT: Refusal = Refusal::new(StatusCode::REQUEST_TIMEOUT, "timeout");
 const TOO_LARGE: Refusal = Refusal::new(StatusCode::PAYLOAD_TOO_LARGE, "too_large");
@@ -532,7 +549,9 @@ enum Guarded {
     Operation,
     Start(Start),
     ConnectApp,
-    /// Reads the repositories of the GitHub App at once.
+    /// Ends the connection with an account at GitHub.
+    RemoveAccount,
+    /// Reads the repositories of the GitHub Apps at once.
     ReadApp,
     /// The servers that this one manages.
     Servers,
@@ -592,6 +611,7 @@ impl Guarded {
             ["github-app", "connect"] => Some(Self::ConnectApp),
             ["github-app", "created"] => Some(Self::Start(Start::App)),
             ["github-app", "read"] => Some(Self::ReadApp),
+            ["accounts", "remove"] => Some(Self::RemoveAccount),
             ["jobs"] => Some(Self::Jobs),
             ["job-choices"] => Some(Self::JobChoices),
             ["jobs", id] => Some(Self::Job(id.to_owned())),
@@ -631,6 +651,7 @@ impl Guarded {
             Self::Session
             | Self::Start(Start::App)
             | Self::ConnectApp
+            | Self::RemoveAccount
             | Self::ReadApp
             | Self::Servers
             | Self::ServerCode
@@ -649,6 +670,7 @@ impl Guarded {
             | Self::Restart
             | Self::Start(_)
             | Self::ConnectApp
+            | Self::RemoveAccount
             | Self::ReadApp
             | Self::ServerCode
             | Self::RemoveServer
@@ -910,10 +932,8 @@ async fn carry_out<B: Sent>(
         Guarded::Operation => operation(manager.operation().as_ref()),
         // The answer comes before the operation ends.
         Guarded::Start(start) => operation(Some(&started(start, request, manager).await?)),
-        Guarded::ConnectApp => connect_app(request.headers(), manager),
-        Guarded::ReadApp => {
-            manager.read_app();
-            Ok(json_answer(&json!({})))
+        Guarded::ConnectApp | Guarded::RemoveAccount | Guarded::ReadApp => {
+            of_accounts(guarded, request, manager).await
         }
         // They need more than the manager and are answered before.
         Guarded::Servers
@@ -944,6 +964,30 @@ async fn carry_out<B: Sent>(
             Ok(json_answer(&json!({})))
         }
     }
+}
+
+/// Answers what changes the accounts at GitHub.
+async fn of_accounts<B: Sent>(
+    guarded: Guarded,
+    request: Request<B>,
+    manager: &Manager,
+) -> Result<Answer, Refusal> {
+    match guarded {
+        Guarded::ConnectApp => return connect_app(request, manager).await,
+        Guarded::RemoveAccount => {
+            let Removed { id } = read_as(request).await?;
+            manager.remove_account(&id)?;
+        }
+        _ => manager.read_app(),
+    }
+    Ok(json_answer(&json!({})))
+}
+
+/// Where the GitHub App is registered: in the account of the admin without an
+/// organization.
+#[derive(Deserialize)]
+struct Connected {
+    organization: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1131,9 +1175,11 @@ async fn started<B: Sent>(
 
 /// The form that registers a GitHub App. GitHub sends the browser back to
 /// the page that asks, which the checked `Origin` names.
-fn connect_app(headers: &HeaderMap, manager: &Manager) -> Result<Answer, Refusal> {
-    let origin = only_value(headers, &header::ORIGIN).ok_or(WRONG_ORIGIN)?;
-    serialized(Ok(manager.start_connect(origin)?))
+async fn connect_app<B: Sent>(request: Request<B>, manager: &Manager) -> Result<Answer, Refusal> {
+    let origin = only_value(request.headers(), &header::ORIGIN).ok_or(WRONG_ORIGIN)?;
+    let origin = origin.to_owned();
+    let Connected { organization } = read_as(request).await?;
+    serialized(Ok(manager.start_connect(&origin, organization.as_deref())?))
 }
 
 fn operation(operation: Option<&Operation>) -> Result<Answer, Refusal> {

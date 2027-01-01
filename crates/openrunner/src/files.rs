@@ -374,6 +374,37 @@ pub fn write_private_for_owner(path: &Path, contents: &[u8]) -> Result<(), FileE
     write_private(path, contents)
 }
 
+/// Makes the directory `dir` inside one that is there. Made by root, it goes
+/// to the owner of that one, whose service writes files in it.
+///
+/// # Errors
+///
+/// Fails when the directory cannot be made or its owner cannot be set. One
+/// that is there already is no failure.
+pub(crate) fn create_dir_for_owner(dir: &Path) -> io::Result<()> {
+    match fs::create_dir(dir) {
+        Ok(()) => give_to_owner(dir),
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        Err(error) => Err(error),
+    }
+}
+
+#[cfg(unix)]
+fn give_to_owner(dir: &Path) -> io::Result<()> {
+    // Only root can give a directory away.
+    if fs::metadata(dir)?.uid() != 0 {
+        return Ok(());
+    }
+    let owner = fs::metadata(dir.parent().unwrap_or(dir))?;
+    std::os::unix::fs::chown(dir, Some(owner.uid()), Some(owner.gid()))
+}
+
+#[cfg(windows)]
+#[expect(clippy::unnecessary_wraps, reason = "the other systems can fail here")]
+fn give_to_owner(_dir: &Path) -> io::Result<()> {
+    Ok(())
+}
+
 /// Writes the new file, lets `prepare` change it and puts it at `path`.
 /// Writes `contents` to `path` atomically, for every user to read.
 ///

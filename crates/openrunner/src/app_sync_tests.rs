@@ -17,7 +17,7 @@ use wiremock::{Mock, ResponseTemplate, Times};
 
 use super::*;
 use crate::gitea_registration::tests::gitea_registration;
-use crate::github_app::tests::connect_example;
+use crate::github_app::tests::{account, connect_account, connect_example};
 use crate::password::tests::Console;
 use crate::test_files::{PermissionsExt, mode, set_mode};
 
@@ -103,14 +103,13 @@ fn only_a_name_that_was_closed_here_for_the_same_repository_is_taken_over_on_git
     assert_eq!(names(&plan.adds), [(REPO_A, "example-host-repo-a", None)]);
 
     // Somebody added a registration under the name: it is theirs, the mark
-    // goes and nothing is closed or added.
+    // goes and nothing is closed.
     let theirs = local("example-host-repo-a", REPO_B, 9);
     let plan = plan_of(&[theirs], &[ours]);
-    assert_eq!(
-        (plan.kept, plan.closes, plan.adds),
-        (vec![], vec![], vec![])
-    );
-    assert_eq!(plan.taken, ["example-host-repo-a"]);
+    assert_eq!((plan.kept, plan.closes), (vec![], vec![]));
+    // The repository gets another name, and nothing on GitHub is taken over.
+    let other_name = [(REPO_A, "example-host-example-owner-repo-a", None)];
+    assert_eq!(names(&plan.adds), other_name);
 }
 
 #[test]
@@ -175,10 +174,32 @@ fn a_registration_that_cannot_be_read_is_not_closed_and_stops_new_ones() {
 
 #[test]
 fn a_name_that_another_registration_has_is_told_and_not_taken() {
-    let theirs = local("Example-Host-Repo-A", REPO_B, 3);
-    let plan = plan(MACHINE, &urls(&[REPO_A]), &[theirs], &[]);
+    let theirs = [
+        local("Example-Host-Repo-A", REPO_B, 3),
+        local("example-host-example-owner-repo-a", REPO_B, 4),
+    ];
+    let plan = plan(MACHINE, &urls(&[REPO_A]), &theirs, &[]);
     assert_eq!(plan.adds, []);
     assert_eq!(plan.taken, ["example-host-repo-a"]);
+}
+
+/// Two accounts often have a repository of the same name.
+#[test]
+fn the_name_of_the_account_tells_two_repositories_of_one_name_apart() {
+    const OTHER: &str = "https://github.com/example-org/repo-a";
+    let both = urls(&[REPO_A, OTHER]);
+    let first = plan(MACHINE, &both, &[], &[]);
+    let expected = [
+        (REPO_A, "example-host-repo-a", None),
+        (OTHER, "example-host-example-org-repo-a", None),
+    ];
+    assert_eq!(names(&first.adds), expected);
+
+    // One that was closed comes back under its own name.
+    let was = closed(mark("example-host-example-org-repo-a", OTHER, 9));
+    let again = plan(MACHINE, &urls(&[OTHER]), &[], &[was]);
+    let expected = [(OTHER, "example-host-example-org-repo-a", Some(9))];
+    assert_eq!(names(&again.adds), expected);
 }
 
 #[test]
@@ -197,7 +218,7 @@ fn a_name_holds_only_the_characters_of_a_registration_name() {
 }
 
 fn marks_in(dir: &TempDir, text: &str) -> Marks {
-    let marks = Marks::new(dir.path());
+    let marks = Marks::new(dir.path().join("marks"));
     fs::write(&marks.path, text).unwrap();
     fs::set_permissions(&marks.path, fs::Permissions::from_mode(0o600)).unwrap();
     marks
@@ -206,7 +227,7 @@ fn marks_in(dir: &TempDir, text: &str) -> Marks {
 #[test]
 fn the_marks_come_back_as_they_were_written() {
     let dir = TempDir::new().unwrap();
-    let marks = Marks::new(dir.path());
+    let marks = Marks::new(dir.path().join("marks"));
     assert_eq!(marks.read().unwrap(), []);
     let written = [mark("example-host-repo-a", REPO_A, 7)];
     marks.write(&written).unwrap();
@@ -218,7 +239,7 @@ fn the_marks_come_back_as_they_were_written() {
 #[test]
 fn the_oldest_closed_marks_go_when_the_file_is_full() {
     let dir = TempDir::new().unwrap();
-    let marks = Marks::new(dir.path());
+    let marks = Marks::new(dir.path().join("marks"));
     let old = closed(mark("old", REPO_A, 1));
     let new = closed(mark("new", REPO_B, 2));
     let open = (0..999).map(|number| mark(&format!("open-{number}"), REPO_A, number));
@@ -297,6 +318,22 @@ struct Fake {
 }
 
 impl Fake {
+    fn new(data: &Path, reads: &[Result<Option<Vec<&'static str>>, String>]) -> Self {
+        Self {
+            store: Registrations::new(data),
+            reads: RefCell::new(reads.iter().cloned().collect()),
+            read_count: Cell::new(0),
+            is_nowhere: Cell::new(false),
+            machine: Cell::new(None),
+            next_id: Cell::new(40),
+            busy: Cell::new(0),
+            refusal: RefCell::new(None),
+            added: RefCell::default(),
+            replaced: RefCell::default(),
+            closed: RefCell::default(),
+        }
+    }
+
     /// Writes the files of the registration `name` of `url`.
     fn register(&self, name: &str, url: &str, id: u64) {
         let dir = self.store.dir(name);
@@ -408,19 +445,7 @@ struct Machine {
 impl Machine {
     fn new(reads: &[Result<Option<Vec<&'static str>>, String>]) -> Self {
         let root = TempDir::new().unwrap();
-        let fake = Fake {
-            store: Registrations::new(root.path()),
-            reads: RefCell::new(reads.iter().cloned().collect()),
-            read_count: Cell::new(0),
-            is_nowhere: Cell::new(false),
-            machine: Cell::new(None),
-            next_id: Cell::new(40),
-            busy: Cell::new(0),
-            refusal: RefCell::new(None),
-            added: RefCell::default(),
-            replaced: RefCell::default(),
-            closed: RefCell::default(),
-        };
+        let fake = Fake::new(root.path(), reads);
         Self {
             root,
             fake,
@@ -432,7 +457,7 @@ impl Machine {
     }
 
     fn marks(&self) -> Marks {
-        Marks::new(self.root.path())
+        Marks::new(self.root.path().join("github-app-registrations.json"))
     }
 
     fn sync(&self) -> AppSync<&Fake> {
@@ -815,11 +840,10 @@ fn no_wait() -> Duration {
 }
 
 /// A server with the App of the tests, whose GitHub is `tls`.
-pub(crate) fn source(tls: &TlsMock, data: &Path) -> Source {
+pub(crate) fn source(tls: &TlsMock) -> Source {
     Source {
         api: Api::with_base(tls.url("/"), no_wait),
         client: tls.trusting_client(),
-        apps: AppStore::new(data),
         clock: SystemTime::now,
     }
 }
@@ -903,8 +927,12 @@ async fn the_repositories_are_those_of_the_installation_in_the_account_of_the_ow
     tokens(&tls, 12, 0).await;
     repositories(&tls, 1, &["repo-a"]).await;
 
-    let source = source(&tls, data.path());
-    let selection = source.read().await.unwrap().unwrap();
+    let source = source(&tls);
+    let selection = source
+        .read(&AppStore::new(data.path()))
+        .await
+        .unwrap()
+        .unwrap();
     let found = selection.repositories.iter().map(|one| one.url.clone());
     assert_eq!(found.collect::<Vec<_>>(), urls(&[REPO_A]));
     assert_eq!(selection.token.unwrap().expose(), INSTALLATION_TOKEN);
@@ -918,8 +946,12 @@ async fn an_app_that_only_another_account_installed_may_see_no_repository() {
     installations(&tls, installed_in(&[(12, "example-org")]), 1).await;
     tokens(&tls, 12, 0).await;
 
-    let source = source(&tls, data.path());
-    let selection = source.read().await.unwrap().unwrap();
+    let source = source(&tls);
+    let selection = source
+        .read(&AppStore::new(data.path()))
+        .await
+        .unwrap()
+        .unwrap();
     assert_eq!(selection.repositories, []);
     assert!(selection.token.is_none());
     let token = source.token(&selection, &urls(&[REPO_A])[0]).await;
@@ -936,7 +968,12 @@ async fn an_answer_of_github_that_cannot_be_used_is_a_failure_and_no_empty_list(
     connect_example(data.path());
     installations(&tls, refused, 1..).await;
     tokens(&tls, 11, 0).await;
-    assert!(source(&tls, data.path()).read().await.is_err());
+    assert!(
+        source(&tls)
+            .read(&AppStore::new(data.path()))
+            .await
+            .is_err()
+    );
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -950,7 +987,7 @@ async fn a_list_of_repositories_that_cannot_be_used_is_a_failure_and_no_shorter_
         installations(&tls, installed_in(&[(11, "example-owner")]), 1).await;
         tokens(&tls, 11, 1).await;
         repositories(&tls, total, &names).await;
-        let read = source(&tls, data.path()).read().await;
+        let read = source(&tls).read(&AppStore::new(data.path())).await;
         assert!(read.is_err(), "{total} {names:?}");
     }
 }
@@ -962,18 +999,384 @@ async fn a_file_of_the_app_that_cannot_be_used_is_a_failure_before_any_request()
 
     // A server without an App has nothing to read.
     let data = TempDir::new().unwrap();
-    let read = source(&tls, data.path()).read().await;
+    let read = source(&tls).read(&AppStore::new(data.path())).await;
     assert!(matches!(read, Ok(None)));
 
     let file = data.path().join("github-app.json");
     connect_example(data.path());
     set_mode(&file, 0o644);
     let before = fs::read(&file).unwrap();
-    assert!(source(&tls, data.path()).read().await.is_err());
+    assert!(
+        source(&tls)
+            .read(&AppStore::new(data.path()))
+            .await
+            .is_err()
+    );
     assert_eq!(fs::read(&file).unwrap(), before);
 
     fs::remove_file(&file).unwrap();
     files::write_private(&file, b"{").unwrap();
-    assert!(source(&tls, data.path()).read().await.is_err());
+    assert!(
+        source(&tls)
+            .read(&AppStore::new(data.path()))
+            .await
+            .is_err()
+    );
     assert_eq!(fs::read(&file).unwrap(), b"{");
+}
+
+// Several accounts.
+
+const ORG_A: &str = "https://github.com/example-org/repo-a";
+const ORG_B: &str = "https://github.com/example-org/repo-b";
+
+/// A machine that is connected with the accounts `example-owner` (the App 7)
+/// and `example-org` (the App 8).
+struct Connected {
+    root: TempDir,
+    owner: Fake,
+    org: Fake,
+    removed: Fake,
+    resting: Cell<bool>,
+    turn: watch::Sender<bool>,
+    seen: SeenAccounts,
+    asked: Rc<Notify>,
+    log: Rc<RefCell<Console>>,
+}
+
+/// The work of one account of [`Connected`].
+struct OfAccount<'a>(&'a Fake, Option<Account>);
+
+impl Work for OfAccount<'_> {
+    async fn read(&self) -> Result<Option<Selection>, String> {
+        // As the files of the App tell.
+        let store = self.1.as_ref().map(|account| &account.store);
+        if let Some(store) = store {
+            let app = store.app().map_err(|error| error.to_string())?;
+            if app.is_none() {
+                return Ok(None);
+            }
+        }
+        (&self.0).read().await
+    }
+
+    async fn token(&self, url: &GitHubUrl) -> Result<Secret, String> {
+        (&self.0).token(url).await
+    }
+
+    fn is_there(&self) -> bool {
+        self.1.as_ref().is_none_or(|it| it.store.is_taken())
+    }
+
+    fn add(
+        &self,
+        addition: &Addition,
+        token: Secret,
+    ) -> Result<oneshot::Receiver<Outcome>, OperationError> {
+        (&self.0).add(addition, token)
+    }
+
+    fn close(&self, name: &str) -> Result<oneshot::Receiver<Outcome>, OperationError> {
+        (&self.0).close(name)
+    }
+}
+
+impl<'a> Works for &'a Connected {
+    type Work = OfAccount<'a>;
+
+    fn of(&self, account: Option<&Account>) -> OfAccount<'a> {
+        let fake = match account.map(|account| account.id.as_str()) {
+            None => &self.removed,
+            Some("7") => &self.owner,
+            Some(_) => &self.org,
+        };
+        OfAccount(fake, account.cloned())
+    }
+
+    fn is_resting(&self) -> bool {
+        self.resting.get()
+    }
+}
+
+impl Connected {
+    fn new(owner: &[&'static str], org: &[&'static str]) -> Self {
+        let root = TempDir::new().unwrap();
+        connect_example(root.path());
+        connect_account(root.path(), 8, "example-org");
+        let fake = |reads: &[&'static str], next_id: u64| {
+            let fake = Fake::new(root.path(), &[Ok(Some(reads.to_vec()))]);
+            fake.next_id.set(next_id);
+            fake
+        };
+        Self {
+            owner: fake(owner, 40),
+            org: fake(org, 80),
+            removed: fake(&[], 0),
+            root,
+            resting: Cell::new(false),
+            turn: watch::Sender::new(true),
+            seen: SeenAccounts::default(),
+            asked: Rc::default(),
+            log: Rc::default(),
+        }
+    }
+
+    fn apps(&self) -> Apps {
+        Apps::new(self.root.path())
+    }
+
+    async fn while_following(&self, owner: impl Future<Output = ()>) {
+        self.while_following_at(FAST, owner).await;
+    }
+
+    /// Runs `owner` while the accounts are followed at `pace`.
+    async fn while_following_at(&self, pace: Pace, owner: impl Future<Output = ()>) {
+        let syncs = AccountSyncs {
+            works: self,
+            apps: self.apps(),
+            store: self.owner.store.clone(),
+            machine: MACHINE.to_owned(),
+            is_on: self.turn.subscribe(),
+            seen: Rc::clone(&self.seen),
+            asked: Rc::clone(&self.asked),
+            clock: || UNIX_EPOCH + Duration::from_secs(1_700_000_000),
+        };
+        tokio::select! {
+            ended = syncs.follow(pace, &self.log) => panic!("the following ended: {ended:?}"),
+            () = owner => {}
+        }
+    }
+
+    /// Lets GitHub answer `read` for the account of `fake` from now on, and
+    /// waits until a look used it.
+    async fn now_reads(&self, fake: &Fake, read: Result<Option<Vec<&'static str>>, String>) {
+        fake.reads.replace(VecDeque::from([read]));
+        self.asked.notify_one();
+        tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+
+    fn remove(&self, id: &str) {
+        self.apps().remove(id).unwrap();
+        self.asked.notify_one();
+    }
+
+    fn registrations(&self) -> Vec<String> {
+        self.owner.store.names().unwrap()
+    }
+}
+
+const SHORT: Duration = Duration::from_secs(1);
+
+/// The rule that everything else rests on: what one account lists never
+/// closes a registration of another one.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn only_the_account_of_a_registration_can_close_it() {
+    let server = Connected::new(&[REPO_A], &[ORG_A, ORG_B]);
+    let all = [
+        "example-host-example-org-repo-a",
+        "example-host-repo-a",
+        "example-host-repo-b",
+    ];
+    server
+        .while_following(async {
+            tokio::time::sleep(SHORT).await;
+            assert_eq!(server.registrations(), all);
+            let seen = server.seen.borrow().clone();
+            let count = |id: &str| seen[id].repositories;
+            assert_eq!((count("7"), count("8")), (Some(1), Some(2)));
+
+            // An account that cannot be read closes nothing, and neither does
+            // the other one.
+            let down = Err("GitHub answered 401".to_owned());
+            server.now_reads(&server.org, down).await;
+            assert_eq!(server.registrations(), all);
+            let failure = server.seen.borrow()["8"].failure.clone();
+            assert_eq!(failure.as_deref(), Some("GitHub answered 401"));
+            assert_eq!(server.seen.borrow()["7"].failure, None);
+
+            // Only its own registration goes, after a second read.
+            let before = server.owner.read_count.get();
+            server.now_reads(&server.owner, Ok(Some(vec![]))).await;
+            assert_eq!(server.owner.read_count.get(), before + 2);
+            assert_eq!(*server.owner.closed.borrow(), ["example-host-repo-a"]);
+            assert_eq!(server.registrations(), [all[0], all[2]]);
+
+            server.now_reads(&server.org, Ok(Some(vec![ORG_B]))).await;
+            assert_eq!(server.registrations(), ["example-host-repo-b"]);
+        })
+        .await;
+    // Each look at the healthy account would make the failure news again.
+    let line =
+        "The repositories of the GitHub App of example-org were not read: GitHub answered 401";
+    assert_eq!(server.log.borrow().errors, [line]);
+    assert_eq!(*server.removed.closed.borrow(), [] as [&str; 0]);
+}
+
+/// The owner removed the account and wants none of its jobs, also while the
+/// server does not follow the choice of repositories.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_removed_account_loses_only_the_registrations_opened_for_it() {
+    for is_on in [true, false] {
+        let server = Connected::new(&[REPO_A], &[ORG_B]);
+        server.owner.register("by-hand", ORG_A, 5);
+        server
+            .while_following(async {
+                tokio::time::sleep(SHORT).await;
+                assert_eq!(server.registrations().len(), 3);
+                server.turn.send_replace(is_on);
+                tokio::time::sleep(SHORT).await;
+                let reads = server.org.read_count.get();
+                server.remove("8");
+                tokio::time::sleep(SHORT).await;
+                assert_eq!(server.registrations(), ["by-hand", "example-host-repo-a"]);
+                assert_eq!(*server.removed.closed.borrow(), ["example-host-repo-b"]);
+                assert_eq!(server.org.read_count.get(), reads);
+                assert!(!server.seen.borrow().contains_key("8"));
+            })
+            .await;
+        let line = "The registration example-host-repo-b was closed, because its GitHub account \
+                    is connected no more.";
+        let written = server.log.borrow().output().to_owned();
+        assert!(written.contains(line), "{written}");
+    }
+}
+
+/// GitHub still lists a closed registration, so only its number lets the
+/// server take the name again. The account has a new App by then.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn an_account_that_is_connected_again_gets_its_registrations_back() {
+    let server = Connected::new(&[REPO_A], &[ORG_A]);
+    let name = "example-host-example-org-repo-a";
+    server
+        .while_following(async {
+            tokio::time::sleep(SHORT).await;
+            server.remove("8");
+            tokio::time::sleep(SHORT).await;
+            assert_eq!(server.registrations(), ["example-host-repo-a"]);
+
+            connect_account(server.root.path(), 9, "Example-Org");
+            tokio::time::sleep(FAST.soon + SHORT).await;
+            assert_eq!(server.registrations(), [name, "example-host-repo-a"]);
+            assert_eq!(*server.org.replaced.borrow(), [format!("{name} 80")]);
+        })
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn an_account_that_is_back_before_the_close_keeps_its_registrations() {
+    let server = Connected::new(&[REPO_A], &[ORG_A]);
+    server
+        .while_following(async {
+            tokio::time::sleep(SHORT).await;
+            server.remove("8");
+            connect_account(server.root.path(), 9, "example-org");
+            tokio::time::sleep(FAST.soon + SHORT).await;
+            assert_eq!(server.registrations().len(), 2);
+            assert_eq!(*server.removed.closed.borrow(), [] as [&str; 0]);
+            assert_eq!(server.org.added.borrow().len(), 1);
+            // The new App can close it later.
+            server.now_reads(&server.org, Ok(Some(vec![]))).await;
+            assert_eq!(server.registrations(), ["example-host-repo-a"]);
+        })
+        .await;
+}
+
+/// The registrations of a large account open for minutes, and the owner may
+/// remove it meanwhile.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn an_account_that_is_removed_while_its_registrations_open_keeps_none() {
+    for id in ["7", "8"] {
+        let server = Connected::new(&[REPO_A, REPO_B], &[ORG_A, ORG_B]);
+        let fake = if id == "7" {
+            &server.owner
+        } else {
+            &server.org
+        };
+        let pace = Pace {
+            between: SHORT,
+            ..FAST
+        };
+        server
+            .while_following_at(pace, async {
+                while fake.added.borrow().is_empty() {
+                    tokio::time::sleep(Duration::from_millis(1)).await;
+                }
+                server.remove(id);
+                tokio::time::sleep(FAST.soon + SHORT * 4).await;
+                assert_eq!(fake.added.borrow().len(), 1);
+                assert_eq!(*server.removed.closed.borrow(), *fake.added.borrow());
+                assert_eq!(server.registrations().len(), 2);
+            })
+            .await;
+    }
+}
+
+/// The account whose file cannot be read may be the owner of any mark.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn nothing_is_closed_for_a_removed_account_while_another_one_is_unknown() {
+    let server = Connected::new(&[REPO_A], &[ORG_B]);
+    let file = server.root.path().join("github-app.json");
+    server
+        .while_following(async {
+            tokio::time::sleep(SHORT).await;
+            let good = fs::read(&file).unwrap();
+            files::write_private(&file, b"{").unwrap();
+            server.remove("8");
+            tokio::time::sleep(SHORT).await;
+            assert_eq!(server.registrations().len(), 2);
+            files::write_private(&file, &good).unwrap();
+            tokio::time::sleep(FAST.interval + FAST.soon).await;
+            assert_eq!(server.registrations(), ["example-host-repo-a"]);
+        })
+        .await;
+}
+
+/// Earlier versions have no way to remove an account but to delete its file,
+/// and keep the registrations then.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_file_of_an_app_that_is_taken_away_by_hand_closes_nothing() {
+    let server = Connected::new(&[REPO_A], &[ORG_B]);
+    server
+        .while_following(async {
+            tokio::time::sleep(SHORT).await;
+            fs::remove_file(server.root.path().join("github-app.json")).unwrap();
+            fs::remove_file(account(server.root.path(), 8).store.path()).unwrap();
+            server.asked.notify_one();
+            tokio::time::sleep(FAST.interval * 2).await;
+            assert_eq!(server.registrations().len(), 2);
+            assert!(server.seen.borrow().is_empty());
+        })
+        .await;
+}
+
+/// The Apps of the center choose the repositories of a member.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn the_accounts_of_a_member_are_not_read() {
+    let server = Connected::new(&[REPO_A], &[ORG_B]);
+    server.resting.set(true);
+    server
+        .while_following(async {
+            tokio::time::sleep(FAST.interval * 2).await;
+            assert_eq!(server.owner.read_count.get(), 0);
+            assert_eq!(server.org.read_count.get(), 0);
+            server.resting.set(false);
+            tokio::time::sleep(FAST.soon + SHORT).await;
+            assert_eq!(server.registrations().len(), 2);
+        })
+        .await;
+}
+
+/// An account that the owner does not finish must not slow the others down
+/// or make them ask GitHub every few seconds.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn each_account_is_read_at_its_own_pace() {
+    let server = Connected::new(&[REPO_A], &[]);
+    server.org.is_nowhere.set(true);
+    server
+        .while_following(async {
+            tokio::time::sleep(Duration::from_mins(50)).await;
+            assert_eq!(server.org.read_count.get(), 4);
+            assert_eq!(server.owner.read_count.get(), 1);
+        })
+        .await;
 }

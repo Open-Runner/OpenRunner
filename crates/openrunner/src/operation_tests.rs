@@ -20,7 +20,7 @@ use crate::configure::tests as adding;
 use crate::configure::tests::{NAME, REGISTRATION_TOKEN, URL};
 use crate::configure_gitea::tests as on_gitea;
 use crate::gitea_registration::{self, GiteaRegistration};
-use crate::github_app::tests::{example_app, new_pem, registered};
+use crate::github_app::tests::{connect_example, example_app, new_pem, registered};
 use crate::password::tests::Console;
 use crate::remove::tests as removing;
 use crate::remove::tests::REMOVE_TOKEN;
@@ -41,6 +41,11 @@ pub(crate) fn end(current: &Current, state: State) {
     current.0.borrow_mut().as_mut().unwrap().state = state;
 }
 
+/// Gives the operation the name that only its end tells.
+pub(crate) fn name_it(current: &Current, name: &str) {
+    name.clone_into(&mut current.0.borrow_mut().as_mut().unwrap().name);
+}
+
 /// The operations of a process that has no GitHub to talk to.
 pub(crate) fn offline(
     data: &Path,
@@ -55,7 +60,7 @@ pub(crate) fn offline(
         pause: adding::no_pause,
     };
     let host = Rc::new(RefCell::new(adding::host()));
-    let apps = AppStore::new(data);
+    let apps = Apps::new(data);
     operations(
         github,
         Registrations::new(data),
@@ -110,7 +115,7 @@ impl Machine {
         let (operations, worker) = operations(
             github,
             Registrations::new(&data),
-            AppStore::new(&data),
+            Apps::new(&data),
             Rc::clone(&host),
             settings,
             Rc::clone(&updates),
@@ -1099,9 +1104,11 @@ async fn a_registered_app_is_kept_when_the_operation_is_done() {
     let started = machine.operations.connect(CODE.to_owned());
     let ended = machine.carried_out(started).await;
 
-    assert_eq!(ended, done(1, Kind::Connect, "github-app"));
-    let apps = AppStore::new(&machine.data());
-    assert_eq!(apps.app().unwrap(), Some(example_app()));
+    // The account is known only now.
+    assert_eq!(ended, done(1, Kind::Connect, "example-owner"));
+    let apps = Apps::new(&machine.data());
+    let kept = apps.of_owner("example-owner").unwrap();
+    assert_eq!(kept, Some(example_app()));
     assert_eq!(machine.logged(), Vec::<String>::new());
     assert_eq!(
         adding::calls(&tls).await,
@@ -1171,25 +1178,42 @@ async fn a_connection_without_a_code_is_told_in_a_line_that_can_be_read() {
     assert_eq!(adding::calls(&tls).await, Vec::<String>::new());
 }
 
-/// The code is good for one exchange, and a second App would take the place
-/// of the key that the registrations of the first one need.
+/// GitHub tells only with the App whose account it is, so the code is spent.
 #[tokio::test(flavor = "current_thread")]
-async fn a_server_with_an_app_takes_no_second_one_and_spends_no_code() {
+async fn an_account_that_is_connected_gets_no_second_app() {
     let tls = TlsMock::start().await;
+    let created = ResponseTemplate::new(201).set_body_json(registered(&new_pem()));
+    adding::mount(&tls, "POST", &conversions(), created).await;
     let machine = connecting(&tls, tls.url("/"));
-    // The file appears while the operation waits for its turn.
-    let started = machine.operations.connect(CODE.to_owned());
-    fs::write(app_file(&machine), "{}").unwrap();
+    connect_example(&machine.data());
+    let before = fs::read(app_file(&machine)).unwrap();
 
+    let started = machine.operations.connect(CODE.to_owned());
     let ended = machine.carried_out(started).await;
 
     assert_eq!(
         (ended.state, ended.code),
         (State::Failed, Some("app_connected"))
     );
-    let again = machine.operations.connect(CODE.to_owned());
-    assert!(matches!(again, Err(OperationError::Connected)), "{again:?}");
-    assert_eq!(machine.operations.current(), Some(ended));
-    assert_eq!(fs::read_to_string(app_file(&machine)).unwrap(), "{}");
-    assert_eq!(adding::calls(&tls).await, Vec::<String>::new());
+    assert_eq!(fs::read(app_file(&machine)).unwrap(), before);
+    assert!(!machine.data().join("github-apps").exists());
+}
+
+/// The App of a second account goes beside the first one.
+#[tokio::test(flavor = "current_thread")]
+async fn another_account_is_connected_beside_the_first_one() {
+    let tls = TlsMock::start().await;
+    let mut other = registered(&new_pem());
+    other["id"] = json!(8);
+    other["owner"]["login"] = json!("example-org");
+    let created = ResponseTemplate::new(201).set_body_json(other);
+    adding::mount(&tls, "POST", &conversions(), created).await;
+    let machine = connecting(&tls, tls.url("/"));
+    connect_example(&machine.data());
+
+    let started = machine.operations.connect(CODE.to_owned());
+    let ended = machine.carried_out(started).await;
+
+    assert_eq!(ended, done(1, Kind::Connect, "example-org"));
+    assert_eq!(Apps::new(&machine.data()).accounts().unwrap().len(), 2);
 }

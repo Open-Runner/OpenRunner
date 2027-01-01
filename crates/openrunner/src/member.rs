@@ -23,7 +23,7 @@ use tokio::time::Instant;
 use url::Url;
 
 use crate::app_sync::{
-    Addition, AppSync, Chooser, LastRead, Marks, Seen as AppRead, Selection, Work,
+    Addition, AppSync, CENTER_LIMIT, Chooser, LastRead, Marks, Seen as AppRead, Selection, Work,
 };
 use crate::center::{self, Join, Joined};
 use crate::command::Terminal;
@@ -601,6 +601,9 @@ fn repositories(share: &Share) -> Result<Vec<GitHubUrl>, String> {
         let url = url.filter(|url| matches!(url.scope(), Scope::Repository { .. }));
         url.ok_or_else(|| "the center named what is no repository".to_owned())
     };
+    if share.repositories.len() > CENTER_LIMIT {
+        return Err("the center gives more repositories than this server can keep".to_owned());
+    }
     share.repositories.iter().map(parse).collect()
 }
 
@@ -650,7 +653,9 @@ impl Work for FromCenter {
         if let Some(last) = self.read_at.get() {
             tokio::time::sleep_until(last + self.apart).await;
         }
-        let answer = self.call(REPOSITORIES, Value::Null).await;
+        let answer = self
+            .call(REPOSITORIES, json!({ "limit": CENTER_LIMIT }))
+            .await;
         self.read_at.set(Some(Instant::now()));
         let share: Share = serde_json::from_value(answer?)
             .map_err(|_| "the center did not answer with repositories")?;

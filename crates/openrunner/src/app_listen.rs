@@ -24,7 +24,7 @@ use tokio::task::JoinSet;
 use crate::app_connect::{CREATED, Created, Pending, START, STATE_LIFE, exchange};
 use crate::app_page::{self, STYLE_PATH, Told};
 use crate::command::Terminal;
-use crate::github_app::{AppStore, AppStoreError, ConnectedApp};
+use crate::github_app::{Apps, ConnectedApp};
 use crate::password::PasswordError;
 use crate::serve::one_line;
 use crate::web::{ACCEPT_WAIT, Answer, HEADER_LIMIT, HEADERS, MAX_BUFFER, local_names, only_value};
@@ -33,7 +33,6 @@ const MAX_CONNECTIONS: usize = 16;
 /// How long the browser may take to read the page that tells the end.
 const LAST_ANSWER: Duration = Duration::from_secs(5);
 
-const TAKEN: &str = "This server has a GitHub App already.";
 const NOT_CONNECTED: &str = "No GitHub App was connected within one hour. Nothing was changed \
                              on this server.";
 const APP_LEFT: &str = "If your GitHub account shows the new App under Settings > Developer \
@@ -49,14 +48,15 @@ struct Flow {
     names: [String; 2],
     api: Api,
     client: Client,
-    apps: AppStore,
+    apps: Apps,
     ended: mpsc::UnboundedSender<Ended>,
     /// Gets a word each time a page asks for its style.
     styled: mpsc::UnboundedSender<()>,
 }
 
 /// The command `app connect` for the server `machine`: writes the address
-/// of the page that registers the App, serves that page and takes the App
+/// of the page that registers the App in `organization` or in the account of
+/// the admin, serves that page and takes the App
 /// when GitHub sends the browser back. Returns whether the server has the
 /// App now. It runs in a `LocalSet`.
 ///
@@ -67,24 +67,22 @@ struct Flow {
 pub async fn connect<T: Terminal>(
     api: &Api,
     client: &Client,
-    apps: &AppStore,
+    apps: &Apps,
     machine: &str,
+    organization: Option<&str>,
     terminal: &mut T,
 ) -> Result<bool, PasswordError> {
     // GitHub registers the App before the server gets it, so no address is
     // written while the server could not keep the App.
-    if let Err(error) = apps.check_room() {
-        terminal.write_error(&match error {
-            AppStoreError::Connected => TAKEN.to_owned(),
-            other => format!("This server cannot keep a GitHub App: {other}."),
-        })?;
+    if let Err(error) = apps.check_new(organization) {
+        terminal.write_error(&format!("No GitHub App can be connected: {error}."))?;
         return Ok(false);
     }
     let listener = TcpListener::bind((Ipv4Addr::LOCALHOST, 0)).await?;
     let address = listener.local_addr()?;
     let names = local_names(address);
     let pending = Pending::default();
-    let start = pending.open_page(machine, &format!("http://{}", names[0]))?;
+    let start = pending.open_page(machine, &format!("http://{}", names[0]), organization)?;
     let (ended, end) = mpsc::unbounded_channel();
     let (styled, style) = mpsc::unbounded_channel();
     let flow = Rc::new(Flow {
@@ -109,7 +107,7 @@ fn invitation(start: &str, port: u16) -> String {
          From another computer, open a tunnel to this server first and keep it open. Write \
          the name that you use for this server with ssh in the place of SERVER:\n\n  \
          ssh -L {port}:127.0.0.1:{port} SERVER\n\n\
-         GitHub registers an App for this server in your account and then lets you choose its \
+         GitHub registers an App for this server in the account and then lets you choose its \
          repositories. The command ends when the App is registered, or after one hour.\n"
     )
 }

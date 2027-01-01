@@ -31,7 +31,9 @@ fn secret_of(address: &str) -> &str {
 
 #[test]
 fn the_form_registers_a_private_app_that_may_manage_the_registrations() {
-    let form = Pending::default().open("example-host", ORIGIN).unwrap();
+    let form = Pending::default()
+        .open("example-host", ORIGIN, None)
+        .unwrap();
 
     // 32 random bytes in base64 without padding.
     assert_eq!(state_of(&form).len(), 43);
@@ -56,12 +58,12 @@ fn the_form_registers_a_private_app_that_may_manage_the_registrations() {
 #[test]
 fn only_an_app_of_a_server_with_an_address_of_its_own_brings_the_owner_back() {
     let pending = Pending::default();
-    let manifest = manifest_of(&pending.open("example-host", ORIGIN).unwrap());
+    let manifest = manifest_of(&pending.open("example-host", ORIGIN, None).unwrap());
     assert_eq!(manifest["setup_url"], "https://runner.example.com/");
     assert_eq!(manifest["setup_on_update"], true);
 
-    let local = pending.open("example-host", "http://127.0.0.1:8123/");
-    let address = pending.open_page("example-host", LOCAL).unwrap();
+    let local = pending.open("example-host", "http://127.0.0.1:8123/", None);
+    let address = pending.open_page("example-host", LOCAL, None).unwrap();
     let page = pending.page(secret_of(&address)).unwrap();
     for form in [local.unwrap(), page] {
         let manifest = manifest_of(&form);
@@ -71,10 +73,23 @@ fn only_an_app_of_a_server_with_an_address_of_its_own_brings_the_owner_back() {
 }
 
 #[test]
+fn the_app_of_an_organization_is_registered_there() {
+    let pending = Pending::default();
+    let form = pending.open("example-host", ORIGIN, Some("example-org"));
+    let address = pending.open_page("example-host", LOCAL, Some("example-org"));
+    let page = pending.page(secret_of(&address.unwrap())).unwrap();
+    for form in [form.unwrap(), page] {
+        let start = "https://github.com/organizations/example-org/settings/apps/new?state=";
+        assert_eq!(form.action.strip_prefix(start).unwrap().len(), 43);
+        assert_eq!(manifest_of(&form)["public"], false);
+    }
+}
+
+#[test]
 fn every_form_has_its_own_secret_and_its_own_name() {
     let pending = Pending::default();
-    let first = pending.open("example-host", ORIGIN).unwrap();
-    let second = pending.open("example-host", ORIGIN).unwrap();
+    let first = pending.open("example-host", ORIGIN, None).unwrap();
+    let second = pending.open("example-host", ORIGIN, None).unwrap();
     assert_ne!(state_of(&first), state_of(&second));
     assert_ne!(manifest_of(&first)["name"], manifest_of(&second)["name"]);
 }
@@ -83,7 +98,7 @@ fn every_form_has_its_own_secret_and_its_own_name() {
 fn the_name_of_any_machine_is_one_that_github_takes() {
     let long = "a".repeat(300);
     for machine in ["", "ö ş/../\"<x>\n", &long, "Example.Host_01"] {
-        let form = Pending::default().open(machine, ORIGIN).unwrap();
+        let form = Pending::default().open(machine, ORIGIN, None).unwrap();
         let manifest = manifest_of(&form);
         let name = manifest["name"].as_str().unwrap();
         assert!(name.len() <= 34, "{name}");
@@ -105,7 +120,7 @@ async fn only_the_secret_of_the_form_that_is_out_is_taken_until_the_form_ends() 
     let pending = Pending::default();
     assert!(!pending.holds(""));
 
-    let form = pending.open("example-host", ORIGIN).unwrap();
+    let form = pending.open("example-host", ORIGIN, None).unwrap();
     let state = state_of(&form).to_owned();
     for wrong in ["", "x", &state[..42], &format!("{state}x")] {
         assert!(!pending.holds(wrong), "{wrong}");
@@ -116,8 +131,8 @@ async fn only_the_secret_of_the_form_that_is_out_is_taken_until_the_form_ends() 
     assert!(!pending.holds(&state));
 
     // The form before the last one is out no more.
-    let old = pending.open("example-host", ORIGIN).unwrap();
-    let new = pending.open("example-host", ORIGIN).unwrap();
+    let old = pending.open("example-host", ORIGIN, None).unwrap();
+    let new = pending.open("example-host", ORIGIN, None).unwrap();
     assert!(!pending.holds(state_of(&old)));
     assert!(pending.holds(state_of(&new)));
 }
@@ -125,7 +140,7 @@ async fn only_the_secret_of_the_form_that_is_out_is_taken_until_the_form_ends() 
 #[tokio::test(start_paused = true)]
 async fn the_secret_is_taken_for_one_hour() {
     let pending = Pending::default();
-    let form = pending.open("example-host", ORIGIN).unwrap();
+    let form = pending.open("example-host", ORIGIN, None).unwrap();
     tokio::time::advance(Duration::from_secs(3599)).await;
     assert!(pending.holds(state_of(&form)));
 
@@ -140,7 +155,7 @@ async fn the_page_of_a_form_opens_only_with_the_secret_of_its_address() {
     let pending = Pending::default();
     assert_eq!(pending.page(""), None);
 
-    let address = pending.open_page("example-host", LOCAL).unwrap();
+    let address = pending.open_page("example-host", LOCAL, None).unwrap();
     let secret = secret_of(&address).to_owned();
     // 32 random bytes in base64 without padding.
     assert_eq!(secret.len(), 43);
@@ -164,7 +179,7 @@ async fn the_page_of_a_form_opens_only_with_the_secret_of_its_address() {
     tokio::time::advance(Duration::from_secs(3601)).await;
     assert_eq!(pending.page(&secret), None);
 
-    let address = pending.open_page("example-host", LOCAL).unwrap();
+    let address = pending.open_page("example-host", LOCAL, None).unwrap();
     assert_ne!(secret_of(&address), secret);
     pending.end();
     assert_eq!(pending.page(secret_of(&address)), None);
@@ -173,7 +188,7 @@ async fn the_page_of_a_form_opens_only_with_the_secret_of_its_address() {
 #[test]
 fn a_form_for_a_page_of_the_admin_has_no_page_of_its_own() {
     let pending = Pending::default();
-    let form = pending.open("example-host", ORIGIN).unwrap();
+    let form = pending.open("example-host", ORIGIN, None).unwrap();
     assert_eq!(pending.page(""), None);
     assert_eq!(pending.page(state_of(&form)), None);
 }

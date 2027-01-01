@@ -77,6 +77,9 @@ const UPDATE_OPTIONS: [&str; 4] = ["check", "version", "bin-link", "force"];
 /// The option of `join`.
 pub const NAME: &str = "name";
 
+/// The option of `app connect`.
+pub const ORGANIZATION: &str = "organization";
+
 /// The option of `set`.
 pub const REGISTRATION: &str = "registration";
 
@@ -96,8 +99,8 @@ const COMMANDS: [(&str, &[&str]); 16] = [
     (LEAVE, &[]),
     (WEB_PASSWORD, &[]),
     (MCP_TOKEN, &[]),
-    (APP, &[]),
-    (CONNECT, &[]),
+    (APP, &[ORGANIZATION]),
+    (CONNECT, &[ORGANIZATION]),
 ];
 
 /// The usage text of the commands `OpenRunner` has.
@@ -115,7 +118,7 @@ Commands:
  openrunner set           Changes a setting in the config file and in the running service
  openrunner web-password  Asks for a password and prints its config line for the web interface
  openrunner mcp-token     Makes a token for MCP clients and prints its config line
- openrunner app connect   Connects this server with a GitHub App of its own in your account
+ openrunner app connect   Connects this server with a GitHub App of its own in a GitHub account
  openrunner join          Makes this server one of the servers of a center
  openrunner leave         Takes this server away from its center
 

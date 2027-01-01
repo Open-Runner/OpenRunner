@@ -17,7 +17,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
-use crate::distribution::{Distributor, LOOK, REPOSITORIES, Rule, TOKEN};
+use crate::distribution::{self, Distributor, LOOK, REPOSITORIES, Rule, TOKEN};
 use crate::files::{self, Access, FileError};
 use crate::member::{HELLO, Membership};
 use crate::password::PasswordError;
@@ -244,6 +244,13 @@ impl Center {
         self.distributor.set(distributor).ok();
     }
 
+    /// Lets the members read their repositories again.
+    pub fn tell_members(&self) {
+        if let Some(distributor) = self.distributor.get() {
+            distributor.tell();
+        }
+    }
+
     /// The members; none without the file. Each call reads the file.
     fn stored(&self) -> Result<Stored, CenterError> {
         let Some(text) = files::read_text_if_present(&self.path, Access::Private)? else {
@@ -356,9 +363,7 @@ impl Center {
         };
         member.rule = rule;
         self.write(&stored)?;
-        if let Some(distributor) = self.distributor.get() {
-            distributor.tell();
-        }
+        self.tell_members();
         Ok(true)
     }
 
@@ -555,7 +560,11 @@ impl Serve for OfMember<'_> {
                 let about = self
                     .about()
                     .ok_or("the center does not know this server yet")?;
-                let share = distributor.share(&rule, &about.os, &about.architecture);
+                let limit = body["limit"]
+                    .as_u64()
+                    .and_then(|it| usize::try_from(it).ok());
+                let limit = limit.unwrap_or(distribution::MEMBER_LIMIT);
+                let share = distributor.share(&rule, &about.os, &about.architecture, limit);
                 serde_json::to_value(share.await?).map_err(|error| error.to_string())
             }
             TOKEN => {

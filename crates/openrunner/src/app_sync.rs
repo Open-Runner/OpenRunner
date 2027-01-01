@@ -1,12 +1,13 @@
-//! The registrations that the GitHub App of the server leads to. While the
-//! setting `github_app_sync` is on, a serving process reads now and then
-//! which repositories the owner chose for the App. A chosen repository
+//! The registrations that the GitHub Apps of the server lead to, one App for
+//! each connected account. While the setting `github_app_sync` is on, a
+//! serving process reads now and then which repositories the owner chose. A chosen repository
 //! without a registration on this machine gets one, and a registration that
 //! was opened here in this way is closed when its repository is chosen no
-//! more. A registration that somebody else added is never changed.
+//! more. A registration that somebody else added is never changed, and what an
+//! account lists never closes a registration of another one.
 
 use std::cell::RefCell;
-use std::collections::BTreeSet;
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -19,6 +20,7 @@ use openrunner_protocol::timestamp::millisecond_utc;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use tokio::sync::{Notify, oneshot, watch};
+use tokio::time::Instant;
 
 use crate::auto_update::turned_on;
 use crate::command::Terminal;
@@ -26,24 +28,24 @@ use crate::config::LogLevel;
 use crate::distribution::Distributor;
 use crate::files::{self, Access, FileError};
 use crate::gitea_registration;
-use crate::github_app::AppStore;
+use crate::github_app::{Account, AppStore, Apps};
 use crate::manage::Manager;
 use crate::operation::{OperationError, Outcome, ProductLabel, State};
 use crate::registration::RegistrationDir;
 use crate::registrations::Registrations;
 use crate::serve::{one_line, turned};
 
-const FILE: &str = "github-app-registrations.json";
-
 /// The marks of the registrations that the center of this server asked for.
-/// A file of its own keeps the one above readable for older versions.
 const CENTER_FILE: &str = "center-registrations.json";
 
-/// The most registrations that the file of the marks is read for.
-const MARK_LIMIT: usize = 1000;
+/// The most marks of one App, and the size of the largest file of them.
+const OF_APP: (usize, u64) = (1000, 512 * 1024);
 
-/// The largest file of the marks: [`MARK_LIMIT`] marks of 512 bytes.
-const FILE_BYTES: u64 = 512 * 1024;
+/// The same for a center, which gives the repositories of all its accounts.
+const OF_CENTER: (usize, u64) = (CENTER_LIMIT, 5 * 1024 * 1024);
+
+/// The most registrations that a member opens for its center.
+pub const CENTER_LIMIT: usize = 10_000;
 
 /// The most failures that are kept as written.
 const TOLD_LIMIT: usize = 1000;
@@ -93,10 +95,10 @@ pub struct Mark {
     pub closed: bool,
 }
 
-/// The marks of `marks` that fit in the file: the oldest closed ones go
-/// first.
-fn fitting(marks: &[Mark]) -> Vec<Mark> {
-    let mut over = marks.len().saturating_sub(MARK_LIMIT);
+/// The marks of `marks` that fit in a file of `limit`: the oldest closed ones
+/// go first.
+fn fitting(marks: &[Mark], limit: usize) -> Vec<Mark> {
+    let mut over = marks.len().saturating_sub(limit);
     let keeps = |mark: &&Mark| {
         let goes = over > 0 && mark.closed;
         over -= usize::from(goes);
@@ -110,13 +112,17 @@ fn fitting(marks: &[Mark]) -> Vec<Mark> {
 #[derive(Clone, Debug)]
 pub struct Marks {
     path: PathBuf,
+    /// The most marks and bytes that are read.
+    limit: (usize, u64),
 }
 
 impl Marks {
+    /// The marks of an App, in the file `path`.
     #[must_use]
-    pub fn new(data_dir: &Path) -> Self {
+    pub fn new(path: PathBuf) -> Self {
         Self {
-            path: data_dir.join(FILE),
+            path,
+            limit: OF_APP,
         }
     }
 
@@ -125,6 +131,7 @@ impl Marks {
     pub fn of_center(data_dir: &Path) -> Self {
         Self {
             path: data_dir.join(CENTER_FILE),
+            limit: OF_CENTER,
         }
     }
 
@@ -135,7 +142,7 @@ impl Marks {
     /// Fails when the file cannot be read, another account can read it, or
     /// it does not hold marks.
     pub fn read(&self) -> Result<Vec<Mark>, String> {
-        let text = match files::read_text_within(&self.path, Access::Private, FILE_BYTES) {
+        let text = match files::read_text_within(&self.path, Access::Private, self.limit.1) {
             Ok(text) => text,
             Err(FileError::Io { source, .. }) if source.kind() == io::ErrorKind::NotFound => {
                 return Ok(Vec::new());
@@ -144,7 +151,7 @@ impl Marks {
         };
         let marks: Vec<Mark> = serde_json::from_str(&text)
             .map_err(|_| format!("{}: not the file of the marks", self.path.display()))?;
-        if marks.len() > MARK_LIMIT {
+        if marks.len() > self.limit.0 {
             return Err(format!("{}: too many marks", self.path.display()));
         }
         Ok(marks)
@@ -156,7 +163,8 @@ impl Marks {
     ///
     /// Fails when the file cannot be written; the old marks stay then.
     pub fn write(&self, marks: &[Mark]) -> Result<(), String> {
-        let text = serde_json::to_string(&fitting(marks)).map_err(|error| error.to_string())?;
+        let text = serde_json::to_string(&fitting(marks, self.limit.0))
+            .map_err(|error| error.to_string())?;
         files::write_private_for_owner(&self.path, text.as_bytes())
             .map_err(|error| error.to_string())
     }
@@ -261,7 +269,7 @@ pub fn plan(machine: &str, selected: &[GitHubUrl], local: &[Local], marks: &[Mar
     }
     let mut names: Vec<String> = local.iter().map(|local| local.name.clone()).collect();
     for url in selected {
-        let Scope::Repository { repo, .. } = url.scope() else {
+        let Scope::Repository { owner, repo } = url.scope() else {
             continue;
         };
         let has_one = |local: &Local| {
@@ -271,23 +279,26 @@ pub fn plan(machine: &str, selected: &[GitHubUrl], local: &[Local], marks: &[Mar
         if local.iter().any(has_one) {
             continue;
         }
-        let name = name_for(machine, repo);
-        if names.iter().any(|taken| taken.eq_ignore_ascii_case(&name)) {
-            plan.taken.push(name);
-        } else {
-            names.push(name.clone());
-            let was_closed =
-                |mark: &Mark| mark.closed && mark.name == name && is_same(&mark.url, url.as_str());
-            plan.adds.push(Addition {
-                replace: plan
-                    .kept
-                    .iter()
-                    .find(|mark| was_closed(mark))
-                    .map(|mark| mark.agent_id),
-                url: url.clone(),
-                name,
-            });
-        }
+        let usual = name_for(machine, repo);
+        let was_closed = |mark: &&Mark| mark.closed && is_same(&mark.url, url.as_str());
+        let before = plan.kept.iter().find(was_closed);
+        // The same name of a repository in two accounts is no conflict.
+        let with_owner = name_for(machine, &[owner, "-", repo].concat());
+        let wanted = before.map(|mark| mark.name.clone());
+        let wanted = wanted.into_iter().chain([usual.clone(), with_owner]);
+        let is_free = |name: &String| !names.iter().any(|one| one.eq_ignore_ascii_case(name));
+        let Some(name) = wanted.into_iter().find(is_free) else {
+            plan.taken.push(usual);
+            continue;
+        };
+        names.push(name.clone());
+        plan.adds.push(Addition {
+            replace: before
+                .filter(|mark| mark.name == name)
+                .map(|mark| mark.agent_id),
+            url: url.clone(),
+            name,
+        });
     }
     plan
 }
@@ -318,6 +329,12 @@ pub(crate) trait Work {
     /// A registration token for `url`.
     async fn token(&self, url: &GitHubUrl) -> Result<Secret, String>;
 
+    /// Whether the one that chooses the repositories is still there. What
+    /// it chose is not carried out further when it is gone.
+    fn is_there(&self) -> bool {
+        true
+    }
+
     fn add(
         &self,
         addition: &Addition,
@@ -331,21 +348,19 @@ pub(crate) trait Work {
 pub struct Source {
     pub api: Api,
     pub client: Client,
-    pub apps: AppStore,
     pub clock: fn() -> SystemTime,
 }
 
 impl Source {
-    /// The repositories of the App; none while the server has no App. An
+    /// The repositories of the App in `store`; none when there is no App. An
     /// App that the owner of it has installed nowhere may see none.
     ///
     /// # Errors
     ///
     /// Fails when the file of the App cannot be used or GitHub does not
     /// answer every question.
-    pub async fn read(&self) -> Result<Option<Listing>, String> {
-        // Another process may have connected the App since the last look.
-        let Some((app, key)) = self.apps.key().map_err(|error| error.to_string())? else {
+    pub async fn read(&self, store: &AppStore) -> Result<Option<Listing>, String> {
+        let Some((app, key)) = store.key().map_err(|error| error.to_string())? else {
             return Ok(None);
         };
         let assertion = jwt::app_assertion(&key, &app.client_id, (self.clock)());
@@ -386,19 +401,24 @@ impl Source {
     }
 }
 
-/// GitHub and the operations of a serving process.
+/// An account at GitHub and the operations of a serving process.
 pub struct Live {
     pub source: Rc<Distributor>,
     pub manager: Rc<Manager>,
+    /// None for what is left of a removed account, which chooses nothing.
+    pub account: Option<Account>,
 }
 
 impl Work for Live {
     async fn read(&self) -> Result<Option<Selection>, String> {
-        // The App of the center chooses the repositories of a member.
-        if self.manager.attached().membership.is_taken() {
-            return Ok(None);
-        }
-        let listing = self.source.read_now().await?;
+        let Some(account) = &self.account else {
+            return Ok(Some(Selection {
+                is_installed: true,
+                repositories: Vec::new(),
+                machine: None,
+            }));
+        };
+        let listing = self.source.read_now(account).await?;
         Ok(listing.map(|listing| Selection {
             is_installed: listing.token.is_some(),
             repositories: listing
@@ -411,7 +431,13 @@ impl Work for Live {
     }
 
     async fn token(&self, url: &GitHubUrl) -> Result<Secret, String> {
-        self.source.token(url).await
+        let account = self.account.as_ref().ok_or("the account was removed")?;
+        self.source.token(account, url).await
+    }
+
+    fn is_there(&self) -> bool {
+        let account = self.account.as_ref();
+        account.is_none_or(|account| account.store.is_taken())
     }
 
     fn add(
@@ -442,6 +468,9 @@ pub struct LastRead {
 /// Where the status finds the last look.
 pub type Seen = Rc<RefCell<Option<LastRead>>>;
 
+/// Where the status finds the last look at each account, by its id.
+pub type SeenAccounts = Rc<RefCell<BTreeMap<String, LastRead>>>;
+
 /// What a look found at GitHub.
 enum Found {
     /// The server has no App.
@@ -453,24 +482,31 @@ enum Found {
 }
 
 /// Whose App chooses the repositories, for the lines in the log.
-#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+#[derive(Clone, Debug, PartialEq, Eq)]
 pub enum Chooser {
     Own,
+    /// The App of this account, when the server has more than one.
+    Account(String),
     Center,
+    /// Nobody any more: the account was removed.
+    Removed,
 }
 
 impl Chooser {
-    fn app(self) -> &'static str {
+    fn app(&self) -> String {
         match self {
-            Self::Own => "the GitHub App",
-            Self::Center => "the center",
+            Self::Own => "the GitHub App".to_owned(),
+            Self::Account(owner) => format!("the GitHub App of {}", one_line(owner)),
+            Self::Center => "the center".to_owned(),
+            Self::Removed => "the removed account".to_owned(),
         }
     }
 
-    fn gives(self) -> &'static str {
+    fn gives(&self) -> &'static str {
         match self {
-            Self::Own => "the GitHub App may see its repository",
+            Self::Own | Self::Account(_) => "the GitHub App may see its repository",
             Self::Center => "the center gives its repository to this server",
+            Self::Removed => "its GitHub account is connected",
         }
     }
 }
@@ -623,7 +659,31 @@ impl<W: Work> AppSync<W> {
         pace: Pace,
         terminal: &Rc<RefCell<T>>,
     ) -> io::Result<()> {
+        self.tell_blocked(&plan, terminal)?;
         let mut kept = plan.kept;
+        let closes = self.confirmed(plan.closes).await;
+        for mark in closes {
+            if !self.work.is_there() {
+                return Ok(());
+            }
+            self.close(&mark, &mut kept, pace, terminal).await?;
+        }
+        for addition in &plan.adds {
+            if !*self.is_on.borrow() || !self.work.is_there() {
+                break;
+            }
+            self.add(addition, &mut kept, pace, terminal).await?;
+            tokio::time::sleep(pace.between).await;
+        }
+        Ok(())
+    }
+
+    /// Tells which registrations keep a repository from getting one.
+    fn tell_blocked<T: Terminal>(
+        &mut self,
+        plan: &Plan,
+        terminal: &Rc<RefCell<T>>,
+    ) -> io::Result<()> {
         let app = self.chooser.app();
         for name in &plan.taken {
             let line =
@@ -636,17 +696,6 @@ impl<W: Work> AppSync<W> {
                  cannot be read."
             );
             self.tell_once(name, "unread", &line, terminal)?;
-        }
-        let closes = self.confirmed(plan.closes).await;
-        for mark in closes {
-            self.close(&mark, &mut kept, pace, terminal).await?;
-        }
-        for addition in &plan.adds {
-            if !*self.is_on.borrow() {
-                break;
-            }
-            self.add(addition, &mut kept, pace, terminal).await?;
-            tokio::time::sleep(pace.between).await;
         }
         Ok(())
     }
@@ -821,6 +870,341 @@ impl<W: Work> AppSync<W> {
         }
         terminal.borrow_mut().log(LogLevel::Warn, line)
     }
+}
+
+/// Gives the work of each account.
+pub(crate) trait Works {
+    type Work: Work;
+
+    /// The work of `account`, or of what is left of the removed ones.
+    fn of(&self, account: Option<&Account>) -> Self::Work;
+
+    /// Whether the Apps of this server choose nothing now.
+    fn is_resting(&self) -> bool;
+}
+
+/// The accounts at GitHub and the operations of a serving process.
+pub struct LiveWorks {
+    pub source: Rc<Distributor>,
+    pub manager: Rc<Manager>,
+}
+
+impl Works for LiveWorks {
+    type Work = Live;
+
+    fn of(&self, account: Option<&Account>) -> Live {
+        Live {
+            source: Rc::clone(&self.source),
+            manager: Rc::clone(&self.manager),
+            account: account.cloned(),
+        }
+    }
+
+    /// The Apps of the center choose the repositories of a member.
+    fn is_resting(&self) -> bool {
+        self.manager.attached().membership.is_taken()
+    }
+}
+
+/// When an account is read next, and what the log has of it.
+struct Turn {
+    due: Instant,
+    soon_left: u32,
+    told: BTreeSet<String>,
+}
+
+impl Turn {
+    fn now(pace: Pace) -> Self {
+        Self {
+            due: Instant::now(),
+            soon_left: pace.soon_looks,
+            told: BTreeSet::new(),
+        }
+    }
+
+    fn is_due(&self) -> bool {
+        self.due <= Instant::now()
+    }
+
+    /// Sets the next look after one that ended with `read`. They come soon
+    /// after each other while the owner is about to choose the repositories.
+    fn after(&mut self, read: Option<&LastRead>, pace: Pace) {
+        let is_soon = read.is_none_or(|read| read.repositories.is_none()) && self.soon_left > 0;
+        self.soon_left -= u32::from(is_soon);
+        self.due = Instant::now() + if is_soon { pace.soon } else { pace.interval };
+    }
+}
+
+/// Keeps the registrations in step with the repositories of every account.
+/// One account after the other has its turn, because the process carries out
+/// one operation at a time.
+pub(crate) struct AccountSyncs<W> {
+    pub works: W,
+    pub apps: Apps,
+    pub store: Registrations,
+    pub machine: String,
+    /// The setting `github_app_sync`.
+    pub is_on: watch::Receiver<bool>,
+    pub seen: SeenAccounts,
+    /// Gets a word when a look is wanted at once and when an account was
+    /// removed.
+    pub asked: Rc<Notify>,
+    pub clock: fn() -> SystemTime,
+}
+
+/// The turns of a running [`AccountSyncs`].
+struct Turns {
+    accounts: BTreeMap<String, Turn>,
+    removed: Turn,
+    /// Why the accounts were not read the last time.
+    failure: Option<String>,
+}
+
+impl Turns {
+    fn new(pace: Pace) -> Self {
+        Self {
+            accounts: BTreeMap::new(),
+            removed: Turn::now(pace),
+            failure: None,
+        }
+    }
+
+    fn all_now(&mut self, pace: Pace) {
+        for turn in self.accounts.values_mut() {
+            turn.due = Instant::now();
+            turn.soon_left = pace.soon_looks;
+        }
+    }
+
+    /// Writes why the accounts were not read, unless it is the cause that
+    /// the log has.
+    fn tell<T: Terminal>(&mut self, failure: &str, terminal: &Rc<RefCell<T>>) -> io::Result<()> {
+        let failure = one_line(failure);
+        if self.failure.as_ref() == Some(&failure) {
+            return Ok(());
+        }
+        let line = format!("The GitHub accounts of this server were not read: {failure}");
+        self.failure = Some(failure);
+        terminal.borrow_mut().log(LogLevel::Warn, &line)
+    }
+
+    /// Keeps the turns of `accounts` only. A new one is due at once, after
+    /// the marks that it takes over from a removed one.
+    fn keep(&mut self, accounts: &[Account], pace: Pace) {
+        let is_one = |id: &String| accounts.iter().any(|account| account.id == *id);
+        self.accounts.retain(|id, _| is_one(id));
+        for account in accounts {
+            if !self.accounts.contains_key(&account.id) {
+                self.accounts.insert(account.id.clone(), Turn::now(pace));
+                self.removed.due = Instant::now();
+            }
+        }
+    }
+}
+
+impl<W: Works> AccountSyncs<W> {
+    /// Looks at each account now and then as `pace` tells while the setting
+    /// is on, and at once when it is turned on or a look is asked for. A
+    /// removed account loses its registrations also while it is off.
+    ///
+    /// # Errors
+    ///
+    /// Fails when a line cannot be written to `terminal`.
+    pub async fn follow<T: Terminal>(
+        mut self,
+        pace: Pace,
+        terminal: &Rc<RefCell<T>>,
+    ) -> io::Result<()> {
+        tokio::time::sleep(pace.first).await;
+        let mut turns = Turns::new(pace);
+        loop {
+            // A look answers every request that came before it.
+            tokio::select! {
+                biased;
+                () = self.asked.notified() => turns.all_now(pace),
+                () = std::future::ready(()) => {}
+            }
+            let is_on = *self.is_on.borrow_and_update();
+            if self.turn(&mut turns, is_on, pace, terminal).await? {
+                continue;
+            }
+            tokio::select! {
+                () = tokio::time::sleep(pace.soon), if is_on => {}
+                () = turned_on(&mut self.is_on) => turns.all_now(pace),
+                () = self.asked.notified() => turns.all_now(pace),
+            }
+        }
+    }
+
+    /// Ends the removals and looks at one account that is due. Returns
+    /// whether there was one.
+    async fn turn<T: Terminal>(
+        &self,
+        turns: &mut Turns,
+        is_on: bool,
+        pace: Pace,
+        terminal: &Rc<RefCell<T>>,
+    ) -> io::Result<bool> {
+        let accounts = match self.settled(turns, pace) {
+            Ok(accounts) => accounts,
+            Err(failure) => return turns.tell(&failure, terminal).map(|()| false),
+        };
+        turns.failure = None;
+        if turns.removed.is_due() {
+            self.close_removed(&accounts, &mut turns.removed, pace, terminal)
+                .await?;
+        }
+        if !is_on || self.works.is_resting() {
+            self.seen.borrow_mut().clear();
+            return Ok(false);
+        }
+        let due = |account: &&Account| turns.accounts[&account.id].is_due();
+        let Some(account) = accounts.iter().find(due) else {
+            return Ok(false);
+        };
+        let Some(turn) = turns.accounts.get_mut(&account.id) else {
+            return Ok(false);
+        };
+        let chooser = match account.store.app() {
+            Ok(Some(app)) if accounts.len() > 1 => Chooser::Account(app.owner),
+            _ => Chooser::Own,
+        };
+        self.look_at(account, chooser, turn, pace, terminal).await?;
+        Ok(true)
+    }
+
+    /// The turn of `account`.
+    async fn look_at<T: Terminal>(
+        &self,
+        account: &Account,
+        chooser: Chooser,
+        turn: &mut Turn,
+        pace: Pace,
+        terminal: &Rc<RefCell<T>>,
+    ) -> io::Result<()> {
+        let marks = Marks::new(account.marks.clone());
+        let work = self.works.of(Some(account));
+        let read = self
+            .look(work, chooser, marks, turn, pace, terminal)
+            .await?;
+        turn.after(read.as_ref(), pace);
+        if let Some(read) = read {
+            self.seen.borrow_mut().insert(account.id.clone(), read);
+        }
+        Ok(())
+    }
+
+    /// Ends the removals and returns the accounts that are left.
+    fn settled(&self, turns: &mut Turns, pace: Pace) -> Result<Vec<Account>, String> {
+        if self.apps.settle().map_err(|error| error.to_string())? {
+            turns.removed.due = Instant::now();
+        }
+        let accounts = self.apps.accounts().map_err(|error| error.to_string())?;
+        turns.keep(&accounts, pace);
+        let is_one = |id: &String| accounts.iter().any(|account| account.id == *id);
+        self.seen.borrow_mut().retain(|id, _| is_one(id));
+        Ok(accounts)
+    }
+
+    /// One look with `work` at the registrations of `marks`.
+    async fn look<T: Terminal>(
+        &self,
+        work: W::Work,
+        chooser: Chooser,
+        marks: Marks,
+        turn: &mut Turn,
+        pace: Pace,
+        terminal: &Rc<RefCell<T>>,
+    ) -> io::Result<Option<LastRead>> {
+        let mut sync = AppSync {
+            work,
+            chooser,
+            store: self.store.clone(),
+            marks,
+            machine: self.machine.clone(),
+            is_on: self.is_on.clone(),
+            seen: Seen::default(),
+            asked: Rc::default(),
+            clock: self.clock,
+            told: std::mem::take(&mut turn.told),
+        };
+        let read = sync.look(pace, terminal).await;
+        turn.told = sync.told;
+        read
+    }
+
+    /// Closes what was opened for the removed accounts. An account that is
+    /// connected again takes its marks back before that. While the owner of
+    /// an App cannot be read, it may be the one of any mark, so none is used.
+    async fn close_removed<T: Terminal>(
+        &self,
+        accounts: &[Account],
+        turn: &mut Turn,
+        pace: Pace,
+        terminal: &Rc<RefCell<T>>,
+    ) -> io::Result<()> {
+        turn.due = Instant::now() + pace.interval;
+        let removed = match self.taken_back(accounts) {
+            Ok(removed) => removed,
+            Err(failure) => {
+                let failure = one_line(&failure);
+                if !turn.told.insert(failure.clone()) {
+                    return Ok(());
+                }
+                let line = format!(
+                    "The registrations of a removed GitHub account were not closed: {failure}"
+                );
+                return terminal.borrow_mut().log(LogLevel::Warn, &line);
+            }
+        };
+        for marks in removed {
+            let work = self.works.of(None);
+            self.look(work, Chooser::Removed, marks, turn, pace, terminal)
+                .await?;
+        }
+        Ok(())
+    }
+
+    /// Moves the marks of each account out of those of the removed ones, and
+    /// returns what is left of these.
+    fn taken_back(&self, accounts: &[Account]) -> Result<Vec<Marks>, String> {
+        let removed = self.apps.removed().map_err(|error| error.to_string())?;
+        let removed: Vec<Marks> = removed.into_iter().map(Marks::new).collect();
+        if removed.is_empty() {
+            return Ok(removed);
+        }
+        for account in accounts {
+            let app = account.store.app().map_err(|error| error.to_string())?;
+            let Some(app) = app else { continue };
+            let own = Marks::new(account.marks.clone());
+            for marks in &removed {
+                take_back(&app.owner, marks, &own)?;
+            }
+        }
+        Ok(removed)
+    }
+}
+
+/// Moves the marks of the repositories of `owner` from `removed` to `own`. A
+/// stop between the two writes leaves them in both, and the next call ends it.
+fn take_back(owner: &str, removed: &Marks, own: &Marks) -> Result<(), String> {
+    let is_of_owner = |mark: &Mark| {
+        let url = GitHubUrl::parse(&mark.url).ok();
+        url.is_some_and(|url| match url.scope() {
+            Scope::Repository { owner: of, .. } => of.eq_ignore_ascii_case(owner),
+            _ => false,
+        })
+    };
+    let (back, rest): (Vec<Mark>, Vec<Mark>) = removed.read()?.into_iter().partition(is_of_owner);
+    if back.is_empty() {
+        return Ok(());
+    }
+    let mut marks = own.read()?;
+    let is_new = |mark: &Mark| !marks.iter().any(|known| known.name == mark.name);
+    let back: Vec<Mark> = back.into_iter().filter(is_new).collect();
+    marks.extend(back);
+    own.write(&marks)?;
+    removed.write(&rest)
 }
 
 #[cfg(test)]

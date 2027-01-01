@@ -10,10 +10,11 @@ use url::Url;
 use super::mcp::{done, refused_by};
 use super::*;
 use crate::app_sync::tests::{installations, installed_in, repositories, source, tokens};
-use crate::app_sync::{Live, Mark, Work};
+use crate::app_sync::{LiveWorks, Mark, Work, Works};
 use crate::center::{JOIN_PATH, LINK_PATH};
 use crate::distribution::tests::machine;
 use crate::distribution::{Distributor, RECENT};
+use crate::github_app::Apps;
 use crate::member::{FromCenter, OfCenter, sync};
 
 /// The headers of an upgrade request, with the sample key of RFC 6455.
@@ -254,7 +255,12 @@ async fn a_tool_with_the_name_of_a_server_is_carried_out_there() {
                 assert_eq!(refused["error"], "local_only");
                 assert!(!config.exists());
                 // These are about the center alone.
-                for tool in ["list_servers", "read_github_app", "connect_github_app"] {
+                for tool in [
+                    "list_servers",
+                    "read_github_app",
+                    "connect_github_app",
+                    "remove_github_account",
+                ] {
                     let there = json!({ "server": "build-1" });
                     let refused = refused_by(&server, tool, &there).await;
                     assert_eq!(refused, json!({ "error": "bad_request" }), "{tool}");
@@ -309,6 +315,7 @@ async fn a_center_cannot_change_the_environment_or_the_app_of_a_member() {
                 for path in [
                     "github-app/connect",
                     "github-app/created",
+                    "accounts/remove",
                     "servers/code",
                     "session",
                 ] {
@@ -340,17 +347,18 @@ async fn a_member_takes_the_repositories_of_its_center_until_it_leaves() {
         tokens(&github, 11, 0..).await;
         repositories(&github, 1, &["repo-a"]).await;
         let distributor = Distributor::new(
-            source(&github, server.root.path()),
+            source(&github),
+            Apps::new(server.root.path()),
             Rc::new(RefCell::new(machine())),
             watch::channel(true).1,
         );
         let distributor = Rc::new(distributor);
         server.center.distribute(Rc::clone(&distributor));
-        let own_app = Live {
+        let own_apps = LiveWorks {
             source: distributor,
             manager: Rc::clone(&server.manager),
         };
-        assert!(own_app.read().await.unwrap().is_some());
+        assert!(!own_apps.is_resting());
         let member = server.as_member();
         let attached = server.manager.attached();
         let sync = sync(&server.manager, std::time::SystemTime::now);
@@ -383,7 +391,7 @@ async fn a_member_takes_the_repositories_of_its_center_until_it_leaves() {
                 own.read().await.unwrap();
                 assert!(first.elapsed() >= Duration::from_millis(250));
                 // The App of the member is not read beside the one of the center.
-                assert!(own_app.read().await.unwrap().is_none());
+                assert!(own_apps.is_resting());
 
                 let cookie = server.cookie().await;
                 let rule = json!({ "id": id, "rule": { "kind": "private" } });

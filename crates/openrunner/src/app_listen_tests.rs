@@ -132,7 +132,7 @@ async fn command<T>(
     (data, api, client): &(TempDir, Api, Client),
     browse: impl AsyncFnOnce(Browser) -> T,
 ) -> (bool, Admin, T) {
-    let apps = AppStore::new(data.path());
+    let apps = Apps::new(data.path());
     let admin = Admin::default();
     let mut terminal = admin.clone();
     let browsing = async {
@@ -151,7 +151,7 @@ async fn command<T>(
         browse(Browser { client, start }).await
     };
     let running = async {
-        let command = connect(api, client, &apps, "Example-Host", &mut terminal);
+        let command = connect(api, client, &apps, "Example-Host", None, &mut terminal);
         tokio::join!(command, browsing)
     };
     let (connected, browsed) = LocalSet::new().run_until(running).await;
@@ -202,7 +202,9 @@ async fn the_command_keeps_the_app_that_github_sent_the_browser_back_with() {
     assert!(page.contains(INSTALL), "{page}");
     assert!(!page.contains(CODE));
     assert_eq!(
-        AppStore::new(github.0.path()).app().unwrap(),
+        Apps::new(github.0.path())
+            .of_owner("example-owner")
+            .unwrap(),
         Some(example_app())
     );
     assert_eq!(admin.errors(), Vec::<String>::new());
@@ -330,31 +332,50 @@ async fn a_refused_code_keeps_no_app_and_names_the_one_at_github() {
 
 /// The command for a server that can keep no App: it must write no address,
 /// since GitHub registers the App before the server can refuse it.
-async fn refused_at_once(github: &(TempDir, Api, Client), data: &Path) -> Admin {
-    let apps = AppStore::new(data);
+async fn refused_at_once(
+    github: &(TempDir, Api, Client),
+    data: &Path,
+    organization: Option<&str>,
+) -> Admin {
+    let apps = Apps::new(data);
     let admin = Admin::default();
     let mut terminal = admin.clone();
     let (_, api, client) = github;
-    let command = connect(api, client, &apps, "example-host", &mut terminal);
-    let connected = LocalSet::new().run_until(command).await;
-    assert!(!connected.unwrap());
+    let command = connect(
+        api,
+        client,
+        &apps,
+        "example-host",
+        organization,
+        &mut terminal,
+    );
+    let local = LocalSet::new();
+    // A command that is not refused waits an hour for a browser.
+    let connected = tokio::time::timeout(Duration::from_secs(5), local.run_until(command)).await;
+    assert!(!connected.expect("the command is refused at once").unwrap());
     assert_eq!(admin.output.borrow().as_str(), "");
     admin
 }
 
-/// A second App would take the place of the key that the registrations of
-/// the first one need.
+/// GitHub would register an App that the server then refuses, or the name
+/// would lead to another page.
 #[tokio::test(flavor = "current_thread")]
-async fn a_server_with_an_app_gets_no_address() {
+async fn an_organization_that_cannot_be_connected_gets_no_address() {
     let tls = TlsMock::start().await;
     let github = server(&tls, registered_app()).await;
     connect_example(github.0.path());
     let file = github.0.path().join("github-app.json");
     let before = fs::read(&file).unwrap();
 
-    let admin = refused_at_once(&github, github.0.path()).await;
-
-    assert_eq!(admin.errors(), [TAKEN]);
+    for (organization, why) in [
+        ("Example-Owner", "is connected already"),
+        ("a/../b", "only letters, digits and hyphens"),
+    ] {
+        let admin = refused_at_once(&github, github.0.path(), Some(organization)).await;
+        let errors = admin.errors();
+        assert_eq!(errors.len(), 1, "{errors:?}");
+        assert!(errors[0].contains(why), "{errors:?}");
+    }
     assert_eq!(fs::read(&file).unwrap(), before);
     assert_eq!(adding::calls(&tls).await, Vec::<String>::new());
 }
@@ -365,11 +386,11 @@ async fn a_server_without_its_data_directory_gets_no_address() {
     let github = server(&tls, registered_app()).await;
     let missing = github.0.path().join("missing");
 
-    let admin = refused_at_once(&github, &missing).await;
+    let admin = refused_at_once(&github, &missing, None).await;
 
     let errors = admin.errors();
     assert_eq!(errors.len(), 1, "{errors:?}");
-    assert!(errors[0].starts_with("This server cannot keep a GitHub App: "));
+    assert!(errors[0].starts_with("No GitHub App can be connected: "));
     assert!(!missing.exists());
     assert_eq!(adding::calls(&tls).await, Vec::<String>::new());
 }
@@ -389,11 +410,11 @@ async fn a_data_directory_that_takes_no_file_gets_no_address() {
     fs::create_dir(&closed).unwrap();
     fs::set_permissions(&closed, fs::Permissions::from_mode(0o500)).unwrap();
 
-    let admin = refused_at_once(&github, &closed).await;
+    let admin = refused_at_once(&github, &closed, None).await;
 
     let errors = admin.errors();
     assert_eq!(errors.len(), 1, "{errors:?}");
-    assert!(errors[0].starts_with("This server cannot keep a GitHub App: "));
+    assert!(errors[0].starts_with("No GitHub App can be connected: "));
     assert_eq!(fs::read_dir(&closed).unwrap().count(), 0);
     assert_eq!(adding::calls(&tls).await, Vec::<String>::new());
 }
@@ -404,13 +425,13 @@ async fn a_data_directory_that_takes_no_file_gets_no_address() {
 async fn the_command_ends_without_an_app_after_one_hour() {
     let tls = TlsMock::start().await;
     let (data, api, client) = server(&tls, registered_app()).await;
-    let apps = AppStore::new(data.path());
+    let apps = Apps::new(data.path());
     let admin = Admin::default();
     let mut terminal = admin.clone();
     tokio::time::pause();
     let before = tokio::time::Instant::now();
 
-    let command = connect(&api, &client, &apps, "example-host", &mut terminal);
+    let command = connect(&api, &client, &apps, "example-host", None, &mut terminal);
     let connected = LocalSet::new().run_until(command).await;
 
     assert!(!connected.unwrap());

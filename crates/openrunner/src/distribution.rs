@@ -1,13 +1,14 @@
-//! The repositories of the GitHub App for this server and for the members of
-//! it. The key of the App stays here: a member gets the names of the
+//! The repositories of the GitHub Apps for this server and for the members of
+//! it. The keys of the Apps stay here: a member gets the names of the
 //! repositories that its rule allows, and a registration token for each one
 //! that it adds.
 
 use std::cell::RefCell;
-use std::collections::HashMap;
+use std::collections::{BTreeMap, HashMap};
 use std::rc::Rc;
 use std::time::Duration;
 
+use futures_util::future::join_all;
 use openrunner_protocol::github::{GitHubUrl, Scope, Secret};
 use openrunner_protocol::github_app::Repository;
 use serde::{Deserialize, Serialize};
@@ -16,6 +17,7 @@ use tokio::time::Instant;
 
 use crate::app_sync::{Listing, Source};
 use crate::configure::Host;
+use crate::github_app::{Account, Apps};
 
 /// The call of a member for its repositories.
 pub const REPOSITORIES: &str = "repositories";
@@ -34,6 +36,10 @@ pub const RECENT: Duration = Duration::from_secs(10);
 /// for in a row. The installation token in it is good for an hour, and
 /// GitHub gives none for a repository that the App may see no more.
 const LISTING_LIFE: Duration = Duration::from_mins(50);
+
+/// The most registrations that a member of an older version can keep, which
+/// does not tell it.
+pub const MEMBER_LIMIT: usize = 1000;
 
 /// How long a registration token is given out. GitHub takes it for an hour,
 /// also for more than one registration.
@@ -82,7 +88,8 @@ impl Rule {
 /// What a member learns about its repositories.
 #[derive(Debug, Serialize, Deserialize)]
 pub struct Share {
-    /// Whether the center has an App.
+    /// Whether the center has an App, or had one that was removed: a list
+    /// without repositories closes the registrations of that one.
     pub has_app: bool,
     /// Whether the owner has installed the App.
     pub is_installed: bool,
@@ -92,20 +99,24 @@ pub struct Share {
     pub label: Option<String>,
 }
 
-/// The last read that did not fail.
+/// The last read of an account that did not fail.
 struct Recent {
     at: Instant,
-    listing: Option<Rc<Listing>>,
+    listing: Rc<Listing>,
 }
 
-/// Reads the repositories of the App for everyone who asks.
+/// The last reads by the id of the account.
+type Recents = BTreeMap<String, Recent>;
+
+/// Reads the repositories of the Apps for everyone who asks.
 pub struct Distributor {
     source: Source,
+    apps: Apps,
     host: Rc<RefCell<Host>>,
     /// The setting `github_app_sync`.
     is_on: watch::Receiver<bool>,
     /// Held while GitHub is asked, so that requests at once lead to one read.
-    recent: Mutex<Option<Recent>>,
+    recent: Mutex<Recents>,
     tokens: RefCell<HashMap<String, (Instant, Secret)>>,
     /// Counts the changes that the members have to hear of.
     changes: watch::Sender<u64>,
@@ -113,9 +124,15 @@ pub struct Distributor {
 
 impl Distributor {
     #[must_use]
-    pub fn new(source: Source, host: Rc<RefCell<Host>>, is_on: watch::Receiver<bool>) -> Self {
+    pub fn new(
+        source: Source,
+        apps: Apps,
+        host: Rc<RefCell<Host>>,
+        is_on: watch::Receiver<bool>,
+    ) -> Self {
         Self {
             source,
+            apps,
             host,
             is_on,
             recent: Mutex::default(),
@@ -135,56 +152,95 @@ impl Distributor {
         self.changes.send_modify(|count| *count += 1);
     }
 
-    /// The repositories as GitHub tells them now; none without an App.
+    /// The repositories of `account` as GitHub tells them now; none when its
+    /// App is gone.
     ///
     /// # Errors
     ///
     /// Fails as [`Source::read`] does.
-    pub async fn read_now(&self) -> Result<Option<Rc<Listing>>, String> {
-        let mut recent = self.recent.lock().await;
-        self.read(&mut recent).await
-    }
-
-    /// As [`Self::read_now`], or the last list when it is not older than
-    /// `age`.
-    async fn read_within(&self, age: Duration) -> Result<Option<Rc<Listing>>, String> {
-        let mut recent = self.recent.lock().await;
-        match &*recent {
-            Some(last) if last.at.elapsed() < age => Ok(last.listing.clone()),
-            _ => self.read(&mut recent).await,
-        }
-    }
-
-    async fn read(&self, recent: &mut Option<Recent>) -> Result<Option<Rc<Listing>>, String> {
-        let listing = self.source.read().await?.map(Rc::new);
-        let names = |listing: &Option<Rc<Listing>>| {
-            let listing = listing.as_ref();
-            listing.map(|listing| listing.repositories.clone())
-        };
-        let before = recent.replace(Recent {
-            at: Instant::now(),
-            listing: listing.clone(),
-        });
-        if before.is_none_or(|before| names(&before.listing) != names(&listing)) {
-            self.tell();
-        }
+    pub async fn read_now(&self, account: &Account) -> Result<Option<Rc<Listing>>, String> {
+        let mut recents = self.recent.lock().await;
+        let listing = self.source.read(&account.store).await?;
+        let listing = listing.map(|listing| self.keep(&mut recents, &account.id, listing));
         Ok(listing)
     }
 
-    /// A registration token for `url`.
+    /// Keeps what was read of the account `id`, and tells the members when
+    /// it is another list than before.
+    fn keep(&self, recents: &mut Recents, id: &str, listing: Listing) -> Rc<Listing> {
+        let listing = Rc::new(listing);
+        let recent = Recent {
+            at: Instant::now(),
+            listing: Rc::clone(&listing),
+        };
+        let before = recents.insert(id.to_owned(), recent);
+        let is_same = |it: Recent| it.listing.repositories == listing.repositories;
+        if !before.is_some_and(is_same) {
+            self.tell();
+        }
+        listing
+    }
+
+    /// The repositories of every account, each read at most `age` ago. A
+    /// list without those of one account would close registrations, so one
+    /// account that cannot be read fails all.
+    async fn read_all(&self, age: Duration) -> Result<Vec<Rc<Listing>>, String> {
+        let mut recents = self.recent.lock().await;
+        let accounts = self.apps.accounts().map_err(|error| error.to_string())?;
+        recents.retain(|id, _| accounts.iter().any(|account| account.id == *id));
+        let is_old = |account: &&Account| {
+            let recent = recents.get(&account.id);
+            recent.is_none_or(|recent| recent.at.elapsed() >= age)
+        };
+        let old: Vec<&Account> = accounts.iter().filter(is_old).collect();
+        // A member waits only some seconds for the answer.
+        let reads = join_all(old.iter().map(|account| self.source.read(&account.store))).await;
+        let mut failure = None;
+        for (account, read) in old.iter().zip(reads) {
+            match read {
+                Ok(Some(listing)) => {
+                    self.keep(&mut recents, &account.id, listing);
+                }
+                Ok(None) => {
+                    recents.remove(&account.id);
+                }
+                Err(error) => failure = Some(error),
+            }
+        }
+        match failure {
+            Some(failure) => Err(failure),
+            None => Ok(recents.values().map(|it| Rc::clone(&it.listing)).collect()),
+        }
+    }
+
+    /// A registration token for the repository `url` of `account`.
     ///
     /// # Errors
     ///
-    /// Fails when the server has no App, the App is not installed or GitHub
-    /// gives no token.
-    pub async fn token(&self, url: &GitHubUrl) -> Result<Secret, String> {
-        let known = self.known(url.as_str());
-        if let Some(token) = known {
+    /// Fails when the App is gone or not installed, or GitHub gives no
+    /// token.
+    pub async fn token(&self, account: &Account, url: &GitHubUrl) -> Result<Secret, String> {
+        if let Some(token) = self.known(url.as_str()) {
             return Ok(token);
         }
-        let listing = self.read_within(LISTING_LIFE).await?;
-        let listing = listing.ok_or("the server has no GitHub App")?;
-        let token = self.source.token(&listing, url).await?;
+        let recent = {
+            let recents = self.recent.lock().await;
+            let recent = recents.get(&account.id);
+            let recent = recent.filter(|recent| recent.at.elapsed() < LISTING_LIFE);
+            recent.map(|recent| Rc::clone(&recent.listing))
+        };
+        let listing = match recent {
+            Some(listing) => listing,
+            None => self.read_now(account).await?.ok_or("the App is gone")?,
+        };
+        self.token_of(&listing, url).await
+    }
+
+    async fn token_of(&self, listing: &Listing, url: &GitHubUrl) -> Result<Secret, String> {
+        if let Some(token) = self.known(url.as_str()) {
+            return Ok(token);
+        }
+        let token = self.source.token(listing, url).await?;
         let mut tokens = self.tokens.borrow_mut();
         tokens.retain(|_, (at, _)| at.elapsed() < TOKEN_LIFE);
         tokens.insert(url.as_str().to_owned(), (Instant::now(), token.clone()));
@@ -197,25 +253,40 @@ impl Distributor {
         (at.elapsed() < TOKEN_LIFE).then(|| token.clone())
     }
 
-    /// What a member of the system `os` and `architecture` with `rule` gets.
+    /// What a member of the system `os` and `architecture` with `rule` gets,
+    /// which can keep `limit` registrations.
     ///
     /// # Errors
     ///
-    /// Fails while the owner has turned the sync off and when the
-    /// repositories cannot be read. The member changes nothing then.
-    pub async fn share(&self, rule: &Rule, os: &str, architecture: &str) -> Result<Share, String> {
+    /// Fails while the owner has turned the sync off, when the repositories
+    /// of an account cannot be read and when the member cannot keep them
+    /// all. The member changes nothing then.
+    pub async fn share(
+        &self,
+        rule: &Rule,
+        os: &str,
+        architecture: &str,
+        limit: usize,
+    ) -> Result<Share, String> {
         self.check_on()?;
-        let listing = self.read_within(RECENT).await?;
-        let allowed = listing.iter().flat_map(|listing| &listing.repositories);
+        let listings = self.read_all(RECENT).await?;
+        let has_removed = self.apps.has_removed().map_err(|error| error.to_string())?;
+        let all = listings.iter().flat_map(|listing| &listing.repositories);
+        let allowed = all.filter(|repository| rule.allows(repository));
+        let repositories: Vec<String> = allowed.map(|it| it.url.as_str().to_owned()).collect();
+        if repositories.len() > limit {
+            return Err(format!(
+                "this server can keep {limit} repositories and would get {}; give it a rule with \
+                 fewer, or update it when a newer version is known",
+                repositories.len()
+            ));
+        }
         let host = self.host.borrow();
         let is_same_kind = host.os == os && host.architecture == architecture;
         Ok(Share {
-            has_app: listing.is_some(),
-            is_installed: listing.as_ref().is_some_and(|it| it.token.is_some()),
-            repositories: allowed
-                .filter(|repository| rule.allows(repository))
-                .map(|repository| repository.url.as_str().to_owned())
-                .collect(),
+            has_app: has_removed || !listings.is_empty(),
+            is_installed: listings.iter().any(|listing| listing.token.is_some()),
+            repositories,
             label: is_same_kind.then(|| host.label.clone()),
         })
     }
@@ -224,15 +295,18 @@ impl Distributor {
     ///
     /// # Errors
     ///
-    /// Fails when the App may not see the repository or the rule does not
-    /// allow it, and as [`Self::token`] does.
+    /// Fails when no App may see the repository or the rule does not allow
+    /// it, when an account cannot be read and when GitHub gives no token.
     pub async fn token_for(&self, rule: &Rule, url: &str) -> Result<Secret, String> {
         self.check_on()?;
-        let listing = self.read_within(LISTING_LIFE).await?;
-        let mut repositories = listing.iter().flat_map(|listing| &listing.repositories);
-        let repository = repositories.find(|one| one.url.as_str() == url && rule.allows(one));
-        let repository = repository.ok_or("this server may not have the repository")?;
-        self.token(&repository.url).await
+        for listing in self.read_all(LISTING_LIFE).await? {
+            let mut repositories = listing.repositories.iter();
+            let found = repositories.find(|one| one.url.as_str() == url && rule.allows(one));
+            if let Some(repository) = found {
+                return self.token_of(&listing, &repository.url).await;
+            }
+        }
+        Err("this server may not have the repository".to_owned())
     }
 
     fn check_on(&self) -> Result<(), String> {

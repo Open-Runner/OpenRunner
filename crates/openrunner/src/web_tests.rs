@@ -13,13 +13,13 @@ use super::*;
 use crate::access::tests::{PASSWORD, USER, settings};
 use crate::command::ServerKind;
 use crate::config::Config;
-use crate::github_app::tests::connect_example;
+use crate::github_app::tests::{connect_account, connect_example};
 use crate::history::tests::{empty_record, started};
 use crate::history::{History, Limits, Recorder, Verdict};
 use crate::job::{Canceller, Stop};
 use crate::listener::tests::hosting;
 use crate::live::{Link, Live};
-use crate::operation::tests::{end, offline};
+use crate::operation::tests::{end, name_it, offline};
 use crate::operation::{Current, State};
 use crate::password::tests::Console;
 use crate::restart::{Restarter, StartCheck};
@@ -47,6 +47,7 @@ const UPDATE: &str = "/api/update";
 const CONNECT: &str = "/api/github-app/connect";
 const CREATED: &str = "/api/github-app/created";
 const READ: &str = "/api/github-app/read";
+const REMOVE_ACCOUNT: &str = "/api/accounts/remove";
 /// A code as GitHub gives one for a registered App.
 const CODE: &str = "0123456789abcdef0123456789abcdef01234567";
 const TOKEN: &str = "registration-value-for-tests";
@@ -646,6 +647,7 @@ async fn only_the_admin_connects_a_github_app_and_only_with_the_answer_to_its_fo
             (CONNECT, json!({})),
             (CREATED, answer("x")),
             (READ, json!({})),
+            (REMOVE_ACCOUNT, json!({ "id": "7" })),
         ] {
             let refused = refusal(server.ask(path, &body)).await;
             assert_eq!(refused, refused_with(401, "signed_out"), "{path}");
@@ -699,7 +701,7 @@ async fn only_the_admin_connects_a_github_app_and_only_with_the_answer_to_its_fo
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn a_server_with_a_github_app_shows_it_and_gives_out_no_form() {
+async fn a_server_with_a_github_app_shows_it_and_gives_out_a_form_for_another_account() {
     Server::run(async |server| {
         connect_example(server.root.path());
         let pair = server.cookie().await;
@@ -716,10 +718,56 @@ async fn a_server_with_a_github_app_shows_it_and_gives_out_no_form() {
         let line = key["pem"].as_str().unwrap().lines().nth(1).unwrap();
         assert!(!status.to_string().contains(line), "{status}");
 
-        let ask = server
-            .ask(CONNECT, &json!({}))
-            .header(header::COOKIE, &pair);
-        assert_eq!(refusal(ask).await, refused_with(409, "app_connected"));
+        let ask = |path: &str, body: &Value| server.ask(path, body).header(header::COOKIE, &pair);
+        for (name, refused) in [
+            ("Example-Owner", refused_with(409, "app_connected")),
+            ("a/../b", refused_with(422, "invalid_organization")),
+        ] {
+            let asked = ask(CONNECT, &json!({ "organization": name }));
+            assert_eq!(refusal(asked).await, refused, "{name}");
+        }
+        let wrong = ask(CONNECT, &json!({ "organization": 1 }));
+        assert_eq!(refusal(wrong).await, refused_with(400, "bad_request"));
+        let asked = ask(CONNECT, &json!({ "organization": " example-org " }));
+        let (status, _, form) = send(asked).await;
+        assert_eq!(status, 200);
+        let to = "https://github.com/organizations/example-org/settings/apps/new?state=";
+        assert!(form["action"].as_str().unwrap().starts_with(to), "{form}");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn the_admin_ends_the_connection_with_one_account() {
+    Server::run(async |server| {
+        connect_example(server.root.path());
+        connect_account(server.root.path(), 8, "example-org");
+        let pair = server.cookie().await;
+        let remove = |body: Value| {
+            let asked = server.ask(REMOVE_ACCOUNT, &body);
+            asked.header(header::COOKIE, &pair)
+        };
+        for (body, refused) in [
+            (json!({ "id": "9" }), refused_with(404, "unknown_account")),
+            (
+                json!({ "id": "../8" }),
+                refused_with(404, "unknown_account"),
+            ),
+            (json!({ "id": 8 }), refused_with(400, "bad_request")),
+            (json!({}), refused_with(400, "bad_request")),
+        ] {
+            assert_eq!(refusal(remove(body.clone())).await, refused, "{body}");
+        }
+        let accounts = async || {
+            let (_, status) = server.get("/api/status", &pair).await;
+            let accounts = status["accounts"].as_array().unwrap().clone();
+            let ids = accounts.into_iter().map(|account| account["id"].clone());
+            ids.collect::<Vec<_>>()
+        };
+        assert_eq!(accounts().await, ["7", "8"]);
+        assert_eq!(send(remove(json!({ "id": "8" }))).await.0, 200);
+        assert_eq!(accounts().await, ["7"]);
+        assert!(!server.root.path().join("github-apps/8.json").exists());
     })
     .await;
 }

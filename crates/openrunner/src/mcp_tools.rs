@@ -49,7 +49,7 @@ impl Tool {
 }
 
 /// Every tool, in the order a client gets them.
-pub(crate) const TOOLS: [Tool; 16] = [
+pub(crate) const TOOLS: [Tool; 17] = [
     Tool {
         name: "list_servers",
         description: "Lists the other OpenRunner servers that belong to this one: whether each is \
@@ -259,24 +259,44 @@ pub(crate) const TOOLS: [Tool; 16] = [
     },
     Tool {
         name: "connect_github_app",
-        description: "Starts to connect the service with a GitHub App of its own, which get_status \
-                      shows once it is connected. Give the owner the address of 'url' to open in \
+        description: "Starts to connect the service with one more GitHub account, which gets a \
+                      GitHub App of its own. get_status shows the account under 'accounts' once \
+                      it is connected. Give the owner the address of 'url' to open in \
                       a browser that reaches the service under the same address as you do. Its \
-                      page registers the App in the GitHub account of the owner, and GitHub \
+                      page registers the App in the GitHub account of the owner, or in the \
+                      organization that you name, and GitHub \
                       sends the browser back to the service, which takes the App then: ask \
                       get_operation for the result. The browser goes on to GitHub, where the \
                       owner chooses the repositories of the App. The address is good for one \
-                      hour, and a new call ends the address before it.",
+                      hour, and a new call ends the address before it. The code 'app_connected' \
+                      means that the account has its App here already.",
         reads: false,
         reaches: false,
-        input: nothing,
+        input: || {
+            let organization = "The organization whose repositories the service gets. Without it \
+                                the owner connects the personal account.";
+            object(&json!({ "organization": text(organization) }), &[])
+        },
+    },
+    Tool {
+        name: "remove_github_account",
+        description: "Ends the connection of the service with a GitHub account and deletes the key \
+                      of its App here. The registrations that the service opened for the account \
+                      close after their running jobs; those that somebody added stay. The owner \
+                      deletes the App itself on GitHub.",
+        reads: false,
+        reaches: false,
+        input: || {
+            let id = text("The 'id' of the account under 'accounts' of get_status.");
+            object(&json!({ "id": id }), &["id"])
+        },
     },
     Tool {
         name: "read_github_app",
-        description: "Asks the service to read at once which repositories the owner chose for its \
-                      GitHub App, which it does every 5 minutes by itself while github_app_sync \
+        description: "Asks the service to read at once which repositories the owners chose for its \
+                      GitHub Apps, which it does every 5 minutes by itself while github_app_sync \
                       is on. Call it after the owner changed the choice. get_status shows the \
-                      last read: without a failure and without a number of repositories the App \
+                      last read of each account: without a failure and without a number of repositories the App \
                       is installed nowhere, and the owner must open 'install' first.",
         reads: false,
         reaches: false,
@@ -340,6 +360,18 @@ fn number(minimum: u32, description: &str) -> Value {
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
 struct Nothing {}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OfOrganization {
+    organization: Option<String>,
+}
+
+#[derive(Deserialize)]
+#[serde(deny_unknown_fields)]
+struct OfAccount {
+    id: String,
+}
 
 #[derive(Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -464,8 +496,14 @@ pub(crate) async fn carry_out(
         "remove_registration" => {
             read(arguments).and_then(|removal| started(&manager.remove_registration(removal)?))
         }
-        "connect_github_app" => read(arguments)
-            .and_then(|Nothing {}| Ok(json!({ "url": manager.start_connect_page(origin)? }))),
+        "connect_github_app" => read(arguments).and_then(|OfOrganization { organization }| {
+            let url = manager.start_connect_page(origin, organization.as_deref())?;
+            Ok(json!({ "url": url }))
+        }),
+        "remove_github_account" => read(arguments).and_then(|OfAccount { id }| {
+            manager.remove_account(&id)?;
+            Ok(json!({ "removed": true }))
+        }),
         "read_github_app" => read(arguments).map(|Nothing {}| {
             manager.read_app();
             json!({ "reading": true })

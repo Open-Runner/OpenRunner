@@ -72,6 +72,25 @@ pub(crate) fn connect_example(data: &Path) {
     assert_eq!(saved.unwrap(), example_app());
 }
 
+/// Connects the server with the data directory `data` with the account
+/// `owner` too, whose App has the number `id`.
+pub(crate) fn connect_account(data: &Path, id: u64, owner: &str) {
+    let app = AppRegistration {
+        id,
+        owner: owner.to_owned(),
+        slug: format!("app-{id}"),
+        ..Sample::new().registration()
+    };
+    assert_eq!(Apps::new(data).save(&app).unwrap().owner, owner);
+}
+
+/// The connected account with the App `id`.
+pub(crate) fn account(data: &Path, id: u64) -> Account {
+    let accounts = Apps::new(data).accounts().unwrap();
+    let mut accounts = accounts.into_iter();
+    accounts.find(|it| it.id == id.to_string()).unwrap()
+}
+
 /// What GitHub answers for the registered [`example_app`] with the key `pem`.
 pub(crate) fn registered(pem: &str) -> serde_json::Value {
     serde_json::json!({
@@ -291,4 +310,182 @@ fn a_file_with_a_broken_key_is_refused_without_showing_the_key() {
     assert!(matches!(error, AppStoreError::Key(KeyError::NotPem)));
     let line = body.lines().nth(1).unwrap();
     assert!(!format!("{error} {error:?}").contains(line));
+}
+
+fn ids(apps: &Apps) -> Vec<String> {
+    let accounts = apps.accounts().unwrap();
+    accounts.into_iter().map(|account| account.id).collect()
+}
+
+/// A version that knows one App reads `github-app.json`, so the first one
+/// stays there.
+#[test]
+fn each_account_has_its_own_app_and_the_first_stays_in_its_old_file() {
+    let data = tempdir().unwrap();
+    let apps = Apps::new(data.path());
+    assert_eq!(ids(&apps), Vec::<String>::new());
+    connect_example(data.path());
+    let first = fs::read(data.path().join("github-app.json")).unwrap();
+    connect_account(data.path(), 8, "example-org");
+
+    assert_eq!(ids(&apps), ["7", "8"]);
+    assert_eq!(
+        fs::read(data.path().join("github-app.json")).unwrap(),
+        first
+    );
+    assert_eq!(mode(&data.path().join("github-apps/8.json")), 0o600);
+    let of = |owner: &str| apps.of_owner(owner).unwrap().map(|app| app.id);
+    assert_eq!(
+        (of("Example-Org"), of("example-owner"), of("nobody")),
+        (Some(8), Some(7), None)
+    );
+}
+
+#[test]
+fn an_account_gets_no_second_app_and_an_app_cannot_take_the_place_of_another() {
+    let data = tempdir().unwrap();
+    let apps = Apps::new(data.path());
+    connect_example(data.path());
+    connect_account(data.path(), 8, "example-org");
+    let file = data.path().join("github-apps/8.json");
+    let before = fs::read(&file).unwrap();
+    let sample = Sample::new();
+    for (id, owner) in [(9, "EXAMPLE-ORG"), (9, "Example-Owner"), (8, "other")] {
+        let app = AppRegistration {
+            id,
+            owner: owner.to_owned(),
+            ..sample.registration()
+        };
+        let refused = apps.save(&app);
+        assert!(
+            matches!(refused, Err(AppStoreError::Connected)),
+            "{id} {owner}"
+        );
+    }
+    assert_eq!(ids(&apps), ["7", "8"]);
+    assert_eq!(fs::read(&file).unwrap(), before);
+}
+
+/// The name goes into an address at GitHub.
+#[test]
+fn only_the_name_of_an_organization_that_is_not_connected_is_taken() {
+    let data = tempdir().unwrap();
+    let apps = Apps::new(data.path());
+    connect_account(data.path(), 8, "example-org");
+    for name in [None, Some("other-org"), Some("A1")] {
+        apps.check_new(name).unwrap();
+    }
+    let long = "a".repeat(40);
+    for name in [
+        "", ".", "..", "a/b", "a?b", "a#b", "a%2fb", "a b", "a\nb", "a\\b", "a@b", "a:b", "a_b",
+        "\u{15f}", &long,
+    ] {
+        let refused = apps.check_new(Some(name));
+        assert!(
+            matches!(refused, Err(AppStoreError::Organization)),
+            "{name:?}"
+        );
+    }
+    let connected = apps.check_new(Some("Example-Org"));
+    assert!(matches!(connected, Err(AppStoreError::Connected)));
+}
+
+#[test]
+fn a_server_keeps_at_most_fifty_accounts() {
+    let data = tempdir().unwrap();
+    let apps = Apps::new(data.path());
+    connect_example(data.path());
+    connect_account(data.path(), 100, "example-org");
+    let file = fs::read(data.path().join("github-apps/100.json")).unwrap();
+    for id in 101..149 {
+        let path = data.path().join(format!("github-apps/{id}.json"));
+        files::write_private(&path, &file).unwrap();
+    }
+    assert_eq!(ids(&apps).len(), 50);
+    assert!(matches!(apps.check_new(None), Err(AppStoreError::Full)));
+    let app = AppRegistration {
+        id: 9,
+        owner: "other".to_owned(),
+        ..Sample::new().registration()
+    };
+    assert!(matches!(apps.save(&app), Err(AppStoreError::Full)));
+    assert_eq!(ids(&apps).len(), 50);
+}
+
+/// An account that is left out would look like one without repositories.
+#[test]
+fn an_account_whose_file_cannot_be_used_is_still_one() {
+    let data = tempdir().unwrap();
+    let apps = Apps::new(data.path());
+    files::write_private(&data.path().join("github-app.json"), b"{}").unwrap();
+    connect_account(data.path(), 8, "example-org");
+    let file = data.path().join("github-apps/8.json");
+    files::write_private(&file, b"{").unwrap();
+    for other in [
+        "x.json",
+        "8-registrations.json",
+        ".json",
+        "-1.json",
+        "8.txt",
+    ] {
+        fs::write(data.path().join("github-apps").join(other), "[]").unwrap();
+    }
+    assert_eq!(ids(&apps), ["first", "8"]);
+    for account in apps.accounts().unwrap() {
+        account.store.app().unwrap_err();
+    }
+}
+
+#[test]
+fn a_removed_account_loses_its_key_and_leaves_its_marks_for_later() {
+    for id in ["7", "8"] {
+        let data = tempdir().unwrap();
+        let apps = Apps::new(data.path());
+        connect_example(data.path());
+        connect_account(data.path(), 8, "example-org");
+        let account = account(data.path(), id.parse().unwrap());
+        files::write_private(&account.marks, b"[ ]").unwrap();
+
+        for unknown in ["", "9", "first", "../7", "8-registrations"] {
+            let refused = apps.remove(unknown);
+            assert!(
+                matches!(refused, Err(AppStoreError::Unknown)),
+                "{unknown:?}"
+            );
+        }
+        assert_eq!(ids(&apps).len(), 2);
+        assert!(!apps.has_removed().unwrap());
+        apps.remove(id).unwrap();
+
+        assert!(!account.store.is_taken());
+        assert_eq!(ids(&apps).len(), 1);
+        assert!(apps.has_removed().unwrap());
+        // A look may still write the marks.
+        assert!(account.marks.exists());
+        assert!(apps.settle().unwrap());
+        assert!(!apps.settle().unwrap());
+        assert!(!account.marks.exists());
+        let removed = apps.removed().unwrap();
+        assert_eq!(removed.len(), 1);
+        assert_eq!(fs::read(&removed[0]).unwrap(), b"[ ]");
+        assert!(apps.has_removed().unwrap());
+    }
+}
+
+/// The next App must not take the marks of the one before it.
+#[test]
+fn an_app_that_comes_before_the_end_of_a_removal_gets_another_file() {
+    let data = tempdir().unwrap();
+    let apps = Apps::new(data.path());
+    connect_example(data.path());
+    apps.remove("7").unwrap();
+    connect_account(data.path(), 8, "example-org");
+    assert!(!data.path().join("github-app.json").exists());
+    assert!(apps.settle().unwrap());
+    assert_eq!(ids(&apps), ["8"]);
+    // Without marks the file tells that an account was removed.
+    assert_eq!(fs::read(&apps.removed().unwrap()[0]).unwrap(), b"[]");
+
+    connect_example(data.path());
+    assert!(data.path().join("github-app.json").exists());
 }

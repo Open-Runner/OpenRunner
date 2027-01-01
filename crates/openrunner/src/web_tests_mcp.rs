@@ -159,6 +159,7 @@ fn each_path_of_the_web_interface_has_its_tools() {
             Guarded::Start(Start::Update) => &["install_update"],
             Guarded::ConnectApp => &["connect_github_app"],
             Guarded::ReadApp => &["read_github_app"],
+            Guarded::RemoveAccount => &["remove_github_account"],
         }
     }
     let text = String::new;
@@ -179,6 +180,7 @@ fn each_path_of_the_web_interface_has_its_tools() {
         Guarded::Start(Start::Update),
         Guarded::ConnectApp,
         Guarded::ReadApp,
+        Guarded::RemoveAccount,
         Guarded::Start(Start::App),
         Guarded::Servers,
         Guarded::ServerCode,
@@ -819,6 +821,7 @@ async fn the_browser_of_the_owner_goes_on_to_the_choice_of_the_repositories() {
                 if state == State::Done {
                     connect_example(server.root.path());
                 }
+                name_it(&server.current, "example-owner");
                 end(&server.current, state);
             };
             let (answer, ()) = tokio::join!(get(&right).send(), ending);
@@ -890,13 +893,33 @@ async fn the_answer_of_github_is_good_again_after_a_busy_service() {
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn a_service_with_a_github_app_gives_a_client_no_address() {
+async fn a_client_connects_and_removes_one_account_beside_another() {
     Server::run(async |server| {
         connect_example(server.root.path());
-        let refused = refused_by(&server, "connect_github_app", &json!({})).await;
-        assert_eq!(refused, json!({ "error": "app_connected" }));
+        for (name, code) in [
+            ("example-owner", "app_connected"),
+            ("../x", "invalid_organization"),
+        ] {
+            let asked = json!({ "organization": name });
+            let refused = refused_by(&server, "connect_github_app", &asked).await;
+            assert_eq!(refused, json!({ "error": code }), "{name}");
+        }
+        let asked = json!({ "organization": "example-org" });
+        let started = done(&server, "connect_github_app", &asked).await;
+        let start = start_path(&started, &server.own_origin());
+        let (_, shown) = page(server.request(Method::GET, &start)).await;
+        let action = "https://github.com/organizations/example-org/settings/apps/new?state=";
+        assert!(shown.contains(action), "{shown}");
+
         let status = done(&server, "get_status", &json!({})).await;
-        assert_eq!(status["github_app"]["slug"], "example-app");
+        assert_eq!(status["accounts"][0]["slug"], "example-app");
+        let unknown = json!({ "id": "8" });
+        let refused = refused_by(&server, "remove_github_account", &unknown).await;
+        assert_eq!(refused, json!({ "error": "unknown_account" }));
+        let id = json!({ "id": status["accounts"][0]["id"] });
+        done(&server, "remove_github_account", &id).await;
+        let status = done(&server, "get_status", &json!({})).await;
+        assert_eq!(status["accounts"], json!([]));
     })
     .await;
 }

@@ -23,7 +23,7 @@ use crate::app_connect::{ExchangeError, exchange};
 use crate::command::{CommandSettings, PromptError, ServerKind, Silent, Terminal, are_labels};
 use crate::configure::{Configure, ConfigureError, Host};
 use crate::configure_gitea::{ConfigureGitea, ConfigureGiteaError};
-use crate::github_app::{AppStore, AppStoreError};
+use crate::github_app::{AppStoreError, Apps};
 use crate::password::PasswordError;
 use crate::registrations::{Registrations, StoreError};
 use crate::remove::{Remove, RemoveError};
@@ -54,8 +54,8 @@ pub enum OperationError {
     NoNewVersion,
     #[error("the service cannot write to the directory of its installed versions or of its link")]
     CannotInstall,
-    #[error("a GitHub App is connected already")]
-    Connected,
+    #[error(transparent)]
+    App(#[from] AppStoreError),
     #[error("the answer does not belong to the form that this server gave out last")]
     State,
     #[error(transparent)]
@@ -277,7 +277,7 @@ pub struct GitHub {
 /// Starts operations and tells how they go.
 pub struct Operations {
     store: Registrations,
-    apps: AppStore,
+    apps: Apps,
     /// The name of a registration that is given none.
     default_name: String,
     updates: Rc<Updates>,
@@ -291,7 +291,7 @@ pub struct Operations {
 pub struct Worker {
     github: GitHub,
     store: Registrations,
-    apps: AppStore,
+    apps: Apps,
     /// What a new registration tells about this machine now.
     host: Rc<RefCell<Host>>,
     settings: Rc<SettingsStore>,
@@ -304,12 +304,12 @@ pub struct Worker {
 /// The operations on the registrations of `store`, for a machine that
 /// `host` tells about, and the installs of `updates`. `settings` holds the
 /// values of a registration and makes the process take a change. `apps`
-/// keeps the GitHub App of the server.
+/// keeps the GitHub Apps of the server.
 #[must_use]
 pub fn operations(
     github: GitHub,
     store: Registrations,
-    apps: AppStore,
+    apps: Apps,
     host: Rc<RefCell<Host>>,
     settings: Rc<SettingsStore>,
     updates: Rc<Updates>,
@@ -458,9 +458,9 @@ impl Operations {
         })
     }
 
-    /// Where the GitHub App of the server is kept.
+    /// Where the GitHub Apps of the server are kept.
     #[must_use]
-    pub fn apps(&self) -> &AppStore {
+    pub fn apps(&self) -> &Apps {
         &self.apps
     }
 
@@ -469,11 +469,10 @@ impl Operations {
     ///
     /// # Errors
     ///
-    /// Fails when another operation runs or the server has an App already.
+    /// Fails when another operation runs or the server cannot keep
+    /// one more App.
     pub fn connect(&self, code: String) -> Result<Operation, OperationError> {
-        if self.apps.is_taken() {
-            return Err(OperationError::Connected);
-        }
+        self.apps.check_room()?;
         self.start(Task {
             kind: Kind::Connect,
             server: ServerKind::GitHub,
@@ -808,13 +807,15 @@ impl Worker {
 
 impl Worker {
     /// Changes the code of the task for the App and its key, and keeps
-    /// them. The code is good for one exchange, so it is not spent while
-    /// the server has an App.
+    /// them. The operation has the name of its account then.
     async fn connect(&self, task: &Task) -> Ended {
         let code = task.secret.as_ref().map(|(_, code)| code.expose());
         let (api, client) = (&self.github.api, &self.github.client);
         match exchange(api, client, &self.apps, code.unwrap_or_default()).await {
-            Ok(_) => Ended::DONE,
+            Ok(app) => Ended {
+                name: Some(app.owner),
+                ..Ended::DONE
+            },
             Err(ExchangeError::Store(error)) => Ended::failed(app_code(&error), &error),
             Err(ExchangeError::Request(error)) => Ended::failed(conversion_code(&error), &error),
         }
@@ -836,7 +837,11 @@ fn app_code(error: &AppStoreError) -> &'static str {
     match error {
         AppStoreError::Connected => "app_connected",
         AppStoreError::Answer | AppStoreError::Key(_) => "github_failed",
-        AppStoreError::File(_) | AppStoreError::Broken(_) => "internal",
+        AppStoreError::Full => "too_many_accounts",
+        AppStoreError::File(_)
+        | AppStoreError::Broken(_)
+        | AppStoreError::Unknown
+        | AppStoreError::Organization => "internal",
     }
 }
 

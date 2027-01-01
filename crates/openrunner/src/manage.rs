@@ -10,11 +10,11 @@ use serde::Serialize;
 use tokio::sync::{Notify, oneshot};
 
 use crate::app_connect::{Created, Form, Pending};
-use crate::app_sync::{LastRead, Seen as AppRead};
+use crate::app_sync::{LastRead, SeenAccounts};
 use crate::center::Center;
 use crate::command::ServerKind;
 use crate::gate::{Gate, Hold};
-use crate::github_app::ConnectedApp;
+use crate::github_app::{Account, ConnectedApp};
 use crate::history::History;
 use crate::history_reader::{
     Choices, Cursor, JobDetail, JobFilter, JobPage, LogPart, ReadError, SummaryPart,
@@ -53,7 +53,16 @@ pub struct RegistrationStatus {
     pub failure: Option<String>,
 }
 
-/// The GitHub App of the server.
+/// An account at GitHub that the server is connected with.
+#[derive(Clone, Debug, PartialEq, Eq, Serialize)]
+pub struct AccountView {
+    /// Names it in a request; empty when the accounts cannot be read.
+    pub id: String,
+    #[serde(flatten)]
+    pub app: AppLink,
+}
+
+/// A GitHub App of the server.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 #[serde(tag = "state", rename_all = "snake_case")]
 pub enum AppLink {
@@ -140,7 +149,9 @@ pub struct Status {
     pub new_version: Option<String>,
     /// Whether the process can install a new version and restart on it.
     pub can_update: bool,
+    /// The App of the first account, for a reader that knows only one.
     pub github_app: AppLink,
+    pub accounts: Vec<AccountView>,
     pub center: CenterView,
     pub registrations: Vec<RegistrationStatus>,
 }
@@ -163,7 +174,9 @@ impl Status {
         if let Some(version) = &self.new_version {
             text.push_str(&["Version ", &one_line(version), " is available.\n"].concat());
         }
-        text.push_str(&self.github_app.text().unwrap_or_default());
+        for account in &self.accounts {
+            text.push_str(&account.app.text().unwrap_or_default());
+        }
         text.push_str(&self.center.text().unwrap_or_default());
         if self.registrations.is_empty() {
             text.push_str(NONE);
@@ -200,8 +213,8 @@ pub struct Manager {
     settings: Rc<SettingsStore>,
     operations: Operations,
     connecting: Pending,
-    /// The last read of the repositories of the GitHub App.
-    app_read: AppRead,
+    /// The last read of the repositories of each account.
+    app_read: SeenAccounts,
     /// Tells the one that reads them to read at once.
     app_asked: Rc<Notify>,
     center: Rc<Center>,
@@ -235,7 +248,7 @@ impl Manager {
             settings,
             operations,
             connecting: Pending::default(),
-            app_read: AppRead::default(),
+            app_read: SeenAccounts::default(),
             app_asked: Rc::default(),
         }
     }
@@ -253,10 +266,10 @@ impl Manager {
         self.app_asked.notify_one();
     }
 
-    /// Where the one that reads the repositories of the GitHub App tells
-    /// of its last read.
+    /// Where the one that reads the repositories of the accounts tells of
+    /// its last reads.
     #[must_use]
-    pub fn app_read(&self) -> AppRead {
+    pub fn app_read(&self) -> SeenAccounts {
         Rc::clone(&self.app_read)
     }
 
@@ -319,14 +332,23 @@ impl Manager {
     }
 
     /// The form that registers a GitHub App for this server, for the page
-    /// at `origin`.
+    /// at `origin`: in `organization`, or in the account of the admin.
     ///
     /// # Errors
     ///
-    /// Fails when the process waits for its restart or the server has an
-    /// App already.
-    pub fn start_connect(&self, origin: &str) -> Result<Form, OperationError> {
-        self.connect_form(&format!("{origin}/"))
+    /// Fails when the process waits for its restart, `organization` is no
+    /// name of one or is connected already, or the server has as many
+    /// accounts as it may have.
+    pub fn start_connect(
+        &self,
+        origin: &str,
+        organization: Option<&str>,
+    ) -> Result<Form, OperationError> {
+        let organization = named(organization);
+        self.check_can_connect(organization)?;
+        let redirect = format!("{origin}/");
+        let form = self.connecting.open(&self.machine, &redirect, organization);
+        Ok(form?)
     }
 
     /// The address of the page of this server that registers a GitHub App,
@@ -337,9 +359,17 @@ impl Manager {
     /// # Errors
     ///
     /// Fails as [`Self::start_connect`] does.
-    pub fn start_connect_page(&self, origin: &str) -> Result<String, OperationError> {
-        self.check_can_connect()?;
-        Ok(self.connecting.open_page(&self.machine, origin)?)
+    pub fn start_connect_page(
+        &self,
+        origin: &str,
+        organization: Option<&str>,
+    ) -> Result<String, OperationError> {
+        let organization = named(organization);
+        self.check_can_connect(organization)?;
+        let address = self
+            .connecting
+            .open_page(&self.machine, origin, organization);
+        Ok(address?)
     }
 
     /// The form of the page whose address ends with `secret`.
@@ -348,16 +378,22 @@ impl Manager {
         self.connecting.page(secret)
     }
 
-    fn connect_form(&self, redirect: &str) -> Result<Form, OperationError> {
-        self.check_can_connect()?;
-        Ok(self.connecting.open(&self.machine, redirect)?)
+    fn check_can_connect(&self, organization: Option<&str>) -> Result<(), OperationError> {
+        self.check_not_restarting()?;
+        Ok(self.operations.apps().check_new(organization)?)
     }
 
-    fn check_can_connect(&self) -> Result<(), OperationError> {
-        self.check_not_restarting()?;
-        if self.operations.apps().is_taken() {
-            return Err(OperationError::Connected);
-        }
+    /// Ends the connection with the account `id`. The registrations that
+    /// were opened for it close after their running jobs, here and on the
+    /// servers of this center.
+    ///
+    /// # Errors
+    ///
+    /// Fails when there is no such account or its files cannot be changed.
+    pub fn remove_account(&self, id: &str) -> Result<(), OperationError> {
+        self.operations.apps().remove(id)?;
+        self.app_asked.notify_one();
+        self.center.tell_members();
         Ok(())
     }
 
@@ -388,16 +424,35 @@ impl Manager {
         while self.operation().is_some_and(runs) {
             tokio::time::sleep(CONNECT_CHECK).await;
         }
-        self.operations.apps().app().ok().flatten()
+        let ended = self
+            .operation()
+            .filter(|it| it.id == id && it.state == State::Done)?;
+        self.operations.apps().of_owner(&ended.name).ok().flatten()
     }
 
-    fn github_app(&self) -> AppLink {
-        match self.operations.apps().app() {
+    fn accounts(&self) -> Vec<AccountView> {
+        match self.operations.apps().accounts() {
+            Ok(accounts) => accounts.into_iter().map(|it| self.account(it)).collect(),
+            Err(error) => vec![AccountView {
+                id: String::new(),
+                app: AppLink::Broken {
+                    reason: error.to_string(),
+                },
+            }],
+        }
+    }
+
+    fn account(&self, account: Account) -> AccountView {
+        let app = match account.store.app() {
             Ok(None) => AppLink::None,
-            Ok(Some(app)) => AppLink::of(app, self.app_read.borrow().clone()),
+            Ok(Some(app)) => AppLink::of(app, self.app_read.borrow().get(&account.id).cloned()),
             Err(error) => AppLink::Broken {
                 reason: error.to_string(),
             },
+        };
+        AccountView {
+            id: account.id,
+            app,
         }
     }
 
@@ -509,6 +564,8 @@ impl Manager {
                 failure: seen.failure,
             })
             .collect();
+        let accounts = self.accounts();
+        let first = accounts.first().map(|account| account.app.clone());
         Status {
             version: env!("CARGO_PKG_VERSION"),
             machine: self.machine.clone(),
@@ -520,7 +577,8 @@ impl Manager {
             hold,
             new_version: self.operations.updates().new_version(),
             can_update: self.operations.updates().can_install(),
-            github_app: self.github_app(),
+            github_app: first.unwrap_or(AppLink::None),
+            accounts,
             center: self.attached.view(),
             registrations,
         }
@@ -607,6 +665,12 @@ impl Manager {
     pub fn restart(&self) -> Result<(), RestartError> {
         self.restarter.restart()
     }
+}
+
+/// The name of `organization` without the space around it, unless nothing is
+/// left.
+fn named(organization: Option<&str>) -> Option<&str> {
+    organization.map(str::trim).filter(|name| !name.is_empty())
 }
 
 #[cfg(test)]

@@ -10,7 +10,8 @@ use tokio::task::LocalSet;
 use super::*;
 use crate::access::tests::settings as login;
 use crate::gate::tests::limited_to;
-use crate::github_app::tests::connect_example;
+use crate::github_app::AppStoreError;
+use crate::github_app::tests::{connect_account, connect_example};
 use crate::history::tests::empty_record;
 use crate::history::{Limits, Recorder};
 use crate::job::{Canceller, Stop};
@@ -61,6 +62,7 @@ fn status(seen: &[(&str, Link, bool)]) -> Status {
         new_version: None,
         can_update: false,
         github_app: AppLink::None,
+        accounts: Vec::new(),
         center: CenterView::None,
         registrations: registrations.collect(),
     }
@@ -249,38 +251,84 @@ fn the_status_tells_which_github_app_the_server_has() {
     assert!(!status.text().contains("repositories"), "{status:?}");
 
     // The one that reads the repositories of the App tells of each read.
-    manager.app_read().replace(Some(LastRead {
+    let read = |last: LastRead| {
+        let seen = manager.app_read();
+        seen.borrow_mut().insert("7".to_owned(), last);
+    };
+    read(LastRead {
         at: "2026-01-02T03:04:05.000Z".to_owned(),
         repositories: Some(3),
         failure: None,
-    }));
+    });
     let line = "It may see 3 repositories, read at 2026-01-02T03:04:05.000Z.";
     assert!(lines(&manager.status()).contains(&line.to_owned()));
-    manager.app_read().replace(Some(LastRead {
+    read(LastRead {
         at: "2026-01-02T03:09:05.000Z".to_owned(),
         repositories: None,
         failure: Some("GitHub answered 401\nmore".to_owned()),
-    }));
+    });
     let status = manager.status();
     // A line break of the failure must not start a line of its own.
     let line =
         "Its repositories were not read at 2026-01-02T03:09:05.000Z: GitHub answered 401\\nmore.";
     assert!(lines(&status).contains(&line.to_owned()), "{status:?}");
     // An App that is installed nowhere leaves the owner one step.
-    manager.app_read().replace(Some(LastRead {
+    read(LastRead {
         at: "2026-01-02T03:14:05.000Z".to_owned(),
         repositories: None,
         failure: None,
-    }));
+    });
     let line = "One step is left: choose its repositories at \
                 https://github.com/apps/example-app/installations/new";
     assert!(lines(&manager.status()).contains(&line.to_owned()));
-    manager.app_read().replace(None);
+    manager.app_read().borrow_mut().clear();
 
     fs::write(root.path().join("github-app.json"), "{}").unwrap();
     let status = manager.status();
     assert!(matches!(status.github_app, AppLink::Broken { .. }));
     assert!(status.text().contains("The GitHub App cannot be used"));
+}
+
+#[test]
+fn the_status_tells_of_every_account() {
+    let root = TempDir::new().unwrap();
+    let (manager, _worker) = manager(root.path());
+    connect_example(root.path());
+    connect_account(root.path(), 8, "example-org");
+    let status = manager.status();
+    let ids: Vec<&str> = status.accounts.iter().map(|it| it.id.as_str()).collect();
+    assert_eq!(ids, ["7", "8"]);
+    // A reader that knows one App gets the first.
+    assert_eq!(status.github_app, status.accounts[0].app);
+    let told = lines(&status);
+    for line in [
+        "The GitHub App example-app of example-owner is connected.",
+        "The GitHub App app-8 of example-org is connected.",
+    ] {
+        assert!(told.contains(&line.to_owned()), "{told:?}");
+    }
+    let shown = serde_json::to_value(&status.accounts[1]).unwrap();
+    let expected = serde_json::json!({
+        "id": "8",
+        "state": "connected",
+        "slug": "app-8",
+        "owner": "example-org",
+        "install": "https://github.com/apps/app-8/installations/new",
+    });
+    assert_eq!(shown, expected);
+
+    // The service hears of a removal at once.
+    manager.remove_account("7").unwrap();
+    let asked = manager.app_asked();
+    let heard = is_over(asked.notified());
+    assert!(heard);
+    assert_eq!(manager.status().accounts.len(), 1);
+}
+
+/// Whether `wait` is over at once.
+fn is_over(wait: impl Future<Output = ()>) -> bool {
+    use futures_util::FutureExt as _;
+    wait.now_or_never().is_some()
 }
 
 #[tokio::test(flavor = "current_thread")]
@@ -293,7 +341,9 @@ async fn only_the_answer_to_the_form_of_this_server_starts_the_connection() {
         Err(OperationError::State)
     ));
 
-    let form = manager.start_connect("https://runner.example.com").unwrap();
+    let form = manager
+        .start_connect("https://runner.example.com", None)
+        .unwrap();
     let manifest: serde_json::Value = serde_json::from_str(&form.manifest).unwrap();
     assert_eq!(manifest["redirect_url"], "https://runner.example.com/");
     let name = manifest["name"].as_str().unwrap();
@@ -330,7 +380,9 @@ async fn the_page_of_the_form_opens_with_the_secret_of_its_address_until_the_ans
     let (manager, _worker) = manager(root.path());
     assert_eq!(manager.connect_page(""), None);
 
-    let address = manager.start_connect_page("http://127.0.0.1:8123").unwrap();
+    let address = manager
+        .start_connect_page("http://127.0.0.1:8123", None)
+        .unwrap();
     let secret = address.strip_prefix("http://127.0.0.1:8123/github-app/start/");
     let secret = secret.unwrap();
     for wrong in ["", "x", &secret[..42]] {
@@ -355,7 +407,9 @@ async fn the_page_of_the_form_opens_with_the_secret_of_its_address_until_the_ans
 async fn an_answer_that_could_not_start_the_connection_is_good_again() {
     let root = TempDir::new().unwrap();
     let (manager, _worker) = manager(root.path());
-    let form = manager.start_connect("https://runner.example.com").unwrap();
+    let form = manager
+        .start_connect("https://runner.example.com", None)
+        .unwrap();
     let running = manager
         .add_registration(addition(&serde_json::json!({})))
         .unwrap();
@@ -370,20 +424,32 @@ async fn an_answer_that_could_not_start_the_connection_is_good_again() {
 }
 
 #[test]
-fn a_server_with_an_app_gives_out_no_form() {
+fn a_server_with_all_its_accounts_gives_out_no_form() {
     let root = TempDir::new().unwrap();
     let (manager, _worker) = manager(root.path());
-    let form = manager.start_connect("https://runner.example.com").unwrap();
-    fs::write(root.path().join("github-app.json"), "{}").unwrap();
+    let form = manager
+        .start_connect("https://runner.example.com", None)
+        .unwrap();
+    let apps = root.path().join("github-apps");
+    fs::create_dir(&apps).unwrap();
+    for id in 1..=50 {
+        fs::write(apps.join(format!("{id}.json")), "{}").unwrap();
+    }
 
-    let again = manager.start_connect("https://runner.example.com");
-    assert!(matches!(again, Err(OperationError::Connected)), "{again:?}");
-    let page = manager.start_connect_page("http://127.0.0.1:8123");
-    assert!(matches!(page, Err(OperationError::Connected)), "{page:?}");
+    let again = manager.start_connect("https://runner.example.com", None);
+    assert!(
+        matches!(again, Err(OperationError::App(AppStoreError::Full))),
+        "{again:?}"
+    );
+    let page = manager.start_connect_page("http://127.0.0.1:8123", None);
+    assert!(
+        matches!(page, Err(OperationError::App(AppStoreError::Full))),
+        "{page:?}"
+    );
     let answer = created("0123456789abcdef", &state_of(&form));
     let finished = manager.finish_connect(answer);
     assert!(
-        matches!(finished, Err(OperationError::Connected)),
+        matches!(finished, Err(OperationError::App(AppStoreError::Full))),
         "{finished:?}"
     );
     assert_eq!(manager.operation(), None);
