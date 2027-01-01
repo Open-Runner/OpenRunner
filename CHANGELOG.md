@@ -33,6 +33,7 @@
 - On Windows, another account on the machine can no longer keep the service from starting.
 - On Windows, the `openrunner` command is now a copy in `C:\Program Files\OpenRunner` and no longer a link to a program that jobs can change. An existing installation gets it when you run the new `install.ps1` once.
 - An update checks that the signed files are of the version that the release names. An old signed version could be published as a new one before.
+- A full tool cache now loses the tools that no job used for the longest time. It lost the ones that were installed first, also when every job used them.
 
 ## [2.0.0] - 2027-01-01
 

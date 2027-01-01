@@ -169,6 +169,75 @@ async fn lru_eviction_respects_active_pins_and_tool_cache_idle_guard() {
     assert!(manager.cached_action_dir(&k3).is_some());
 }
 
+/// The caches of a process under `dir`, with room for `max_bytes`.
+fn caches(dir: &Path, max_bytes: u64) -> CacheManager {
+    let (actions, tools) = (dir.join("actions"), dir.join("tools"));
+    CacheManager::with_clock(actions, tools, max_bytes, test_clock)
+}
+
+/// Installs a tool at the time `installed`, as a setup action does.
+fn install_tool(entry: &Path, installed: u64) {
+    write_sample_action(entry, &[b't'; 80]);
+    let complete = File::create(marker_path(entry, ".complete")).unwrap();
+    let time = UNIX_EPOCH + Duration::from_secs(installed);
+    complete.set_modified(time).unwrap();
+}
+
+/// The setup actions find their tools without the cache, and put them into
+/// the `PATH` of the job.
+#[tokio::test]
+async fn the_tool_that_no_job_used_for_the_longest_time_goes_first() {
+    let dir = tempdir().unwrap();
+    let manager = caches(dir.path(), 170);
+    let tools = dir.path().join("tools");
+    let [used, also, unused] = [
+        "go/1.25.0/arm64",
+        "Python/3.14.0/arm64",
+        "node/24.0.0/arm64",
+    ];
+    install_tool(&tools.join(used), 1_000);
+    install_tool(&tools.join(also), 2_000);
+    install_tool(&tools.join(unused), 3_000);
+    let on_host = tools.join(used).join("bin");
+    let in_container = format!("/__t/{also}");
+    let paths = [on_host.to_str().unwrap().to_owned(), in_container];
+    manager.note_tools(&paths).await.unwrap();
+    manager.evict_if_needed().await.unwrap();
+    assert!(tools.join(used).exists());
+    assert!(tools.join(also).exists());
+    assert!(!tools.join(unused).exists());
+}
+
+#[cfg(unix)]
+#[tokio::test]
+async fn a_path_of_a_job_writes_nothing_outside_the_tool_cache() {
+    let dir = tempdir().unwrap();
+    let manager = caches(dir.path(), 1024);
+    let (tools, outside) = (dir.path().join("tools"), dir.path().join("outside"));
+    install_tool(&tools.join("go/1.25.0/arm64"), 1_000);
+    write_sample_action(&outside.join("arm64"), b"x");
+    std::os::unix::fs::symlink(&outside, tools.join("go/2.0.0")).unwrap();
+    let noted = tools.join("go/1.25.0/arm64.last_used");
+    std::os::unix::fs::symlink(outside.join("made"), &noted).unwrap();
+    let paths = [
+        "/__t/go/2.0.0/arm64/bin",
+        "/__t/go/../../outside/arm64",
+        "/__t/go/1.25.0",
+        "/__t/none/1.0.0/arm64",
+        "/__t/go/1.25.0/arm64/bin",
+        "/usr/bin",
+        "",
+    ];
+    manager.note_tools(&paths.map(str::to_owned)).await.unwrap();
+    let left: Vec<_> = fs::read_dir(&outside)
+        .unwrap()
+        .map(|entry| entry.unwrap().file_name())
+        .collect();
+    assert_eq!(left, ["arm64"]);
+    assert!(fs::symlink_metadata(&noted).unwrap().is_file());
+    assert!(!tools.join("none").exists());
+}
+
 fn write_tool_entry(entry: &Path, last_used: &[u8]) {
     write_sample_action(entry, &[b't'; 80]);
     if let Err(err) = fs::write(marker_path(entry, ".last_used"), last_used) {

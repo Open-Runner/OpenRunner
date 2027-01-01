@@ -1,7 +1,7 @@
 //! Shared action and tool caches with job pinning and LRU eviction.
 
 use std::cell::RefCell;
-use std::collections::{HashMap, HashSet, VecDeque};
+use std::collections::{BTreeSet, HashMap, HashSet, VecDeque};
 use std::ffi::OsStr;
 use std::fs::{self, File};
 use std::io::{self, Write};
@@ -180,6 +180,36 @@ impl CacheManager {
             return Some(entry);
         }
         None
+    }
+
+    /// Notes that a job used the tools of the cache whose directories are in
+    /// `paths`, which the job put into its `PATH`.
+    ///
+    /// # Errors
+    ///
+    /// Fails when a note could not be written.
+    pub async fn note_tools(&self, paths: &[String]) -> Result<(), CacheError> {
+        let (tools_dir, now) = {
+            let state = self.inner.borrow();
+            (state.tools_dir.clone(), (state.clock)())
+        };
+        let entries: BTreeSet<PathBuf> = paths
+            .iter()
+            .filter_map(|path| tool_entry(&tools_dir, Path::new(path)))
+            .collect();
+        if entries.is_empty() {
+            return Ok(());
+        }
+        off_thread(move || {
+            let used = entries
+                .iter()
+                .filter(|entry| is_real_dir(&tools_dir, entry));
+            for entry in used {
+                note_tool(&marker_path(&tools_dir.join(entry), ".last_used"), now)?;
+            }
+            Ok(())
+        })
+        .await
     }
 
     /// The last archive from the address `url`, until the process ends.
@@ -377,6 +407,9 @@ struct CacheItem {
 /// The directory beside those of the caches for what leaves them.
 const EVICTED: &str = "evicted";
 
+/// The tool cache in a job container.
+const CONTAINER_TOOLS: &str = "/__t";
+
 /// Moves the entry to `evicted`, so that no job finds it any more, and removes
 /// its markers. Returns its path, or none when it cannot be moved.
 ///
@@ -499,6 +532,42 @@ fn collect_tool_dir_entries(tool_dir: &Path, items: &mut Vec<CacheItem>) -> Resu
     Ok(())
 }
 
+/// The entry `<tool>/<version>/<arch>` of the directory `path` of a job.
+fn tool_entry(tools_dir: &Path, path: &Path) -> Option<PathBuf> {
+    let inside = path
+        .strip_prefix(tools_dir)
+        .or_else(|_| path.strip_prefix(CONTAINER_TOOLS))
+        .ok()?;
+    let mut names = inside.components();
+    let entry: Vec<&OsStr> = names
+        .by_ref()
+        .take(3)
+        .filter_map(|name| match name {
+            Component::Normal(name) => Some(name),
+            _ => None,
+        })
+        .collect();
+    (entry.len() == 3).then(|| entry.iter().collect())
+}
+
+/// Whether every part of `entry` below `tools_dir` is a directory and no link.
+fn is_real_dir(tools_dir: &Path, entry: &Path) -> bool {
+    let parts = entry.ancestors().take(3);
+    let mut kinds = parts.map(|part| fs::symlink_metadata(tools_dir.join(part)));
+    kinds.all(|kind| kind.is_ok_and(|kind| kind.is_dir()))
+}
+
+/// Writes the time of the last use of a tool. Containers can write beside it,
+/// so a link there is replaced and never followed.
+fn note_tool(path: &Path, now: SystemTime) -> io::Result<()> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => return Err(error),
+        _ => {}
+    }
+    let mut file = File::options().write(true).create_new(true).open(path)?;
+    file.write_all(nanoseconds(now).to_string().as_bytes())
+}
+
 fn child_dirs(dir: &Path) -> Result<Vec<PathBuf>, CacheError> {
     if !dir.is_dir() {
         return Ok(Vec::new());
@@ -553,11 +622,13 @@ pub fn dir_size(dir: &Path) -> u64 {
 }
 
 fn write_last_used(path: &Path, now: SystemTime) -> io::Result<()> {
-    let ns = now
-        .duration_since(UNIX_EPOCH)
+    write_atomic(path, nanoseconds(now).to_string().as_bytes())
+}
+
+fn nanoseconds(time: SystemTime) -> u128 {
+    time.duration_since(UNIX_EPOCH)
         .unwrap_or_default()
-        .as_nanos();
-    write_atomic(path, ns.to_string().as_bytes())
+        .as_nanos()
 }
 
 fn write_atomic(path: &Path, bytes: &[u8]) -> io::Result<()> {

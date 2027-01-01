@@ -242,6 +242,9 @@ pub(crate) async fn run<S: Sender>(
         &mut state,
     )
     .await?;
+    if let Err(error) = settings.cache.note_tools(&state.prepend_path).await {
+        timeline.job_debug(&error.to_string())?;
+    }
     Ok(Steps {
         reached: reached.0,
         stop: *stop.borrow(),

@@ -1760,7 +1760,7 @@ async fn file_command_summary_uploads_and_command_failed_respects_continue_on_er
     let work_dir = root.path().join("work").join(&reg.settings.agent_name);
     let (settings, dir) = on_workflow_fake(&root, &[ok_exec(), ok_exec(), ok_exec()]);
     let hook1 = format!(
-        "to_host() {{ printf '%s%s\\n' \"{}\" \"${{1#/__w}}\"; }}\nprintf '## summary value\\n' > \"$(to_host \"$GITHUB_STEP_SUMMARY\")\"\nprintf '/custom/bin\\n' > \"$(to_host \"$GITHUB_PATH\")\"\n",
+        "to_host() {{ printf '%s%s\\n' \"{}\" \"${{1#/__w}}\"; }}\nprintf '## summary value\\n' > \"$(to_host \"$GITHUB_STEP_SUMMARY\")\"\nprintf '/custom/bin\\n/__t/go/1.25.0/arm64/bin\\n' > \"$(to_host \"$GITHUB_PATH\")\"\n",
         work_dir.display()
     );
     let hook2 = format!(
@@ -1769,6 +1769,8 @@ async fn file_command_summary_uploads_and_command_failed_respects_continue_on_er
     );
     assert!(fs::write(dir.join("exec_1.sh"), hook1).is_ok());
     assert!(fs::write(dir.join("exec_2.sh"), hook2).is_ok());
+    let tool = settings.cache.tools_dir().join("go/1.25.0/arm64");
+    fs::create_dir_all(&tool).unwrap();
 
     run_job(&tls, hosting(settings)).await;
     assert_eq!(
@@ -1786,10 +1788,12 @@ async fn file_command_summary_uploads_and_command_failed_respects_continue_on_er
     let exec_calls = logged(&dir, "exec_calls");
     assert!(
         exec_calls[1].contains(
-            "-e PATH=/custom/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin "
+            "-e PATH=/__t/go/1.25.0/arm64/bin:/custom/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin "
         ),
         "{exec_calls:?}"
     );
+    // The clean-up of the tool cache asks when a tool was used last.
+    assert!(tool.with_added_extension("last_used").is_file());
     let puts = requests(&tls, "PUT", "/summary_blob").await;
     assert_eq!(puts.len(), 1);
     assert_eq!(puts[0].body, b"## summary value\n");
