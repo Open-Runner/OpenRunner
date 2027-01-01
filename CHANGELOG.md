@@ -45,6 +45,7 @@
 - A page that is opened at an address that the server does not accept, such as `http://` in front of a reverse proxy, now names the right address. Before, it sent you to the log of the service.
 - The log no longer tells that a registration was not added when only the note about it could not be written.
 - An update that GitHub refuses for its rate limit no longer shows the version as unusable. The page tells you to try again later.
+- The error of a failed action download no longer puts the query of the address into the job log. For a private action it held a token that opens the archive for some minutes.
 
 ## [2.0.0] - 2027-01-01
 

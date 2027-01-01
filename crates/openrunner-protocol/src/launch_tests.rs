@@ -606,3 +606,49 @@ async fn download_tarball_blocks_http_url_too_many_redirects_and_bad_ids() {
         .await;
     assert!(matches!(bad_plan, Err(LaunchError::Invalid { .. })));
 }
+
+/// GitHub sends the download of a private archive on to an address that opens
+/// it for everybody who has it, for some minutes. The errors go into the log
+/// of the job.
+#[tokio::test(flavor = "current_thread")]
+async fn a_failed_download_never_shows_the_token_of_the_address() {
+    const TOKEN: &str = "token-of-the-archive";
+    for (status, size) in [(404, 0), (403, 0), (200, 20)] {
+        let tls = TlsMock::start().await;
+        let target = tls.url(&format!("/archive?token={TOKEN}#{TOKEN}"));
+        Mock::given(method("GET"))
+            .and(path("/start"))
+            .respond_with(ResponseTemplate::new(302).insert_header("Location", target))
+            .mount(tls.server())
+            .await;
+        Mock::given(method("GET"))
+            .and(path("/archive"))
+            .respond_with(ResponseTemplate::new(status).set_body_bytes(vec![b'x'; size]))
+            .mount(tls.server())
+            .await;
+        let error = refused_download(&tls).await;
+        assert!(error.contains("/archive"), "{error}");
+        assert!(!error.contains(TOKEN), "{error}");
+    }
+    let tls = TlsMock::start().await;
+    let plain = format!("http://codeload.example/archive?token={TOKEN}");
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(302).insert_header("Location", plain))
+        .mount(tls.server())
+        .await;
+    let error = refused_download(&tls).await;
+    assert!(!error.contains(TOKEN), "{error}");
+}
+
+/// The error of a download of at most 10 bytes from `/start`.
+async fn refused_download(tls: &TlsMock) -> String {
+    let dir = tempdir().unwrap();
+    let client = tls.trusting(crate::http::client_builder()).build().unwrap();
+    let auth = DownloadAuth {
+        token: None,
+        use_bearer_for_codeload: false,
+    };
+    let dest = dir.path().join("archive.tar.gz");
+    let result = download_tarball(&client, &tls.url("/start"), auth, &dest, 10, no_pause).await;
+    result.unwrap_err().to_string()
+}

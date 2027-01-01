@@ -593,8 +593,18 @@ async fn download_attempt(
         return finish_download(response, &current_url, dest, max_bytes).await;
     }
     Err(StepFailure::Fatal(LaunchError::TooManyRedirects {
-        url: start_url.to_string(),
+        url: shown(start_url),
     }))
+}
+
+/// `url` as an error names it. The query can hold a token that opens the
+/// archive of a private repository, and the log of the job masks no token
+/// that the job did not get.
+pub(crate) fn shown(url: &Url) -> String {
+    let mut shown = url.clone();
+    shown.set_query(None);
+    shown.set_fragment(None);
+    shown.to_string()
 }
 
 pub(crate) fn is_redirect(status: StatusCode) -> bool {
@@ -618,14 +628,14 @@ fn next_redirect_url(current: &Url, headers: &HeaderMap) -> Result<Url, StepFail
         })?;
     let next = current.join(location).map_err(|_| {
         StepFailure::Fatal(LaunchError::Invalid {
-            url: current.to_string(),
+            url: shown(current),
             reason: "redirect Location header is not a valid URL",
         })
     })?;
     if next.scheme() != "https" {
-        return Err(StepFailure::Fatal(LaunchError::DownloadNotHttps(
-            next.to_string(),
-        )));
+        return Err(StepFailure::Fatal(LaunchError::DownloadNotHttps(shown(
+            &next,
+        ))));
     }
     Ok(next)
 }
@@ -657,11 +667,11 @@ async fn finish_download(
     let req_id = request_id(response.headers());
     match status {
         StatusCode::NOT_FOUND => Err(StepFailure::Fatal(LaunchError::NotFound {
-            url: url.to_string(),
+            url: shown(url),
             request_id: req_id,
         })),
         StatusCode::FORBIDDEN => Err(StepFailure::Fatal(LaunchError::AccessDenied {
-            url: url.to_string(),
+            url: shown(url),
             request_id: req_id,
         })),
         StatusCode::TOO_MANY_REQUESTS => {
@@ -704,7 +714,7 @@ pub(crate) async fn stream_to_file(
                     drop(writer);
                     let _ = fs::remove_file(dest);
                     return Err(StepFailure::Fatal(LaunchError::TooLarge {
-                        url: url.to_string(),
+                        url: shown(url),
                         limit: max_bytes,
                     }));
                 }

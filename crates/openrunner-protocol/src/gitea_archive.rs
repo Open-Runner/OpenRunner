@@ -8,7 +8,7 @@ use reqwest::header::{ETAG, HeaderMap, IF_NONE_MATCH, LOCATION, RETRY_AFTER};
 use reqwest::{Client, Response, StatusCode, Url};
 
 use crate::github::Secret;
-use crate::launch::{BACKOFF_MS, LaunchError, StepFailure, is_redirect, stream_to_file};
+use crate::launch::{BACKOFF_MS, LaunchError, StepFailure, is_redirect, shown, stream_to_file};
 use crate::retry::random_millis;
 use crate::vss;
 
@@ -117,7 +117,7 @@ pub async fn download(
         };
         if attempt == ATTEMPTS {
             return Err(LaunchError::DownloadFailed {
-                url: request.url.to_string(),
+                url: shown(request.url),
                 attempts: ATTEMPTS,
                 reason,
             });
@@ -137,7 +137,7 @@ async fn download_once(
     let mut url = request.url.clone();
     for _hop in 0..=MAX_REDIRECTS {
         if !may_ask(&url, request.own.url) {
-            let refused = LaunchError::DownloadNotHttps(url.to_string());
+            let refused = LaunchError::DownloadNotHttps(shown(&url));
             return Err(StepFailure::Fatal(refused));
         }
         let response = ask(client, request, &url).await?;
@@ -147,7 +147,7 @@ async fn download_once(
         url = next(&url, response.headers())?;
     }
     Err(StepFailure::Fatal(LaunchError::TooManyRedirects {
-        url: request.url.to_string(),
+        url: shown(request.url),
     }))
 }
 
@@ -171,7 +171,7 @@ async fn ask(
         let reason = error.without_url().to_string();
         if is_unreachable {
             return StepFailure::Fatal(LaunchError::DownloadFailed {
-                url: url.to_string(),
+                url: shown(url),
                 attempts: 1,
                 reason,
             });
@@ -188,7 +188,7 @@ fn next(url: &Url, headers: &HeaderMap) -> Result<Url, StepFailure> {
     let next = location.and_then(|location| url.join(location).ok());
     next.ok_or_else(|| {
         StepFailure::Fatal(LaunchError::Invalid {
-            url: url.to_string(),
+            url: shown(url),
             reason: "the redirect has no valid Location",
         })
     })
@@ -219,7 +219,7 @@ async fn finish(
         || status.is_server_error();
     if !is_passing {
         return Err(StepFailure::Fatal(LaunchError::Refused {
-            url: url.to_string(),
+            url: shown(url),
             status,
         }));
     }
