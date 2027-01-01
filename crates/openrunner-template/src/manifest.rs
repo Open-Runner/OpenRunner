@@ -682,7 +682,7 @@ fn apply_composite_step_field(
         }
         "id" => b.id = Some(parse_string(v, NO_EXPR, true, "step.id")?),
         "if" => b.if_tok = Some(parse_scalar(v, rules.steps_if)?),
-        "env" => b.env = Some(parse_string_mapping(v, rules.map, "step.env")?),
+        "env" => b.env = Some(parse_pairs(v, rules.steps, rules.map, "step.env")?),
         "continue-on-error" => {
             b.continue_on_error = Some(parse_boolean_token(
                 v,
@@ -691,7 +691,7 @@ fn apply_composite_step_field(
             )?);
         }
         "uses" => b.uses = Some(parse_string(v, NO_EXPR, true, "step.uses")?),
-        "with" => b.with = Some(parse_string_mapping(v, rules.map, "step.with")?),
+        "with" => b.with = Some(parse_pairs(v, rules.steps, rules.map, "step.with")?),
         other => return Err(err(format!("unexpected composite step property '{other}'"))),
     }
     Ok(())
@@ -845,6 +845,21 @@ fn parse_string_list(token: &Token, rule: ExprRule, what: &str) -> Result<Token,
         value: TokenValue::Sequence(out),
         position: token.position,
     })
+}
+
+/// A mapping of texts as `pairs` tells, or an expression as `value` tells that
+/// gives one.
+pub(crate) fn parse_pairs(
+    token: &Token,
+    value: ExprRule,
+    pairs: ExprRule,
+    what: &str,
+) -> Result<Token, ManifestError> {
+    let parsed = parse_scalar(token, value)?;
+    if matches!(parsed.value, TokenValue::Expression(_)) {
+        return Ok(parsed);
+    }
+    parse_string_mapping(token, pairs, what)
 }
 
 pub(crate) fn parse_string_mapping(

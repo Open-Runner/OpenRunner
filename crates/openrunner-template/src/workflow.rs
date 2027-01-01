@@ -10,8 +10,8 @@ use openrunner_expr::{Function, parse as parse_expr};
 use openrunner_protocol::job_message::{Token, TokenValue};
 
 use crate::manifest::{
-    ExprRule, coerce_literal_to_string, default_id_segment, err, expect_mapping, parse_scalar,
-    parse_string_mapping, parse_string_token,
+    ExprRule, coerce_literal_to_string, default_id_segment, err, expect_mapping, parse_pairs,
+    parse_scalar, parse_string_token,
 };
 use crate::yaml::{ManifestError, Reading, parse_yaml_as};
 
@@ -161,7 +161,10 @@ fn with_workflow(
     job: &Fields<'_>,
 ) -> Result<WorkflowJob, ManifestError> {
     let env = [workflow.get("env"), job.get("env")];
-    let env = env.into_iter().flatten().map(|env| pairs(env, "env"));
+    let env = env
+        .into_iter()
+        .flatten()
+        .map(|env| parse_pairs(env, VALUE, PAIRS, "env"));
     let cache_mode = cache_mode(workflow)?;
     Ok(WorkflowJob {
         cache_mode: own.cache_mode.or(cache_mode),
@@ -201,7 +204,9 @@ fn own_parts(id: String, job: &Fields<'_>) -> Result<WorkflowJob, ManifestError>
         defaults_run: None,
         container: job.get("container").map(container).transpose()?,
         services: job.get("services").map(services).transpose()?,
-        outputs: outputs.map(|token| pairs(token, "outputs")).transpose()?,
+        outputs: outputs
+            .map(|token| parse_pairs(token, VALUE, PAIRS, "outputs"))
+            .transpose()?,
         strategy: None,
         timeout_minutes: job.get("timeout-minutes").map(number).transpose()?,
         continue_on_error: job.get("continue-on-error").map(boolean).transpose()?,
@@ -385,7 +390,10 @@ fn step(token: &Token) -> Result<WorkflowStep, ManifestError> {
         id: id.unwrap_or_default(),
         name: text("name")?.filter(|name| !is_empty(name)),
         condition: condition(fields.get("if"))?,
-        env: fields.get("env").map(|env| pairs(env, "env")).transpose()?,
+        env: fields
+            .get("env")
+            .map(|env| parse_pairs(env, VALUE, PAIRS, "env"))
+            .transpose()?,
         continue_on_error: fields.get("continue-on-error").map(boolean).transpose()?,
         timeout_minutes: fields.get("timeout-minutes").map(number).transpose()?,
         kind: kind(&fields, text)?,
@@ -412,7 +420,7 @@ fn kind(
             uses,
             with: fields
                 .get("with")
-                .map(|with| pairs(with, "with"))
+                .map(|with| parse_pairs(with, VALUE, PAIRS, "with"))
                 .transpose()?,
         }),
         (Some(_), Some(_)) => Err(err("a step cannot have both 'run' and 'uses'")),
@@ -444,15 +452,6 @@ fn condition(token: Option<&Token>) -> Result<String, ManifestError> {
         return Ok(format!("{SUCCESS} && ({text})"));
     }
     Ok(text)
-}
-
-/// A mapping of texts, or an expression that gives one.
-fn pairs(token: &Token, what: &str) -> Result<Token, ManifestError> {
-    let parsed = parse_scalar(token, VALUE)?;
-    if matches!(parsed.value, TokenValue::Expression(_)) {
-        return Ok(parsed);
-    }
-    parse_string_mapping(token, PAIRS, what)
 }
 
 /// The `run` defaults: a member of `job` wins over the one of `workflow`.

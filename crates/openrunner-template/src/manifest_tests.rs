@@ -1,5 +1,5 @@
 use openrunner_expr::JobStatus;
-use openrunner_protocol::job_message::{Token, TokenValue};
+use openrunner_protocol::job_message::{ContextData, Token, TokenValue};
 
 use super::*;
 use crate::{Contexts, Functions, Templates};
@@ -331,5 +331,56 @@ fn only_a_server_with_a_second_name_for_github_reads_actions_that_use_it() {
             assert!(read.is_ok(), "{name} in {part}: {read:?}");
             assert!(parse_err(&yaml).contains(name), "{name} in {part}");
         }
+    }
+}
+
+/// The pairs of the `env` and the `with` of the only step in `yaml`, with the
+/// input `all` as JSON.
+fn step_pairs(yaml: &str) -> [Vec<(String, String)>; 2] {
+    let manifest = parse_ok(yaml);
+    let ActionRuns::Composite(runs) = &manifest.runs else {
+        panic!("{manifest:?}");
+    };
+    let CompositeStepKind::Uses { with, .. } = &runs.steps[0].kind else {
+        panic!("{runs:?}");
+    };
+    let all = r#"{"A":"one","B":"two"}"#;
+    let inputs = ContextData::Dictionary(vec![(
+        "all".to_owned(),
+        Some(ContextData::String(all.to_owned())),
+    )]);
+    let contexts = Contexts::new([("inputs", Some(&inputs))]);
+    let templates = Templates::new(&[], &contexts, Functions::Step);
+    let env = templates.step_env(runs.steps[0].env.as_ref()).unwrap();
+    [env, templates.step_inputs(with.as_ref()).unwrap()]
+}
+
+#[test]
+fn the_pairs_of_a_composite_step_can_come_from_an_expression() {
+    let of = |pairs: &[(&str, &str)]| -> Vec<(String, String)> {
+        let pairs = pairs.iter();
+        pairs
+            .map(|(k, v)| ((*k).to_owned(), (*v).to_owned()))
+            .collect()
+    };
+    let yaml = |value: &str| {
+        format!(
+            "name: a\nruns:\n  using: composite\n  steps:\n    - uses: a/b@v1\n      env:{value}\n      with:{value}\n"
+        )
+    };
+    let whole = yaml(" ${{ fromJSON(inputs.all) }}");
+    let both = of(&[("A", "one"), ("B", "two")]);
+    assert_eq!(step_pairs(&whole), [both.clone(), both]);
+}
+
+/// A secret is not there for the steps of an action.
+#[test]
+fn an_expression_for_the_pairs_of_a_step_reads_only_what_a_step_may() {
+    for value in ["${{ secrets }}", "x ${{ secrets }}"] {
+        let yaml = format!(
+            "name: a\nruns:\n  using: composite\n  steps:\n    - run: x\n      shell: sh\n      env: {value}\n"
+        );
+        let refused = parse_err(&yaml);
+        assert!(refused.contains("secrets"), "{refused}");
     }
 }
