@@ -25,6 +25,7 @@ pub mod key;
 pub mod launch;
 pub mod link;
 pub mod oauth;
+pub mod oidc;
 pub mod pipelines;
 pub mod proxy;
 pub mod results;

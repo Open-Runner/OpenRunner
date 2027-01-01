@@ -1,0 +1,403 @@
+//! The client of an `OpenID` Connect provider that signs people in to the web
+//! interface: the authorization code flow with PKCE, a state and a nonce.
+//!
+//! The ID token comes from the token endpoint itself over TLS, so the
+//! certificate of that server stands for the signature of the token (`OpenID`
+//! Connect Core 1.0, 3.1.3.7, number 6), and no key of the provider is read.
+
+use std::time::{Duration, SystemTime, UNIX_EPOCH};
+
+use aws_lc_rs::constant_time::verify_slices_are_equal;
+use aws_lc_rs::digest::{SHA256, digest};
+use base64::Engine as _;
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use reqwest::Client;
+use reqwest::header::{ACCEPT, AUTHORIZATION, CONTENT_TYPE, HeaderValue};
+use serde::Deserialize;
+use serde_json::Value;
+use url::{Url, form_urlencoded};
+
+use crate::github::Secret;
+use crate::http::{self, HttpError};
+use crate::oauth::{FORM, form};
+
+/// How much the clocks of the two servers may differ.
+const SKEW: u64 = 60;
+
+/// The longest e-mail address (RFC 5321, 4.5.3.1.3, without the brackets).
+const ADDRESS_LIMIT: usize = 254;
+
+/// The longest answer of a provider. Its documents have a few kilobytes.
+const ANSWER_LIMIT: usize = 256 * 1024;
+
+/// How long a provider may take for one answer, since a person waits for it.
+const ANSWER_TIME: Duration = Duration::from_secs(10);
+
+const DISCOVERY: &str = ".well-known/openid-configuration";
+
+const JSON: &str = "application/json";
+
+/// The servers on which Microsoft signs the accounts of an organization in.
+/// They never tell whether an address is verified.
+const MICROSOFT: [&str; 3] = [
+    "login.microsoftonline.com",
+    "login.microsoftonline.us",
+    "login.partner.microsoftonline.cn",
+];
+
+/// The tenant of Microsoft that holds the accounts of everybody.
+const MICROSOFT_PERSONAL: &str = "9188040d-6c67-4c5b-b112-36a304b66dad";
+
+/// The server of Google, which takes no `prompt=login`.
+const GOOGLE: &str = "accounts.google.com";
+
+#[derive(Debug, thiserror::Error)]
+pub enum OidcError {
+    #[error("the address of the provider is not an https address without a query")]
+    Issuer,
+    #[error(transparent)]
+    Http(#[from] HttpError),
+    #[error("the provider gave no usable configuration: {0}")]
+    Configuration(&'static str),
+    #[error("the provider gave no usable ID token: {0}")]
+    Token(&'static str),
+    #[error("the provider did not ask for the login again")]
+    Stale,
+    #[error("the provider names no e-mail address")]
+    NoEmail,
+    #[error("the e-mail address is not verified by the provider")]
+    Unverified,
+}
+
+/// How the client proves itself at the token endpoint.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Proof {
+    Basic,
+    Post,
+}
+
+/// What a provider told about itself.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct Provider {
+    /// The name that each of its ID tokens carries.
+    pub issuer: String,
+    authorization: Url,
+    token: Url,
+    proof: Proof,
+}
+
+/// The client that the admin registered at the provider. One without a secret
+/// is a public client, which PKCE alone protects.
+#[derive(Clone, Debug)]
+pub struct Registered<'a> {
+    pub id: &'a str,
+    pub secret: Option<&'a Secret>,
+    /// Where the provider sends the browser back to.
+    pub redirect: &'a str,
+}
+
+/// The secrets of one login.
+#[derive(Clone, Debug)]
+pub struct Attempt {
+    pub state: String,
+    pub nonce: String,
+    pub verifier: Secret,
+    /// When the person must sign in anew, the time from which that counts.
+    pub fresh_since: Option<SystemTime>,
+}
+
+#[derive(Deserialize)]
+struct Configuration {
+    issuer: String,
+    authorization_endpoint: String,
+    token_endpoint: String,
+    token_endpoint_auth_methods_supported: Option<Vec<String>>,
+}
+
+#[derive(Deserialize)]
+struct TokenAnswer {
+    id_token: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct Claims {
+    iss: String,
+    aud: Audience,
+    azp: Option<String>,
+    exp: f64,
+    iat: f64,
+    nonce: Option<String>,
+    auth_time: Option<f64>,
+    email: Option<String>,
+    email_verified: Option<Value>,
+}
+
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum Audience {
+    One(String),
+    Many(Vec<String>),
+}
+
+impl Audience {
+    /// Whether the token is for `client`, and for others only when the
+    /// provider names `client` as the one that asked (`azp`).
+    fn is_for(&self, client: &str, asked_by: Option<&str>) -> bool {
+        let is_named = match self {
+            Self::One(one) => one == client,
+            Self::Many(many) => {
+                many.iter().any(|one| one == client) && (many.len() == 1 || asked_by.is_some())
+            }
+        };
+        is_named && asked_by.is_none_or(|by| by == client)
+    }
+}
+
+/// Reads what the provider at `issuer` tells about itself.
+///
+/// # Errors
+///
+/// Fails when `issuer` is no https address, the provider does not answer with
+/// its configuration, or the configuration is for another issuer. The address
+/// of Microsoft for every organization is such a one.
+pub async fn discover(client: &Client, issuer: &str) -> Result<Provider, OidcError> {
+    let base = https(issuer).ok_or(OidcError::Issuer)?;
+    let base = base.as_str().trim_end_matches('/');
+    let request = client.get(format!("{base}/{DISCOVERY}"));
+    let request = request.header(ACCEPT, JSON).timeout(ANSWER_TIME);
+    let told: Configuration = serde_json::from_slice(&answer(request).await?)
+        .map_err(|_| OidcError::Configuration("it is not the expected JSON"))?;
+    if told.issuer.trim_end_matches('/') != issuer.trim_end_matches('/') {
+        return Err(OidcError::Configuration("it is for another issuer"));
+    }
+    let endpoint = |address: &str| {
+        let url = Url::parse(address).ok().filter(is_plain_https);
+        url.ok_or(OidcError::Configuration("an endpoint has no https address"))
+    };
+    Ok(Provider {
+        authorization: endpoint(&told.authorization_endpoint)?,
+        token: endpoint(&told.token_endpoint)?,
+        proof: proof(told.token_endpoint_auth_methods_supported.as_deref())?,
+        issuer: told.issuer,
+    })
+}
+
+/// `address` as an https address that a path can follow.
+fn https(address: &str) -> Option<Url> {
+    let url = Url::parse(address).ok()?;
+    (is_plain_https(&url) && url.query().is_none()).then_some(url)
+}
+
+fn is_plain_https(url: &Url) -> bool {
+    url.scheme() == "https"
+        && url.username().is_empty()
+        && url.password().is_none()
+        && url.fragment().is_none()
+}
+
+/// The first of the two ways with a secret that the provider takes. One that
+/// names none takes `client_secret_basic` (`OpenID` Connect Discovery 1.0, 3).
+fn proof(methods: Option<&[String]>) -> Result<Proof, OidcError> {
+    let Some(methods) = methods else {
+        return Ok(Proof::Basic);
+    };
+    let takes = |name: &str| methods.iter().any(|method| method == name);
+    if takes("client_secret_basic") {
+        Ok(Proof::Basic)
+    } else if takes("client_secret_post") || takes("none") {
+        Ok(Proof::Post)
+    } else {
+        Err(OidcError::Configuration(
+            "it takes no client with a client secret",
+        ))
+    }
+}
+
+async fn answer(request: reqwest::RequestBuilder) -> Result<Vec<u8>, OidcError> {
+    let response = request.send().await.map_err(|source| {
+        let url = source.url().map_or_default(Url::to_string);
+        HttpError::Transport {
+            url,
+            source: source.without_url(),
+        }
+    })?;
+    Ok(http::success_body_within(response, ANSWER_LIMIT).await?)
+}
+
+impl Provider {
+    /// The address at the provider where the login `attempt` starts.
+    #[must_use]
+    pub fn login(&self, client: &Registered<'_>, attempt: &Attempt) -> String {
+        let challenge = digest(&SHA256, attempt.verifier.expose().as_bytes());
+        let mut url = self.authorization.clone();
+        let mut query = url.query_pairs_mut();
+        query
+            .append_pair("response_type", "code")
+            .append_pair("client_id", client.id)
+            .append_pair("redirect_uri", client.redirect)
+            .append_pair("scope", "openid email")
+            .append_pair("state", &attempt.state)
+            .append_pair("nonce", &attempt.nonce)
+            .append_pair("code_challenge", &URL_SAFE_NO_PAD.encode(challenge))
+            .append_pair("code_challenge_method", "S256");
+        if attempt.fresh_since.is_some() {
+            let prompt = if self.is_at(&[GOOGLE]) {
+                "select_account"
+            } else {
+                "login"
+            };
+            query
+                .append_pair("prompt", prompt)
+                .append_pair("max_age", "0");
+        }
+        drop(query);
+        url.into()
+    }
+
+    /// Exchanges the `code` that ended the login `attempt` for the e-mail
+    /// address of the person, in lower case.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the provider refuses the code, or its ID token is for
+    /// another client or login, is too old, or has no verified address.
+    pub async fn exchange(
+        &self,
+        http: &Client,
+        client: &Registered<'_>,
+        attempt: &Attempt,
+        code: &str,
+        now: SystemTime,
+    ) -> Result<String, OidcError> {
+        let mut fields = vec![
+            ("grant_type", "authorization_code"),
+            ("code", code),
+            ("redirect_uri", client.redirect),
+            ("code_verifier", attempt.verifier.expose()),
+        ];
+        let mut request = http
+            .post(self.token.clone())
+            .header(ACCEPT, JSON)
+            .header(CONTENT_TYPE, FORM)
+            .timeout(ANSWER_TIME);
+        match (client.secret, self.proof) {
+            (Some(secret), Proof::Basic) => {
+                request = request.header(AUTHORIZATION, basic(client.id, secret)?);
+            }
+            (Some(secret), Proof::Post) => {
+                fields.extend([("client_id", client.id), ("client_secret", secret.expose())]);
+            }
+            (None, _) => fields.push(("client_id", client.id)),
+        }
+        let told: TokenAnswer = serde_json::from_slice(&answer(request.body(form(&fields))).await?)
+            .map_err(|_| OidcError::Token("the answer is not the expected JSON"))?;
+        let token = told.id_token.ok_or(OidcError::Token("there is none"))?;
+        self.email(&claims(&token)?, client.id, attempt, now)
+    }
+
+    fn email(
+        &self,
+        claims: &Claims,
+        client: &str,
+        attempt: &Attempt,
+        now: SystemTime,
+    ) -> Result<String, OidcError> {
+        self.check(claims, client, attempt, now)?;
+        let email = claims.email.as_deref().map_or_default(str::trim);
+        if !is_address(email) {
+            return Err(OidcError::NoEmail);
+        }
+        if !self.vouches(claims.email_verified.as_ref()) {
+            return Err(OidcError::Unverified);
+        }
+        Ok(email.to_lowercase())
+    }
+
+    fn check(
+        &self,
+        claims: &Claims,
+        client: &str,
+        attempt: &Attempt,
+        now: SystemTime,
+    ) -> Result<(), OidcError> {
+        if claims.iss != self.issuer {
+            return Err(OidcError::Token("it is from another issuer"));
+        }
+        if !claims.aud.is_for(client, claims.azp.as_deref()) {
+            return Err(OidcError::Token("it is for another client"));
+        }
+        let nonce = claims.nonce.as_deref().unwrap_or_default();
+        if verify_slices_are_equal(nonce.as_bytes(), attempt.nonce.as_bytes()).is_err() {
+            return Err(OidcError::Token("it is for another login"));
+        }
+        let now = seconds(now);
+        if claims.exp <= now - skew() || claims.iat > now + skew() {
+            return Err(OidcError::Token("its time is over or has not come"));
+        }
+        let signed_in = attempt.fresh_since.zip(claims.auth_time);
+        if signed_in.is_some_and(|(since, at)| at < seconds(since) - skew()) {
+            return Err(OidcError::Stale);
+        }
+        Ok(())
+    }
+
+    /// Whether the provider stands for the address. Only an organization at
+    /// Microsoft may leave that out: its own admin sets the addresses there.
+    fn vouches(&self, verified: Option<&Value>) -> bool {
+        match verified {
+            Some(Value::Bool(is_verified)) => *is_verified,
+            // Some providers write it as a text.
+            Some(Value::String(text)) => text == "true",
+            Some(_) => false,
+            None => self.is_at(&MICROSOFT) && !self.issuer.contains(MICROSOFT_PERSONAL),
+        }
+    }
+
+    fn is_at(&self, hosts: &[&str]) -> bool {
+        let issuer = Url::parse(&self.issuer).ok();
+        let host = issuer.as_ref().and_then(Url::host_str);
+        host.is_some_and(|host| hosts.contains(&host))
+    }
+}
+
+/// Whether `text` can be an address. It gets into the service log, so it has
+/// no character that breaks a line there.
+fn is_address(text: &str) -> bool {
+    let is_shown = |letter: char| !letter.is_control() && !letter.is_whitespace();
+    text.len() <= ADDRESS_LIMIT && text.contains('@') && text.chars().all(is_shown)
+}
+
+fn skew() -> f64 {
+    Duration::from_secs(SKEW).as_secs_f64()
+}
+
+fn seconds(time: SystemTime) -> f64 {
+    time.duration_since(UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs_f64()
+}
+
+/// The header of a client with a secret (RFC 6749, 2.3.1).
+fn basic(id: &str, secret: &Secret) -> Result<HeaderValue, OidcError> {
+    let escaped = |text: &str| form_urlencoded::byte_serialize(text.as_bytes()).collect::<String>();
+    let pair = format!("{}:{}", escaped(id), escaped(secret.expose()));
+    let mut value = HeaderValue::from_str(&format!("Basic {}", STANDARD.encode(pair)))
+        .map_err(|_| OidcError::Token("the client cannot be named"))?;
+    value.set_sensitive(true);
+    Ok(value)
+}
+
+/// The claims of the ID token `token`.
+fn claims(token: &str) -> Result<Claims, OidcError> {
+    const BROKEN: OidcError = OidcError::Token("it cannot be read");
+    let parts: Vec<&str> = token.split('.').collect();
+    let [_, payload, _] = parts[..] else {
+        return Err(BROKEN);
+    };
+    let payload = URL_SAFE_NO_PAD.decode(payload).map_err(|_| BROKEN)?;
+    serde_json::from_slice(&payload).map_err(|_| BROKEN)
+}
+
+#[cfg(test)]
+#[path = "oidc_tests.rs"]
+mod tests;

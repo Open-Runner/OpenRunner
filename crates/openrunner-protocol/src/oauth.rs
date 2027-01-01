@@ -22,7 +22,7 @@ const ASSERTION_TYPE: &str = "urn:ietf:params:oauth:client-assertion-type:jwt-be
 /// assertion's clock is off.
 const CLOCK_SKEW: &str = "Current server time is";
 
-const FORM: &str = "application/x-www-form-urlencoded";
+pub(crate) const FORM: &str = "application/x-www-form-urlencoded";
 const JSON: &str = "application/json";
 
 #[derive(Debug, thiserror::Error)]
@@ -161,7 +161,7 @@ pub(crate) fn is_json(value: Option<&HeaderValue>) -> bool {
 
 /// The form body: each name and value escaped as URI data (RFC 3986 unreserved characters stay, every other byte becomes
 /// `%XX`), a space as `+`, pairs joined with `&`.
-fn form(pairs: &[(&str, &str)]) -> String {
+pub(crate) fn form(pairs: &[(&str, &str)]) -> String {
     let mut text = String::new();
     for (index, (name, value)) in pairs.iter().enumerate() {
         if index > 0 {
