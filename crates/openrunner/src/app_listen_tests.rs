@@ -225,6 +225,26 @@ async fn the_command_keeps_the_app_that_github_sent_the_browser_back_with() {
     assert!(late.get(format!("{origin}/")).send().await.is_err());
 }
 
+/// The code works once, and GitHub has the App already.
+#[tokio::test(flavor = "current_thread")]
+async fn the_command_keeps_the_app_when_the_browser_leaves_during_the_exchange() {
+    let tls = TlsMock::start().await;
+    let slow = registered_app().set_delay(Duration::from_millis(300));
+    let github = server(&tls, slow).await;
+    let (connected, admin, ()) = command(&github, async |browser| {
+        let state = browser.state().await;
+        let answer = browser.get(&Browser::created(CODE, &state)).send();
+        let left = tokio::time::timeout(Duration::from_millis(100), answer).await;
+        assert!(left.is_err(), "the exchange was too fast for this test");
+    })
+    .await;
+    assert!(connected);
+    let output = admin.output.borrow().clone();
+    assert!(output.contains(INSTALL), "{output}");
+    let kept = Apps::new(github.0.path()).of_owner("example-owner");
+    assert_eq!(kept.unwrap(), Some(example_app()));
+}
+
 /// Each of these comes from another program of the host or from a page of
 /// another site that found the port. None may spend a code, read the form
 /// or end the wait of the admin.

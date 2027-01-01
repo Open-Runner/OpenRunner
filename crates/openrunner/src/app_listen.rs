@@ -195,7 +195,7 @@ async fn serve_connection(stream: TcpStream, flow: Rc<Flow>) {
     connection.await.ok();
 }
 
-async fn answer(request: &Request<Incoming>, flow: &Flow) -> Answer {
+async fn answer(request: &Request<Incoming>, flow: &Rc<Flow>) -> Answer {
     let mut answer = if is_ours(request, flow) && request.uri().path() == STYLE_PATH {
         // The receiver is gone only when the command ends.
         flow.styled.send(()).ok();
@@ -222,7 +222,7 @@ fn is_ours<B>(request: &Request<B>, flow: &Flow) -> bool {
 
 /// What the request is told. The answer of GitHub to the form that is out
 /// is exchanged for the App, once.
-async fn told<B>(request: &Request<B>, flow: &Flow) -> (StatusCode, Told) {
+async fn told<B>(request: &Request<B>, flow: &Rc<Flow>) -> (StatusCode, Told) {
     const UNKNOWN: (StatusCode, Told) = (StatusCode::NOT_FOUND, Told::Unknown);
     if !is_ours(request, flow) {
         return UNKNOWN;
@@ -238,6 +238,15 @@ async fn told<B>(request: &Request<B>, flow: &Flow) -> (StatusCode, Told) {
         return UNKNOWN;
     };
     flow.pending.end();
+    // The code works once, so the exchange goes on when the browser leaves.
+    let taken = tokio::task::spawn_local(take_app(Rc::clone(flow), created));
+    taken
+        .await
+        .unwrap_or((StatusCode::BAD_GATEWAY, Told::Failed))
+}
+
+/// Exchanges the code of `created` for the App and tells the command.
+async fn take_app(flow: Rc<Flow>, created: Created) -> (StatusCode, Told) {
     let exchanged = exchange(&flow.api, &flow.client, &flow.apps, &created.code).await;
     // The answer of a server may repeat the code and hold any character.
     let exchanged =
