@@ -1,11 +1,14 @@
 # Changelog
 
-## [Unreleased]
+## [2.0.0] - 2027-01-01
 
 ### Added
 - People can sign in to the web interface with the account of their organization (SSO through OpenID Connect, for example Google Workspace, Microsoft Entra ID, Okta or Keycloak). You set it up under **Settings**, **Sign-in**, and choose who may sign in by e-mail address or domain. The password stays as the second way in.
 - The password of the web interface and the token for AI clients can be changed on the same page. The change holds at once, without an edit of `config.toml`.
 - The documentation has a page about the [skill for AI coding agents](https://openrunner.keremgok.tr/agent-skill/).
+
+### Fixed
+- When you add a server and this page has no outside address yet, the message names the right group of the settings (**Addresses**).
 
 ## [1.9.4] - 2027-01-01
 
