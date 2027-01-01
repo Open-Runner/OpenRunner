@@ -51,6 +51,7 @@
 - A registration that cannot open its session after a wait for a place shows as reconnecting, no longer as waiting.
 - The metric `openrunner_lock_renew_errors_total` also counts the failed first renewals of a job lock, after which a job is lost.
 - The metric `openrunner_jobs_total` has the new result `skipped`. Before, a Gitea or Forgejo job whose `if` was false counted as canceled.
+- The log line of a job that lost its lock has the level `error`.
 
 ## [2.0.0] - 2027-01-01
 

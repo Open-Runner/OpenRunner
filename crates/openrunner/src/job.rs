@@ -447,8 +447,7 @@ pub async fn run<O: Output>(
     let outcome = close(&mut inputs, &acquired, &mut cancel).await?;
     let (level, conclusion) = match outcome {
         Outcome::Completed(conclusion) => (LogLevel::Info, conclusion),
-        Outcome::LockLost => (LogLevel::Info, Conclusion::Abandoned),
-        Outcome::Abandoned => (LogLevel::Error, Conclusion::Abandoned),
+        Outcome::LockLost | Outcome::Abandoned => (LogLevel::Error, Conclusion::Abandoned),
         Outcome::Cancelled => return Ok(()),
     };
     let result = result_name(conclusion);

@@ -959,7 +959,7 @@ async fn a_job_the_run_service_loses_while_it_runs_ends_as_abandoned() {
     let run = run_renewing(&tls).await;
     assert_eq!(renews(&tls).await, 2);
     assert_eq!(requests(&tls, "POST", "/job/completejob").await.len(), 1);
-    let line = "Job basic completed with result: Abandoned";
+    let line = "error: Job basic completed with result: Abandoned";
     assert!(run.lines.has(line));
     assert!(!run.lines.has("completed with result: Failed"));
 }
@@ -974,7 +974,7 @@ async fn a_renew_that_fails_after_the_lock_and_its_grace_ends_the_job_as_abandon
     held_job(&tls, answers, Duration::from_millis(600)).await;
     let run = run_renewing(&tls).await;
     assert_eq!(renews(&tls).await, 1 + 5);
-    let line = "Job basic completed with result: Abandoned";
+    let line = "error: Job basic completed with result: Abandoned";
     assert!(run.lines.has(line));
 }
 
