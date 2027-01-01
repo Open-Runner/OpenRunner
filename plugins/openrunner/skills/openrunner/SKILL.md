@@ -17,7 +17,7 @@ description: >
 license: MIT
 metadata:
   author: KilimcininKorOglu
-  version: "1.5.0"
+  version: "1.5.1"
   category: devops
 argument-hint: ""
 ---
