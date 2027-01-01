@@ -3,9 +3,8 @@
 use std::collections::HashMap;
 use std::collections::hash_map::Entry;
 
+use openrunner_expr::fold;
 use openrunner_protocol::job_message::{Token, TokenValue};
-
-use crate::context::fold;
 
 /// The names a mapping of string pairs is described by in errors.
 pub(crate) struct Names {

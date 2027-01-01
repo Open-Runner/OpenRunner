@@ -2,7 +2,7 @@
 
 use std::collections::HashSet;
 
-use openrunner_expr::{Trace, ordinal_upper};
+use openrunner_expr::{Trace, fold};
 use openrunner_protocol::job_message::Position;
 
 use crate::error::Failure;
@@ -114,9 +114,4 @@ fn after(prefix: &str, message: &str) -> String {
     } else {
         format!("{prefix} {message}")
     }
-}
-
-/// The text with each character in upper case, for comparing without case.
-pub(crate) fn fold(text: &str) -> String {
-    text.chars().map(ordinal_upper).collect()
 }

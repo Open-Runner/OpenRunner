@@ -3,9 +3,10 @@
 
 use std::collections::HashSet;
 
+use openrunner_expr::fold;
 use openrunner_protocol::job_message::{Position, Token, TokenValue};
 
-use crate::context::{Context, fold};
+use crate::context::Context;
 use crate::error::Failure;
 use crate::node::literal_text;
 use crate::reader::{Expand, Reader};

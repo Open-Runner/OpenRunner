@@ -4,10 +4,8 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ptr;
 
-use openrunner_expr::{Data, DataKind, EvalError, eq_ignore_case};
+use openrunner_expr::{Data, DataKind, EvalError, eq_ignore_case, fold};
 use openrunner_protocol::job_message::ContextData;
-
-use crate::context::fold;
 
 /// For each dictionary looked up so far, by address: how many of its pairs
 /// its key index holds.

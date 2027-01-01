@@ -3,7 +3,7 @@
 use std::borrow::Cow;
 use std::rc::Rc;
 
-use crate::casing::eq_ignore_case;
+use crate::casing::set_all;
 use crate::error::EvalError;
 use crate::eval::{Counter, Evaluated, Evaluator, from_owned_evaluated, string_size};
 use crate::node::Node;
@@ -681,20 +681,9 @@ fn to_owned_data(val: JVal) -> Owned {
         JVal::Arr(items) => Owned::Array(Rc::new(items.into_iter().map(to_owned_data).collect())),
         JVal::Obj(pairs) => {
             let mut entries = Vec::with_capacity(pairs.len());
-            for (k, v) in pairs {
-                set_owned_pair(&mut entries, k, to_owned_data(v));
-            }
+            let pairs = pairs.into_iter();
+            set_all(&mut entries, pairs.map(|(k, v)| (k, to_owned_data(v))));
             Owned::Object(Rc::new(entries))
         }
-    }
-}
-
-fn set_owned_pair(pairs: &mut Vec<(String, Owned)>, key: String, value: Owned) {
-    match pairs
-        .iter_mut()
-        .find(|(seen, _)| eq_ignore_case(seen, &key))
-    {
-        Some((_, slot)) => *slot = value,
-        None => pairs.push((key, value)),
     }
 }

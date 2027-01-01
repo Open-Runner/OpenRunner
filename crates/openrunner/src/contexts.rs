@@ -6,7 +6,7 @@
 //! first step on. A name compares without case; a later value of a name
 //! replaces the earlier one and keeps its place and first spelling.
 
-use openrunner_expr::{JobStatus, eq_ignore_case, ordinal_upper};
+use openrunner_expr::{JobStatus, eq_ignore_case, ordinal_upper, set_all};
 use openrunner_protocol::gitea::ServerType;
 use openrunner_protocol::job_message::{ContextData, JobBody, JobMessageError, VariableValue};
 use openrunner_template::Contexts;
@@ -353,25 +353,36 @@ impl JobContexts {
     /// Records `key` = `value` under `steps.<step_name>.outputs` and returns its
     /// display reference; skips when `step_name` is empty or starts with `__`.
     pub fn set_step_output(&mut self, step_name: &str, key: &str, value: &str) -> Option<String> {
+        let value = Some(ContextData::String(value.to_owned()));
+        self.change_outputs(step_name, |outputs, case_sensitive| {
+            set_pair(outputs, key, value, case_sensitive);
+        })
+        .then(|| output_reference(step_name, key))
+    }
+
+    /// Records each key and value of `entries` as [`Self::set_step_output`]
+    /// does, for a step that writes many at once.
+    pub fn set_step_outputs(&mut self, step_name: &str, entries: Vec<(String, String)>) {
+        let entries = entries.into_iter();
+        let entries = entries.map(|(key, value)| (key, Some(ContextData::String(value))));
+        self.change_outputs(step_name, |outputs, _| set_all(outputs, entries));
+    }
+
+    /// Runs `change` on the outputs of the step. Returns whether a step of
+    /// this name has outputs.
+    fn change_outputs(&mut self, step_name: &str, change: impl FnOnce(&mut Pairs, bool)) -> bool {
         if step_name.is_empty() || step_name.starts_with("__") {
-            return None;
+            return false;
         }
         with_pairs(slot(&mut self.values, "steps"), |steps, _| {
             with_pairs(slot(steps, step_name), |step, _| {
                 if !step.iter().any(|(name, _)| eq_ignore_case(name, "outputs")) {
                     step.push(("outputs".to_owned(), Some(dictionary(Pairs::new()))));
                 }
-                with_pairs(slot(step, "outputs"), |outputs, case_sensitive| {
-                    set_pair(
-                        outputs,
-                        key,
-                        Some(ContextData::String(value.to_owned())),
-                        case_sensitive,
-                    );
-                });
+                with_pairs(slot(step, "outputs"), change);
             });
         });
-        Some(output_reference(step_name, key))
+        true
     }
 
     /// The contexts as templates read them.

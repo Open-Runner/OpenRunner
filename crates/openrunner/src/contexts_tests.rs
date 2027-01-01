@@ -638,6 +638,36 @@ fn set_step_output_writes_outputs_preserves_across_result_and_formats_reference(
     );
 }
 
+/// A step can write tens of thousands of outputs into one file, and one
+/// thread serves every job.
+#[test]
+fn many_outputs_of_a_step_are_set_in_time_with_their_number() {
+    let mut contexts = JobContexts::from_message(&github_only()).unwrap();
+    contexts.open_steps();
+    contexts.set_step_output("build", "Name-7", "before");
+    let entry = |number: usize| (format!("name-{number}"), number.to_string());
+    let started = std::time::Instant::now();
+    contexts.set_step_outputs("build", (0..5_000).map(entry).collect());
+    let took = started.elapsed();
+    for skipped in ["", "__pre"] {
+        contexts.set_step_outputs(skipped, vec![entry(1)]);
+    }
+
+    let steps = pairs_of(&contexts, "steps");
+    assert_eq!(keys(&steps), ["build"]);
+    let Some(ContextData::Dictionary(build)) = &steps[0].1 else {
+        panic!("the step holds no dictionary");
+    };
+    let Some(ContextData::Dictionary(outputs)) = &build[0].1 else {
+        panic!("the outputs are no dictionary");
+    };
+    assert_eq!(outputs.len(), 5_000);
+    // A name that is there keeps its place and its spelling.
+    assert_eq!(outputs[0], ("Name-7".to_owned(), Some(text("7"))));
+    assert_eq!(outputs[1], ("name-0".to_owned(), Some(text("0"))));
+    assert!(took.as_secs() < 2, "{took:?}");
+}
+
 #[test]
 fn all_eleven_contexts_and_host_workspace_hash_files_evaluate_together() {
     let Ok(dir) = tempfile::TempDir::new() else {

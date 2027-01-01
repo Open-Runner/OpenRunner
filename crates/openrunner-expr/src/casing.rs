@@ -8,6 +8,8 @@
 //! Unicode 15.0 data.
 
 use std::cmp::Ordering;
+use std::collections::HashMap;
+use std::collections::hash_map::Entry;
 
 /// Code points whose simple uppercase mapping exists in Rust's Unicode tables
 /// but not in Unicode 15.0 (additions of the later versions the pinned
@@ -91,6 +93,32 @@ pub fn compare_ignore_case(a: &str, b: &str) -> Ordering {
 #[must_use]
 pub fn eq_ignore_case(a: &str, b: &str) -> bool {
     compare_ignore_case(a, b) == Ordering::Equal
+}
+
+/// The text with each character in upper case, as the key of an index that
+/// compares without case.
+#[must_use]
+pub fn fold(text: &str) -> String {
+    text.chars().map(upper).collect()
+}
+
+/// Sets each of `new` among `pairs`. A key that is there without case keeps
+/// its place and spelling, and the last value counts. The time grows with the
+/// number of pairs, not with its square.
+pub fn set_all<V>(pairs: &mut Vec<(String, V)>, new: impl IntoIterator<Item = (String, V)>) {
+    let mut places = HashMap::new();
+    for (at, (key, _)) in pairs.iter().enumerate() {
+        places.entry(fold(key)).or_insert(at);
+    }
+    for (key, value) in new {
+        match places.entry(fold(&key)) {
+            Entry::Occupied(at) => pairs[*at.get()].1 = value,
+            Entry::Vacant(free) => {
+                free.insert(pairs.len());
+                pairs.push((key, value));
+            }
+        }
+    }
 }
 
 /// Tests whether `haystack` contains `needle` ordinally without case.

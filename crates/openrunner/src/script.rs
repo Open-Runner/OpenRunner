@@ -1449,11 +1449,14 @@ impl FileRunner<'_, '_> {
         let Some(contents) = read_env_text(&path, self.log)? else {
             return Ok(());
         };
-        for_each_env_entry(&contents, text::LINE_END, |key, value| {
-            self.contexts.set_step_output(step_name, &key, &value);
+        let mut entries = Vec::new();
+        let read = for_each_env_entry(&contents, text::LINE_END, |key, value| {
             self.log.debug(&format!("Set output {key} = {value}"));
-        })
-        .map_err(|err| err.to_string())
+            entries.push((key, value));
+        });
+        // The ones before a line that cannot be read count too.
+        self.contexts.set_step_outputs(step_name, entries);
+        read.map_err(|err| err.to_string())
     }
 }
 

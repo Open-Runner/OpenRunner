@@ -805,6 +805,21 @@ fn from_json_refuses_a_text_that_is_nested_deeper_than_64_levels() {
     }
 }
 
+/// One thread serves every job, so a large object must not hold it.
+#[test]
+fn from_json_reads_an_object_with_many_keys_in_time_with_its_length() {
+    let keys = (0..5_000).map(|number| format!("\"node_modules/p{number}\":{number},"));
+    let text = format!(
+        "{{{}\"NODE_MODULES/P7\":\"last\"}}",
+        keys.collect::<String>()
+    );
+    let started = std::time::Instant::now();
+    let read = outcome_of_text("fromJSON(text)['node_modules/p7']", text);
+    let took = started.elapsed();
+    assert_eq!(read.get("string"), Some(&json!("last")), "{read:?}");
+    assert!(took.as_secs() < 2, "{took:?}");
+}
+
 // Recorded by the template probe: in a step env no job status is given, so
 // `success()` fails with this text and `always()` still gives true.
 #[test]

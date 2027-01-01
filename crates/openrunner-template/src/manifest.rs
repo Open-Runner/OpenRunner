@@ -2,10 +2,9 @@
 
 use std::collections::HashSet;
 
-use openrunner_expr::{Function, parse as parse_expr};
+use openrunner_expr::{Function, fold, parse as parse_expr};
 use openrunner_protocol::job_message::{Token, TokenValue};
 
-use crate::context::fold;
 use crate::node::literal_text;
 use crate::yaml::{ManifestError, parse_yaml};
 
