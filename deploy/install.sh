@@ -381,6 +381,7 @@ main() {
         if [[ "$uid" -ne 0 ]]; then
             die "--apply with user creation requires root (or pass --no-user)"
         fi
+        command -v runuser >/dev/null 2>&1 || die "runuser is missing; install util-linux first"
     fi
 
     local version_dir="$DATA_DIR/versions/$VERSION"

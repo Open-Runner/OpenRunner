@@ -23,6 +23,7 @@ overrides:
     depends:
       - ca-certificates
       - /usr/bin/bash
+      - /usr/sbin/runuser
       - /usr/sbin/useradd
 
 scripts:

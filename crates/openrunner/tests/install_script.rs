@@ -437,6 +437,19 @@ fn root_writes_nothing_below_the_directories_of_the_service() {
     }
 }
 
+/// macOS has no such program.
+#[cfg(target_os = "macos")]
+#[test]
+fn an_install_as_root_without_runuser_is_refused_before_any_write() {
+    let target = Target::new();
+    target.program("fake/id", "#!/bin/sh\necho 0\n");
+    let output = target.run_as_root(&["--apply"]);
+    assert!(!output.status.success());
+    let told = stderr(&output);
+    assert!(told.contains("runuser is missing"), "{told}");
+    target.assert_nothing_written();
+}
+
 /// A version of this name would take the place of that link.
 #[test]
 fn a_version_with_the_name_of_the_link_is_refused_before_any_write() {
