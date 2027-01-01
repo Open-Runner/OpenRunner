@@ -4,7 +4,7 @@
 
 OpenRunner, GitHub Actions için Rust ile yazılmış açık kaynak bir self-hosted runner'dır. Gitea ve Forgejo job'larını da çalıştırır. Tek bir süreç birçok repository, organization ve enterprise'a hizmet verir. Üç kayıtla job beklerken [yaklaşık 10 MB bellek kullandı](#resmi-runner-ile-karşılaştırma).
 
-[![OpenRunner'ın tanıtım filmi: resmi runner ile bellek karşılaştırması, çalışan job'lar, canlı log, hata veren bir job, yeni kayıt, ayarlar ve MCP ile bağlanan bir yapay zekâ istemcisi](docs/assets/openrunner-demo.webp)](https://openrunner.keremgok.tr/assets/openrunner-demo.mp4)
+[![OpenRunner'ın tanıtım filmi: resmi runner ile bellek karşılaştırması, GitHub'da seçilen repository'ler, birden fazla hesap ve sunucu, çalışan job'lar, başarısız bir job'ın ilk hatası, arama ve MCP ile bağlanan bir yapay zekâ istemcisi](docs/assets/openrunner-demo.webp)](https://openrunner.keremgok.tr/assets/openrunner-demo.mp4)
 
 Filmi yüksek kalitede ve sesli izlemek için görüntüye tıklayın.
 

@@ -4,7 +4,7 @@
 
 OpenRunner is an open-source self-hosted runner for GitHub Actions, written in Rust. It also runs the jobs of Gitea and Forgejo. One process serves many repositories, organizations, and enterprises. With three registrations, it [used about 10 MB of memory](#comparison-with-the-official-runner) while it waited for jobs.
 
-[![Film of OpenRunner: idle memory next to the official runner, running jobs, a live log, a failed job, a new registration, the settings, and an AI client over MCP](docs/assets/openrunner-demo.webp)](https://openrunner.keremgok.tr/assets/openrunner-demo.mp4)
+[![Film of OpenRunner: idle memory next to the official runner, repositories chosen on GitHub, several accounts and servers, running jobs, the first error of a failed job, the search, and an AI client over MCP](docs/assets/openrunner-demo.webp)](https://openrunner.keremgok.tr/assets/openrunner-demo.mp4)
 
 Select the picture to watch the film in full quality and with sound.
 
