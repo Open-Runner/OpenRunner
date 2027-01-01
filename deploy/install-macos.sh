@@ -211,6 +211,24 @@ update_symlink_atomic() {
     mv -f "$stage_dir/openrunner" "$link_path"
 }
 
+# Puts the variables of the agent that is there into the new one: the admin
+# adds the job hooks and a proxy to it. Only the config file is the one of this
+# run.
+keep_variables() {
+    local old="$1"
+    local new="$2"
+    [[ -f "$old" ]] || return 0
+    local kept
+    kept="$(mktemp)"
+    TMP_PATHS+=("$kept")
+    plutil -extract EnvironmentVariables xml1 -o "$kept" "$old" >/dev/null 2>&1 || return 0
+    if plutil -extract PATH raw -o - "$kept" >/dev/null 2>&1; then
+        /usr/libexec/PlistBuddy -c 'Delete :EnvironmentVariables:PATH' "$new"
+    fi
+    # It skips the ones that are there, and tells each of them.
+    /usr/libexec/PlistBuddy -c "Merge '$kept' :EnvironmentVariables" "$new" >/dev/null
+}
+
 write_launchagent_plist() {
     local plist_path="$AGENT_DIR/$LABEL.plist"
     if [[ "$APPLY" -eq 0 ]]; then
@@ -262,6 +280,7 @@ write_launchagent_plist() {
 </dict>
 </plist>
 EOF
+    keep_variables "$plist_path" "$tmp"
     chmod 0644 "$tmp"
     mv -f "$tmp" "$plist_path"
     if command -v plutil >/dev/null 2>&1; then

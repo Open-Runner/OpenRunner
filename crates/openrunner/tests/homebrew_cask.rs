@@ -157,6 +157,67 @@ fn only_the_first_install_touches_the_service() {
     }
 }
 
+/// The variable `name` of the agent in `plist`.
+fn variable(plist: &Path, name: &str) -> String {
+    let key = format!("EnvironmentVariables.{name}");
+    let read = Command::new("plutil")
+        .args(["-extract", &key, "raw", "-o", "-"])
+        .arg(plist)
+        .output();
+    let Ok(read) = read else {
+        panic!("run plutil");
+    };
+    assert!(read.status.success(), "{name}: {read:?}");
+    String::from_utf8_lossy(&read.stdout).trim_end().to_owned()
+}
+
+/// The job hooks are variables that the admin adds to the agent. The next
+/// login loads the file, so a lost one is missed long after the upgrade.
+#[test]
+fn an_upgrade_keeps_the_variables_that_the_admin_added() {
+    const HOOK: &str = "ACTIONS_RUNNER_HOOK_JOB_STARTED";
+    const HOOK_PATH: &str = "/Users/example/my hooks/a&b \"ş\".sh";
+    const SEARCH: &str = "/opt/example/bin:/usr/bin:/bin";
+    let mac = Mac::new();
+    mac.install("install", "1.4.0");
+    let plist = mac.path(PLIST);
+    for (change, name, value) in [("-insert", HOOK, HOOK_PATH), ("-replace", "PATH", SEARCH)] {
+        let key = format!("EnvironmentVariables.{name}");
+        let changed = Command::new("plutil")
+            .args([change, &key, "-string", value])
+            .arg(&plist)
+            .status();
+        assert!(changed.is_ok_and(|status| status.success()), "{name}");
+    }
+    mac.install("upgrade", "1.5.0");
+    assert_eq!(variable(&plist, HOOK), HOOK_PATH);
+    assert_eq!(variable(&plist, "PATH"), SEARCH);
+
+    // What the options of the script set comes from them.
+    let moved = mac.path("other config");
+    let output = Command::new("bash")
+        .arg(mac.path("cask/install-macos.sh"))
+        .args([
+            "--apply",
+            "--no-launchctl",
+            "--version",
+            "1.6.0",
+            "--binary",
+        ])
+        .arg(mac.path("cask/openrunner"))
+        .arg("--config-dir")
+        .arg(&moved)
+        .env("HOME", mac.home.path())
+        .output();
+    assert!(
+        output.as_ref().is_ok_and(|output| output.status.success()),
+        "{output:?}"
+    );
+    let config = moved.join("config.toml").display().to_string();
+    assert_eq!(variable(&plist, "OPENRUNNER_CONFIG"), config);
+    assert_eq!(variable(&plist, HOOK), HOOK_PATH);
+}
+
 /// `openrunner update` changes the version without the cask. An older cask does
 /// not take that back, and the same version does not replace the file, because
 /// the service restarts for a new file.

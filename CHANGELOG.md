@@ -15,6 +15,7 @@
 - A Gitea or Forgejo job that the server ended for its time stops here too. It could run on before, because the refused log kept OpenRunner from hearing the end.
 - A new password, a new MCP token and a change of the SSO settings also end the address that connects a GitHub account and the code for another server. Somebody with the old token could still use them before.
 - On Windows, a `run` step with an absolute `working-directory`, such as `${{ runner.temp }}` or `D:\build`, starts there. It could not start before.
+- On macOS, an upgrade with Homebrew or `install-macos.sh` keeps the environment variables that you added to the `LaunchAgent`, such as the job hooks. They were lost before, and the next login started the service without them.
 
 ## [2.0.0] - 2027-01-01
 

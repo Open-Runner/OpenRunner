@@ -144,7 +144,7 @@ sudo -u openrunner openrunner configure --unattended --url https://github.com/<o
 sudo systemctl enable --now openrunner
 ```
 
-The unit runs `ExecStart=/usr/local/bin/openrunner run` as `openrunner:openrunner` with `ProtectSystem=strict`, `ProtectHome=true`, `ReadWritePaths=/var/lib/openrunner -/etc/openrunner`, `NoNewPrivileges=true`, and `PrivateTmp=true`. If you change `--config-dir`, `--data-dir`, or `--bin-link` to custom paths, adjust the installed `openrunner.service` accordingly.
+The unit runs `ExecStart=/usr/local/bin/openrunner run` as `openrunner:openrunner` with `ProtectSystem=strict`, `ProtectHome=true`, `ReadWritePaths=/var/lib/openrunner -/etc/openrunner`, `NoNewPrivileges=true`, and `PrivateTmp=true`. If you change `--config-dir`, `--data-dir`, or `--bin-link` to custom paths, adjust the unit with `sudo systemctl edit openrunner`. This command writes a drop-in, which stays when a later run replaces `openrunner.service`.
 
 With `OOMPolicy=continue`, a host job that runs out of memory fails alone. Without this line `systemd` stops the service, and with it the running jobs of every registration.
 
@@ -231,6 +231,8 @@ deploy/install-macos.sh --binary ./openrunner-darwin-arm64 --version <version> -
 | `--log-dir DIR`     | `$HOME/Library/Logs/openrunner` | Directory for `openrunner.out.log` and `openrunner.err.log`          |
 | `--label LABEL`     | `com.openrunner.agent`          | `LaunchAgent` label                                                  |
 | `--no-launchctl`    | Off                             | Skip `launchctl bootout` and `launchctl bootstrap`                   |
+
+A later run and `brew upgrade openrunner` keep the environment variables that you added to the plist, such as the [job hooks](security-and-hooks.md#job-lifecycle-hooks).
 
 ### Configuring and Managing on macOS
 

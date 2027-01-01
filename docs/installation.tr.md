@@ -144,7 +144,7 @@ sudo -u openrunner openrunner configure --unattended --url https://github.com/<o
 sudo systemctl enable --now openrunner
 ```
 
-Unit dosyası `ExecStart=/usr/local/bin/openrunner run` komutunu `openrunner:openrunner` kullanıcısıyla ve `ProtectSystem=strict`, `ProtectHome=true`, `ReadWritePaths=/var/lib/openrunner -/etc/openrunner`, `NoNewPrivileges=true`, `PrivateTmp=true` sertleştirmeleriyle çalıştırır. Özel bir `--config-dir`, `--data-dir` veya `--bin-link` seçerseniz kurulu `openrunner.service` dosyasını buna göre güncelleyin.
+Unit dosyası `ExecStart=/usr/local/bin/openrunner run` komutunu `openrunner:openrunner` kullanıcısıyla ve `ProtectSystem=strict`, `ProtectHome=true`, `ReadWritePaths=/var/lib/openrunner -/etc/openrunner`, `NoNewPrivileges=true`, `PrivateTmp=true` sertleştirmeleriyle çalıştırır. Özel bir `--config-dir`, `--data-dir` veya `--bin-link` seçerseniz unit'i `sudo systemctl edit openrunner` komutuyla uyarlayın. Bu komut bir drop-in dosyası yazar. Sonraki bir kurulum `openrunner.service` dosyasını değiştirse de drop-in kalır.
 
 `OOMPolicy=continue` ayarıyla, belleği tükenen bir host job'ı tek başına başarısız olur. Bu satır olmazsa `systemd` servisi durdurur ve bütün kayıtların çalışan job'ları da durur.
 
@@ -231,6 +231,8 @@ deploy/install-macos.sh --binary ./openrunner-darwin-arm64 --version <sürüm> -
 | `--log-dir DIR`     | `$HOME/Library/Logs/openrunner` | `openrunner.out.log` ve `openrunner.err.log` dizini            |
 | `--label LABEL`     | `com.openrunner.agent`          | `LaunchAgent` label adı                                        |
 | `--no-launchctl`    | Kapalı                          | `launchctl bootout` ve `launchctl bootstrap` adımlarını atlar  |
+
+Plist dosyasına eklediğiniz ortam değişkenleri, örneğin [job hook'ları](security-and-hooks.tr.md#job-yasam-dongusu-hooklar), script'in sonraki çalışmasında ve `brew upgrade openrunner` komutunda korunur.
 
 ### macOS Üzerinde Kayıt ve Yönetim
 
