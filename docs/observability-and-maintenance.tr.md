@@ -60,6 +60,7 @@ Aynı `data_dir` dizinini paylaşan tüm kayıtlar indirilen action'ları (`<dat
 
 - `cache_max_size` (`OPENRUNNER_CACHE_MAX_SIZE`, varsayılan `10 GiB`) ile sınırlandırılır.
 - Tam sayı byte veya boyut metni (`KB`/`KIB`, `MB`/`MIB`, `GB`/`GIB`, `TB`/`TIB`) destekler.
+- Bir action en çok `cache_max_size` kadar yer kaplayabilir, bu sınır en az 512 MiB'dir. Action'ın arşivi, reposunun tamamını içerir.
 - Kullanım `cache_max_size` sınırını aştığında OpenRunner bütçe içinde kalmak için en eski girdileri siler.
 - Silinemeyen bir girdi toplam boyutta kalır ve silme işlemi sonraki girdiyle devam eder. Step debug log açıksa (`ACTIONS_STEP_DEBUG`) job logunda `cache entries could not be removed: <yollar>` debug satırı görünür.
 - Container job'ları tool cache içine sahibi `root` olan girdiler yazabilir. OpenRunner bu girdileri servis kullanıcısına geri verir. Böylece silme işlemi bu girdileri de silebilir ([Tool Cache Sahipliği](execution-modes.tr.md#tool-cache-sahipligi) bölümüne bakın).

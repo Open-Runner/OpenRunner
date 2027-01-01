@@ -9,13 +9,13 @@ use openrunner_protocol::gitea_archive::{
 use openrunner_protocol::github::Secret;
 use openrunner_protocol::job_message::JobBody;
 use openrunner_protocol::launch::{ActionDownloadInfo, ActionReference};
-use openrunner_worker::archive::{ArchiveError, DEFAULT_MAX_EXTRACT_BYTES, extract_tar_gz};
+use openrunner_worker::archive::{ArchiveError, extract_tar_gz};
 use openrunner_worker::artifact_gate;
 use openrunner_worker::blocking::off_thread;
 use openrunner_worker::cache::{ActionCacheKey, CacheLease, KnownArchive, sync_tree};
 use reqwest::Url;
 
-use crate::action_downloads::{ActionSource, MAX_ACTION_ARCHIVE_BYTES, Staging};
+use crate::action_downloads::{ActionSource, Staging, TOO_LARGE, action_limit};
 use crate::contexts;
 use crate::gitea_git::{self, GitError, Remote, is_commit, is_short};
 use crate::gitea_uses::server_directory;
@@ -251,7 +251,7 @@ impl GiteaActions {
             },
         };
         let (client, pause) = (source.client, source.settings.pause);
-        let max = MAX_ACTION_ARCHIVE_BYTES;
+        let max = action_limit(source.settings);
         let archive = gitea_archive::download(client, request, &staging.archive, max, pause)
             .await
             .map_err(|error| error.to_string())?;
@@ -309,16 +309,18 @@ async fn store(
 ) -> Result<String, String> {
     // The files go with the work, so they are removed after it also when
     // nobody waits for it any more.
+    let limit = action_limit(source.settings);
     let unpacked = off_thread(move || {
         let (archive, unpacked) = (&staging.archive, &staging.unpacked);
-        let comment = extract_tar_gz(archive, unpacked, has_top, DEFAULT_MAX_EXTRACT_BYTES)?;
+        let comment = extract_tar_gz(archive, unpacked, has_top, limit)?;
         // Only these jobs use the entry, so the actions of others stay as
         // they are.
         artifact_gate::open(unpacked)?;
         sync_tree(unpacked)?;
         Ok::<_, ArchiveError>((staging, comment))
     });
-    let (staging, comment) = unpacked.await.map_err(|error| error.to_string())?;
+    let unpacked = unpacked.await;
+    let (staging, comment) = unpacked.map_err(|error| unpack_error(&error, &wanted.reference))?;
     let sha = commit_of(&wanted.reference, comment)?;
     let cache = &source.settings.cache;
     let key = cache_key(&wanted.server, &wanted.reference, &sha)?;
@@ -329,6 +331,16 @@ async fn store(
         cache.remember_archive(&url, KnownArchive { sha, etag });
     }
     Ok(sha)
+}
+
+/// Why the archive of `reference` could not be unpacked.
+fn unpack_error(error: &ArchiveError, reference: &ActionReference) -> String {
+    match error {
+        ArchiveError::TooLarge { .. } => {
+            format!("The action '{}' {TOO_LARGE}: {error}", name(reference))
+        }
+        _ => error.to_string(),
+    }
 }
 
 /// The commit in the `comment` of an archive, which is the one that

@@ -60,6 +60,7 @@ All registrations sharing a `data_dir` reuse downloaded actions (`<data_dir>/cac
 
 - Controlled by `cache_max_size` (`OPENRUNNER_CACHE_MAX_SIZE`, default `10 GiB`).
 - Supports byte integers or size strings (`KB`/`KIB`, `MB`/`MIB`, `GB`/`GIB`, `TB`/`TIB`).
+- One action, whose archive holds its whole repository, can be as large as `cache_max_size`, and at least 512 MiB.
 - When usage exceeds `cache_max_size`, OpenRunner evicts the oldest entries to stay within the configured budget.
 - An entry that eviction cannot delete stays in the size total, and eviction goes on with the next entry. With step debug logging on (`ACTIONS_STEP_DEBUG`), the job log shows the debug line `cache entries could not be removed: <paths>`.
 - Container jobs can write `root`-owned entries into the tool cache. OpenRunner gives them back to the service user so eviction can delete them (see [Tool Cache Owner](execution-modes.md#tool-cache-owner)).

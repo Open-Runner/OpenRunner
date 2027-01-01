@@ -290,6 +290,17 @@ fn only_what_git_gets_without_a_login_is_open() {
     assert!(actions.asks_as_anybody(&settings, &other, false));
 }
 
+/// The archive of an action is its whole repository.
+#[tokio::test(flavor = "current_thread")]
+async fn an_action_may_be_as_large_as_the_cache() {
+    const MIB: u64 = 1024 * 1024;
+    let (_own, fixture) = one().await;
+    for (cache, action) in [(2048 * MIB, 2048 * MIB), (MIB, 512 * MIB), (0, 512 * MIB)] {
+        fixture.settings.cache.set_max_bytes(cache);
+        assert_eq!(action_limit(&fixture.settings), action);
+    }
+}
+
 /// The default address of an unchanged Forgejo is a public server of somebody
 /// else. A server that gives itself as the default names its public address,
 /// which is not always the one of the registration.

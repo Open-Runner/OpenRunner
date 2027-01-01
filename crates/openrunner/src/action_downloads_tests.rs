@@ -41,7 +41,7 @@ fn a_zip_file_gives_the_directory_below_its_top() {
         zip_of_action(&[("action.yml", "name: a")]),
     )
     .unwrap();
-    let action = staging.unpack(true).unwrap();
+    let action = staging.unpack(true, DEFAULT_MAX_EXTRACT_BYTES).unwrap();
     assert_eq!(
         fs::read_to_string(action.join("action.yml")).unwrap(),
         "name: a"
@@ -55,7 +55,7 @@ fn a_damaged_zip_file_names_the_archive_and_the_action() {
     let root = TempDir::new().unwrap();
     let staging = Staging::new(root.path()).unwrap();
     fs::write(&staging.archive, "<html>").unwrap();
-    let error = staging.unpack(true).unwrap_err();
+    let error = staging.unpack(true, DEFAULT_MAX_EXTRACT_BYTES).unwrap_err();
     let text = unpack_error(&error, Path::new("x.zip"), &info(None));
     let start = "Can't un-zip archive file: x.zip. action being checked out: org/hello@v1. error: ";
     assert!(text.starts_with(start), "{text}");

@@ -21,7 +21,15 @@ use crate::setup::JobSettings;
 /// every other system.
 const IS_ZIP: bool = cfg!(windows);
 
-pub(crate) const MAX_ACTION_ARCHIVE_BYTES: u64 = 512 * 1024 * 1024;
+/// An action of this size works with every limit of the cache.
+const MIN_ACTION_LIMIT: u64 = DEFAULT_MAX_EXTRACT_BYTES;
+
+/// The largest archive of an action and the most bytes of its files. The
+/// archive holds the whole repository, which only the limit of the action
+/// cache bounds.
+pub(crate) fn action_limit(settings: &JobSettings) -> u64 {
+    settings.cache.max_bytes().max(MIN_ACTION_LIMIT)
+}
 
 /// The archives of one job that are downloaded at the same time.
 pub(crate) const PARALLEL_DOWNLOADS: usize = 4;
@@ -101,6 +109,7 @@ impl ActionSource<'_> {
         key: &ActionCacheKey,
         actions_dir: &Path,
     ) -> Fetched {
+        let limit = action_limit(self.settings);
         let staging = Staging::new(&actions_dir.join(".tmp"))?;
         let auth = DownloadAuth {
             token: info.token.as_ref().or(self.access.token.as_ref()),
@@ -111,7 +120,7 @@ impl ActionSource<'_> {
             archive_url(info, IS_ZIP)?,
             auth,
             &staging.archive,
-            MAX_ACTION_ARCHIVE_BYTES,
+            limit,
             self.settings.pause,
         )
         .await
@@ -120,7 +129,7 @@ impl ActionSource<'_> {
         // nobody waits for it any more.
         let archive = staging.archive.clone();
         let (_staging, action) = off_thread(move || {
-            let action = staging.unpack(IS_ZIP)?;
+            let action = staging.unpack(IS_ZIP, limit)?;
             sync_tree(&action)?;
             Ok((staging, action))
         })
@@ -143,16 +152,23 @@ fn archive_url(info: &ActionDownloadInfo, is_zip: bool) -> Result<&str, String> 
     })
 }
 
+pub(crate) const TOO_LARGE: &str = "is larger than the setting cache_max_size allows";
+
 /// Why the archive of an action could not be unpacked.
 fn unpack_error(error: &ArchiveError, archive: &Path, info: &ActionDownloadInfo) -> String {
-    let ArchiveError::Damaged(reason) = error else {
-        return error.to_string();
+    let (name, version) = (&info.name_with_owner, &info.version);
+    let reason = match error {
+        ArchiveError::Damaged(reason) => reason,
+        ArchiveError::TooLarge { .. } => {
+            return format!("The action '{name}@{version}' {TOO_LARGE}: {error}");
+        }
+        _ => return error.to_string(),
     };
     format!(
         "Can't un-zip archive file: {}. action being checked out: {}@{}. error: {reason}.",
         archive.display(),
-        info.name_with_owner,
-        info.version
+        name,
+        version
     )
 }
 
@@ -176,13 +192,13 @@ impl Staging {
     }
 
     /// Unpacks the archive and gives the directory of the action.
-    fn unpack(&self, is_zip: bool) -> Result<PathBuf, ArchiveError> {
+    fn unpack(&self, is_zip: bool, limit: u64) -> Result<PathBuf, ArchiveError> {
         let (archive, unpacked) = (&self.archive, &self.unpacked);
         if is_zip {
-            extract_zip(archive, unpacked, DEFAULT_MAX_EXTRACT_BYTES)?;
+            extract_zip(archive, unpacked, limit)?;
             return single_directory(archive, unpacked);
         }
-        extract_tar_gz(archive, unpacked, true, DEFAULT_MAX_EXTRACT_BYTES)?;
+        extract_tar_gz(archive, unpacked, true, limit)?;
         Ok(unpacked.clone())
     }
 }
