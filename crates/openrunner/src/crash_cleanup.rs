@@ -303,12 +303,15 @@ fn claim_pages(pages: &Path) -> StartupCleanupReport {
     let path = pages.with_extension("lock");
     let claimed = open_lock(&path).and_then(|lock| {
         let report = match lock.try_lock() {
-            Ok(()) => clean_pages(pages),
+            Ok(()) => {
+                let report = clean_pages(pages);
+                lock.unlock()?;
+                report
+            }
             Err(TryLockError::WouldBlock) => StartupCleanupReport::default(),
             Err(TryLockError::Error(error)) => return Err(error),
         };
-        // Until here only the clean-up of another start can hold it alone.
-        lock.unlock()?;
+        // Only the clean-up of another start can hold it alone.
         lock.lock_shared()?;
         Ok((report, lock))
     });
