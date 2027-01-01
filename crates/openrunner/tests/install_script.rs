@@ -77,6 +77,16 @@ impl Target {
     }
 
     fn run_with_sudoers(&self, sudoers: &OsStr, extra: &[&str], visudo_code: i32) -> Output {
+        let extra = [&["--no-user"], extra].concat();
+        self.run_script(sudoers, &extra, visudo_code)
+    }
+
+    /// Runs the script as an administrator does.
+    fn run_as_root(&self, extra: &[&str]) -> Output {
+        self.run_script(self.path("sudoers").as_os_str(), extra, 0)
+    }
+
+    fn run_script(&self, sudoers: &OsStr, extra: &[&str], visudo_code: i32) -> Output {
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/install.sh");
         let Ok(search) = std::env::var("PATH") else {
             panic!("PATH is not set");
@@ -95,7 +105,6 @@ impl Target {
             .arg(self.path("unit"))
             .arg("--sudoers-dir")
             .arg(sudoers)
-            .arg("--no-user")
             .args(extra)
             .current_dir(self.root.path())
             .env("PATH", format!("{}:{search}", self.path("fake").display()))
@@ -374,6 +383,57 @@ fn the_link_leads_through_one_that_the_service_can_replace() {
         let installed = target.path(&format!("data/versions/{version}/openrunner"));
         assert_eq!(points_to(&own), installed);
         assert_eq!(read(&link), "#!/bin/sh\n");
+    }
+}
+
+/// A job can put a link to any directory into its versions directory.
+#[test]
+fn a_link_to_a_directory_is_replaced_and_not_entered() {
+    let target = Target::new();
+    let own = target.path("data/versions/openrunner");
+    for name in ["data/versions", "links", "cron.daily"] {
+        assert!(fs::create_dir_all(target.path(name)).is_ok());
+    }
+    assert!(std::os::unix::fs::symlink(target.path("cron.daily"), &own).is_ok());
+    let link = target.path("links/openrunner");
+    assert!(std::os::unix::fs::symlink(target.path("cron.daily"), &link).is_ok());
+    let output = target.run(&["--apply", "--version", "0.0.2"], 0);
+    assert!(output.status.success(), "{}", stderr(&output));
+    assert_eq!(
+        points_to(&own),
+        target.path("data/versions/0.0.2/openrunner")
+    );
+    assert_eq!(points_to(&link), own);
+    let entered = fs::read_dir(target.path("cron.daily"));
+    assert!(entered.is_ok_and(|mut files| files.next().is_none()));
+}
+
+/// Root must not follow what a job put into the directories of the service,
+/// so the user of the service does all the work there.
+#[test]
+fn root_writes_nothing_below_the_directories_of_the_service() {
+    const ID: &str = "#!/bin/sh\n[ $# -gt 1 ] && echo 500 || echo 0\n";
+    const LOG: &str = "#!/bin/sh\nprintf '%s %s\\n' \"${0##*/}\" \"$*\" >> \"$FAKE_LOG\"\n";
+    const AS_USER: &str = "[ \"$1 $2 $3\" = '-u openrunner --' ] || exit 9\n\
+                           [ ! -e \"$FAKE_LOG.refuse\" ] || exit 7\nshift 3\nexec \"$@\"\n";
+    for is_refused in [false, true] {
+        let target = Target::new();
+        target.program("fake/id", ID);
+        target.program("fake/getent", "#!/bin/sh\nexit 2\n");
+        target.program("fake/chown", LOG);
+        target.program("fake/runuser", &[LOG, AS_USER].concat());
+        if is_refused {
+            assert!(fs::write(target.path("calls.log.refuse"), "").is_ok());
+        }
+        let output = target.run_as_root(&["--apply", "--version", "0.0.2"]);
+        let calls = target.calls();
+        assert_eq!(output.status.success(), !is_refused, "{}", stderr(&output));
+        for changed in calls.lines().filter(|call| call.starts_with("chown ")) {
+            assert!(changed.starts_with("chown -h "), "{changed}");
+        }
+        for name in ["data/versions", "etc/config.toml"] {
+            assert_eq!(target.path(name).exists(), !is_refused, "{name}");
+        }
     }
 }
 

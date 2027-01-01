@@ -173,11 +173,52 @@ ensure_user() {
     fi
 }
 
+# The directories of the service belong to its user, so a job can put a link to
+# any other place into them. The work there is done as that user, who gains
+# nothing from such a link. It can enter / but perhaps not this directory.
+as_service() {
+    if [[ "$NO_USER" -eq 1 ]]; then
+        "$@"
+    else
+        (cd / && runuser -u openrunner -- "$@")
+    fi
+}
+
+as_service_or_plan() {
+    if [[ "$APPLY" -eq 0 ]]; then
+        run_or_plan "$@"
+    else
+        as_service "$@"
+    fi
+}
+
+# Writes the standard input to DST with MODE as the user of the service.
+write_as_service() {
+    # The other shell expands it.
+    # shellcheck disable=SC2016
+    as_service bash -c '
+        set -euo pipefail
+        tmp="$(mktemp "$(dirname "$1")/.tmp.XXXXXX")"
+        trap "rm -f -- \"\$tmp\"" EXIT
+        cat >"$tmp"
+        chmod "$2" "$tmp"
+        mv -f "$tmp" "$1"
+    ' write "$1" "$2"
+}
+
+install_binary() {
+    local dst="$1"
+    if [[ "$APPLY" -eq 0 ]]; then
+        printf '[dry-run] install -m 0755 %q -> %q\n' "$BINARY" "$dst"
+        return 0
+    fi
+    write_as_service "$dst" 0755 <"$BINARY"
+}
+
 install_atomic_file() {
     local src="$1"
     local dst="$2"
     local mode="$3"
-    local owner_needed="$4"
     local dst_dir
     dst_dir="$(dirname "$dst")"
     if [[ "$APPLY" -eq 0 ]]; then
@@ -189,9 +230,6 @@ install_atomic_file() {
     TMP_PATHS+=("$tmp")
     cp "$src" "$tmp"
     chmod "$mode" "$tmp"
-    if [[ "$owner_needed" -eq 1 && "$NO_USER" -eq 0 ]]; then
-        chown openrunner:openrunner "$tmp"
-    fi
     mv -f "$tmp" "$dst"
 }
 
@@ -239,7 +277,7 @@ install_unit() {
         unit_changed=1
     fi
     run_or_plan install -d -m 0755 "$UNIT_DIR"
-    install_atomic_file "$unit_src" "$unit" "0644" "0"
+    install_atomic_file "$unit_src" "$unit" "0644"
     if [[ "$HOST_SUDO" -eq 1 ]]; then
         run_or_plan install -d -m 0755 "$UNIT_DIR/openrunner.service.d"
         write_text_atomic "$HOST_SUDO_DROPIN" "$UNIT_DIR/openrunner.service.d/host-sudo.conf" 0644
@@ -260,22 +298,13 @@ install_default_config() {
         printf '[dry-run] write default %q (mode 0600)\n' "$cfg"
         return 0
     fi
-    local tmp
-    tmp="$(mktemp "${CONFIG_DIR}/.config.toml.XXXXXX")"
-    TMP_PATHS+=("$tmp")
-    printf 'data_dir = "%s"\n' "$DATA_DIR" >"$tmp"
-    chmod 0600 "$tmp"
-    if [[ "$NO_USER" -eq 0 ]]; then
-        chown openrunner:openrunner "$tmp"
-    fi
-    mv -f "$tmp" "$cfg"
+    printf 'data_dir = "%s"\n' "$DATA_DIR" | write_as_service "$cfg" 0600
 }
 
+# Points LINK_PATH to TARGET. The words before them run the work.
 update_symlink_atomic() {
-    local target="$1"
-    local link_path="$2"
-    local link_dir
-    link_dir="$(dirname "$link_path")"
+    local target="${*: -2:1}"
+    local link_path="${*: -1}"
     if [[ -d "$link_path" && ! -L "$link_path" ]]; then
         die "bin link path is a directory: $link_path"
     fi
@@ -283,12 +312,20 @@ update_symlink_atomic() {
         printf '[dry-run] symlink %q -> %q\n' "$link_path" "$target"
         return 0
     fi
-    run_or_plan mkdir -p "$link_dir"
-    local stage_dir
-    stage_dir="$(mktemp -d "${link_dir}/.link.XXXXXX")"
-    TMP_PATHS+=("$stage_dir")
-    ln -s "$target" "$stage_dir/openrunner"
-    mv -f "$stage_dir/openrunner" "$link_path"
+    # A link to a directory is replaced and not entered.
+    # shellcheck disable=SC2016
+    "${@:1:$#-2}" bash -c '
+        set -euo pipefail
+        mkdir -p "$(dirname "$2")"
+        stage="$(mktemp -d "$(dirname "$2")/.link.XXXXXX")"
+        trap "rm -rf -- \"\$stage\"" EXIT
+        ln -s "$1" "$stage/openrunner"
+        if mv --version >/dev/null 2>&1; then
+            mv -fT "$stage/openrunner" "$2"
+        else
+            mv -fh "$stage/openrunner" "$2"
+        fi
+    ' link "$target" "$link_path"
 }
 
 escape_selinux_regex() {
@@ -352,19 +389,26 @@ main() {
     ensure_user
     run_or_plan install -d -m 0750 "$CONFIG_DIR"
     run_or_plan install -d -m 0750 "$DATA_DIR"
-    run_or_plan install -d -m 0750 "$DATA_DIR/versions"
-    run_or_plan install -d -m 0750 "$version_dir"
     if [[ "$NO_USER" -eq 0 ]]; then
-        run_or_plan chown openrunner:openrunner "$CONFIG_DIR" "$DATA_DIR" "$DATA_DIR/versions" "$version_dir"
+        run_or_plan chown -h openrunner:openrunner "$CONFIG_DIR" "$DATA_DIR"
     fi
+    local dir
+    for dir in "$DATA_DIR/versions" "$version_dir"; do
+        as_service_or_plan mkdir -p "$dir"
+        if [[ "$NO_USER" -eq 0 ]]; then
+            # An update that root ran left it to root.
+            run_or_plan chown -h openrunner:openrunner "$dir"
+        fi
+        as_service_or_plan chmod 0750 "$dir"
+    done
 
-    install_atomic_file "$BINARY" "$installed_bin" "0755" "1"
+    install_binary "$installed_bin"
     label_selinux_versions "$DATA_DIR/versions"
     # The service can replace the link in its versions directory, so it can
     # install a new version itself.
     local service_link="$DATA_DIR/versions/openrunner"
-    update_symlink_atomic "$installed_bin" "$service_link"
-    update_symlink_atomic "$service_link" "$BIN_LINK"
+    update_symlink_atomic as_service "$installed_bin" "$service_link"
+    update_symlink_atomic env "$service_link" "$BIN_LINK"
     install_default_config
 
     install_sudoers_rule
