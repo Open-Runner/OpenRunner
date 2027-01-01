@@ -52,6 +52,7 @@
 - The metric `openrunner_lock_renew_errors_total` also counts the failed first renewals of a job lock, after which a job is lost.
 - The metric `openrunner_jobs_total` has the new result `skipped`. Before, a Gitea or Forgejo job whose `if` was false counted as canceled.
 - The log line of a job that lost its lock has the level `error`.
+- The log of a center names the server whose connection ended, and the cause.
 
 ## [2.0.0] - 2027-01-01
 

@@ -21,6 +21,7 @@ use crate::distribution::{self, Distributor, LOOK, PRESENT, REPOSITORIES, Rule, 
 use crate::files::{self, Access, FileError};
 use crate::member::{HELLO, Membership};
 use crate::password::PasswordError;
+use crate::serve::one_line;
 use crate::token::{self, TokenHash};
 
 const FILE: &str = "servers.json";
@@ -430,6 +431,15 @@ impl Center {
         let mut members = self.stored()?.members.into_iter();
         let member = members.find(|member| member.name.eq_ignore_ascii_case(name));
         Ok(member.map(|member| member.id))
+    }
+
+    /// The name of the member `id` for the log; its id when the file cannot
+    /// be used or the member is gone.
+    pub fn name_of(&self, id: &str) -> String {
+        let members = self.stored().map(|stored| stored.members);
+        let mut members = members.unwrap_or_default().into_iter();
+        let member = members.find(|member| member.id == id);
+        member.map_or_else(|| id.to_owned(), |member| one_line(&member.name))
     }
 
     /// Notes that the member `id` is connected now, with what it told of

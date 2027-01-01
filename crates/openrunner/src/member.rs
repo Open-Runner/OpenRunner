@@ -724,7 +724,7 @@ impl Work for FromCenter {
 
 /// `error` with its causes. A cause that the text names already is not told
 /// again.
-fn reason(error: &dyn std::error::Error) -> String {
+pub(crate) fn reason(error: &dyn std::error::Error) -> String {
     let mut text = error.to_string();
     let mut cause = error.source();
     while let Some(error) = cause {

@@ -159,6 +159,28 @@ async fn a_member_tells_what_it_is_until_it_is_removed() {
     .await;
 }
 
+/// A center can have many members, and the admin must find the one whose
+/// network is bad.
+#[tokio::test(flavor = "current_thread")]
+async fn the_log_names_the_server_whose_connection_broke_and_the_cause() {
+    Server::run(async |server| {
+        let token = Secret::new(server.member(&server.center).await);
+        let client = upgrade_builder().https_only(false).build().unwrap();
+        let opened = link::connect(&client, &server.link_url(), &token).await;
+        until(&server.center, true).await;
+        // The connection ends without a close message.
+        drop(opened.unwrap());
+        until(&server.center, false).await;
+        tokio::time::sleep(Duration::from_millis(50)).await;
+        let lines = std::mem::take(&mut server.terminal.borrow_mut().errors);
+        assert_eq!(lines.len(), 1, "{lines:?}");
+        let cause = lines[0].split_once("The connection of the server build-1 ended: ");
+        let (_, cause) = cause.expect(&lines[0]);
+        assert!(cause.contains(": "), "the line gives no cause: {cause}");
+    })
+    .await;
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn only_the_password_of_the_admin_gives_out_a_code() {
     const CODE_PATH: &str = "/api/servers/code";

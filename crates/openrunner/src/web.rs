@@ -511,12 +511,15 @@ async fn keep_member(link: MemberLink, center: Rc<Center>) -> Option<String> {
         Ok(stream) => {
             let stream = TokioIo::new(stream);
             let kept = center.keep(&link.member, stream, Pace::USUAL).await;
-            kept.map_err(|error| error.to_string())
+            kept.map_err(|error| member::reason(&error))
         }
-        Err(error) => Err(error.to_string()),
+        Err(error) => Err(member::reason(&error)),
     };
     let failure = kept.err()?;
-    Some(format!("The connection of another server ended: {failure}"))
+    let name = center.name_of(&link.member);
+    Some(format!(
+        "The connection of the server {name} ended: {failure}"
+    ))
 }
 
 async fn serve_connection(stream: TcpStream, site: Rc<Site>, place: Place) {
