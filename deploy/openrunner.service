@@ -14,6 +14,9 @@ RestartSec=5s
 KillMode=process
 KillSignal=SIGTERM
 TimeoutStopSec=90s
+# A job that uses too much memory ends alone. By default systemd would stop the
+# service, and with it the jobs of every registration.
+OOMPolicy=continue
 
 NoNewPrivileges=true
 PrivateTmp=true
