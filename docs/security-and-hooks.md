@@ -6,6 +6,14 @@ OpenRunner enforces strict credential permissions, TLS verification, secret mask
 
 Anyone can open a pull request from a fork, and its jobs run the code of that person. OpenRunner therefore refuses these jobs on every registration, without a setting.
 
+Only a pull request from a branch of the repository itself runs, because its author can write to the repository. All others are refused in the same way:
+
+- pull requests from a fork, or from the original repository into your fork
+- pull requests whose source repository was deleted
+- on Gitea and Forgejo, pull requests that were pushed to `refs/for/<branch>` without a fork. Read access to the repository is enough for such a push
+
+On Gitea and Forgejo, a pull request whose branch was deleted looks the same as one without a fork. Jobs that start for it after the deletion are refused too. The jobs of a merge still run.
+
 To run them on one registration, turn `fork_pull_requests` on there. In the web interface, open the registration on the **Registrations** page; its settings are there:
 
 ```toml

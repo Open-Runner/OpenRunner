@@ -17,6 +17,8 @@ use crate::test_files::{PermissionsExt, docker_in, symlink};
 
 const ACQUIRE: &str =
     include_str!("../../../tests/fixtures/protocol/official/post-acquirejob-200-basic.json");
+const PULL_REQUEST: &str =
+    include_str!("../../../tests/fixtures/protocol/official/post-acquirejob-200-pull-request.json");
 
 /// The line written when no docker is found.
 const NO_DOCKER: &str = "docker: command not found";
@@ -289,37 +291,39 @@ fn action_steps_prepare_cleanly_and_pipeline_dir_tracks_work_repo() {
     }
 }
 
-fn fork_body(fork_val: &Value) -> JobBody {
-    body(|message| {
-        message["contextData"]["github"] = json!({
-            "t": 2,
-            "d": [
-                { "k": "repository", "v": "octo-org/hello" },
-                { "k": "event", "v": {
-                    "t": 2,
-                    "d": [{
-                        "k": "pull_request",
-                        "v": {
-                            "t": 2,
-                            "d": [{
-                                "k": "head",
-                                "v": {
-                                    "t": 2,
-                                    "d": [{
-                                        "k": "repo",
-                                        "v": {
-                                            "t": 2,
-                                            "d": [{ "k": "fork", "v": fork_val }]
-                                        }
-                                    }]
-                                }
-                            }]
-                        }
-                    }]
-                }}
-            ]
-        });
-    })
+/// `value` in the form of a job message, where an object is a list of pairs.
+fn encoded(value: &Value) -> Value {
+    let Some(object) = value.as_object() else {
+        return value.clone();
+    };
+    let pairs = object
+        .iter()
+        .map(|(key, value)| json!({ "k": key, "v": encoded(value) }));
+    json!({ "t": 2, "d": pairs.collect::<Vec<_>>() })
+}
+
+/// A job whose event holds `event`.
+fn with_event(event: &Value) -> JobBody {
+    with_github(&json!([
+        { "k": "repository", "v": "octo-org/hello" },
+        { "k": "event", "v": encoded(event) },
+    ]))
+}
+
+/// A job for a pull request from `head` into the repository 1.
+fn pull_request(head: &Value) -> JobBody {
+    let base = json!({ "ref": "main", "repo": { "id": 1, "fork": false } });
+    with_event(&json!({ "pull_request": { "head": head, "base": base } }))
+}
+
+/// The head of a pull request from a branch of the repository 1 itself.
+fn own_branch() -> Value {
+    json!({ "label": "topic", "ref": "topic", "repo": { "id": 1, "fork": false } })
+}
+
+/// The head of a pull request from a fork of the repository 1.
+fn fork() -> Value {
+    json!({ "label": "topic", "ref": "topic", "repo": { "id": 2, "fork": true } })
 }
 
 #[test]
@@ -334,57 +338,130 @@ fn only_a_job_on_the_host_keeps_its_workspace() {
         (ExecutionPolicy::Container, false),
     ] {
         settings.execution_mode = mode;
-        let body = fork_body(&json!(false));
+        let body = pull_request(&own_branch());
         let prepared = prepare(&settings, &registered("runner", &label), &body).unwrap();
         assert_eq!(prepared.keeps_workspace(), keeps, "{mode:?}");
     }
 }
 
-#[test]
-fn fork_pull_requests_are_refused_unless_allowed_and_only_for_true() {
-    let Ok(root) = TempDir::new() else {
-        panic!("create temp dir");
-    };
+/// Checks that `body` is refused before anything is made for it, and that it
+/// runs where such jobs are allowed.
+fn assert_refused(body: &JobBody, case: &str) {
+    let root = TempDir::new().unwrap();
     add_docker(root.path());
-    let mut disabled = settings(root.path());
-    let allowed = &mut disabled.fork_pull_requests.registrations;
+    let error = prepared(root.path(), body).err();
+    assert_eq!(error.as_deref(), Some(FORK_PULL_REQUEST), "{case}");
+    assert!(!root.path().join("work").exists(), "{case}");
+
+    let mut settings = settings(root.path());
+    let allowed = &mut settings.fork_pull_requests.registrations;
     allowed.insert("other".to_owned(), true);
     let label = Ok("abc123".to_owned());
-
-    let err = prepare(
-        &disabled,
-        &registered("runner", &label),
-        &fork_body(&json!(true)),
-    )
-    .err();
-    assert_eq!(err.as_deref(), Some(FORK_PULL_REQUEST));
-    assert!(!root.path().join("work").exists());
-
+    let refused = prepare(&settings, &registered("runner", &label), body);
+    assert_eq!(refused.err().as_deref(), Some(FORK_PULL_REQUEST), "{case}");
     assert!(
-        prepare(
-            &disabled,
-            &registered("other", &label),
-            &fork_body(&json!(true))
-        )
-        .is_ok()
+        prepare(&settings, &registered("other", &label), body).is_ok(),
+        "{case}"
     );
-    assert!(
-        prepare(
-            &disabled,
-            &registered("runner", &label),
-            &fork_body(&json!(false))
-        )
-        .is_ok()
-    );
-    assert!(
-        prepare(
-            &disabled,
-            &registered("runner", &label),
-            &fork_body(&json!("true"))
-        )
-        .is_ok()
-    );
+}
 
+fn assert_runs(body: &JobBody, case: &str) {
+    let root = TempDir::new().unwrap();
+    add_docker(root.path());
+    assert_eq!(prepared(root.path(), body).err(), None, "{case}");
+}
+
+#[test]
+fn a_pull_request_from_outside_the_repository_is_refused_unless_allowed() {
+    // Who may only read the repository can push to refs/for/. Such a pull
+    // request names the repository itself as its head, and only its ref
+    // tells it apart. Not every server leaves its label empty.
+    let pushed = |label: &str| json!({ "label": label, "ref": "refs/pull/3/head", "repo": { "id": 1, "fork": false } });
+    for (case, head) in [
+        ("fork", fork()),
+        ("pushed without a fork", pushed("")),
+        (
+            "pushed without a fork, with a label",
+            pushed("reader/topic"),
+        ),
+        (
+            "from the original of a fork",
+            json!({ "label": "topic", "ref": "topic", "repo": { "id": 2, "fork": false } }),
+        ),
+        (
+            "deleted repository",
+            json!({ "label": "topic", "ref": "topic", "repo": null }),
+        ),
+    ] {
+        assert_refused(&pull_request(&head), case);
+    }
+}
+
+#[test]
+fn a_pull_request_that_does_not_prove_its_origin_is_refused() {
+    let head = own_branch();
+    let without = |key: &str| {
+        let mut head = own_branch();
+        head.as_object_mut().unwrap().remove(key);
+        head
+    };
+    for (case, head) in [
+        ("no repository", without("repo")),
+        ("no ref", without("ref")),
+        (
+            "no id",
+            json!({ "ref": "topic", "repo": { "fork": false } }),
+        ),
+        ("text id", json!({ "ref": "topic", "repo": { "id": "1" } })),
+        ("null id", json!({ "ref": "topic", "repo": { "id": null } })),
+        ("text", json!("topic")),
+    ] {
+        assert_refused(&pull_request(&head), case);
+    }
+    for (case, event) in [
+        ("no base", json!({ "pull_request": { "head": head } })),
+        // Two ids that are missing or no numbers do not count as the same.
+        (
+            "no ids",
+            json!({ "pull_request": {
+                "head": { "ref": "topic", "repo": {} },
+                "base": { "ref": "main", "repo": {} },
+            } }),
+        ),
+        (
+            "text ids",
+            json!({ "pull_request": {
+                "head": { "ref": "topic", "repo": { "id": "" } },
+                "base": { "ref": "main", "repo": { "id": "" } },
+            } }),
+        ),
+        ("no object", json!({ "pull_request": "topic" })),
+    ] {
+        assert_refused(&with_event(&event), case);
+    }
+}
+
+#[test]
+fn a_job_of_the_repository_itself_runs() {
+    assert_runs(&pull_request(&own_branch()), "own branch");
+    // A repository that is a fork itself has pull requests of its own too.
+    let repo = json!({ "id": 1, "fork": true });
+    let event = json!({ "pull_request": {
+        "head": { "ref": "topic", "repo": repo },
+        "base": { "ref": "main", "repo": repo },
+    } });
+    assert_runs(&with_event(&event), "own branch of a fork");
+    assert_runs(&with_event(&json!({ "ref": "refs/heads/example" })), "push");
+    assert_runs(&with_event(&json!({ "pull_request": null })), "null");
+
+    let recorded = job_message::parse(&fixture_body(PULL_REQUEST).to_string()).unwrap();
+    assert!(!is_fork_pull_request(&recorded));
+}
+
+#[test]
+fn containers_of_a_null_token_are_none() {
+    let root = TempDir::new().unwrap();
+    add_docker(root.path());
     let null_container = body(|message| {
         message["jobContainer"] = json!({ "type": 7 });
         message["jobServiceContainers"] = json!({ "type": 7 });

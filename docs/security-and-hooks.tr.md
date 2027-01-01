@@ -6,6 +6,14 @@ OpenRunner; katı dosya izinleri, TLS doğrulaması, secret maskeleme, fork pull
 
 Fork'tan herkes pull request açabilir ve bu pull request'in job'ları o kişinin kodunu çalıştırır. Bu yüzden OpenRunner bu job'ları, hiçbir ayar gerekmeden, bütün kayıtlarda reddeder.
 
+Yalnızca repository'nin kendi branch'inden açılan pull request'ler çalışır, çünkü bunları açan kişi repository'ye zaten yazabilir. Diğerlerinin hepsi aynı şekilde reddedilir:
+
+- Bir fork'tan veya asıl repository'den sizin fork'unuza açılan pull request'ler
+- Kaynak repository'si silinmiş pull request'ler
+- Gitea ve Forgejo'da fork olmadan `refs/for/<branch>` adresine gönderilen pull request'ler. Bunun için repository'yi okuyabilmek yeterlidir
+
+Gitea ve Forgejo'da branch'i silinmiş bir pull request, fork'suz gönderilenle aynı görünür. Bu yüzden branch silindikten sonra başlayan job'ları da reddedilir. Birleştirmenin job'ları yine çalışır.
+
 Bunları tek bir kayıtta çalıştırmak için o kayıtta `fork_pull_requests` ayarını açın. Web arayüzünde **Kayıtlar** sayfasından kaydı açın; ayar kaydın sayfasındadır:
 
 ```toml

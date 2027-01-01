@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- The protection from fork pull requests also refuses pull requests that were pushed to Gitea or Forgejo without a fork (`refs/for/<branch>`), those from the original repository into your fork, and those whose source repository was deleted. In a repository that is a fork itself, pull requests from its own branches now run.
+
 ## [2.0.0] - 2027-01-01
 
 ### Added

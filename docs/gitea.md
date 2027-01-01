@@ -116,4 +116,4 @@ Neither server replaces a runner. `configure --replace` adds a new one, and with
 - **Parallel jobs**: A registration runs one job at a time, as on GitHub. For more parallel jobs, add more registrations. [`max_concurrent_jobs`](configuration.md#limiting-the-jobs-of-the-server) counts the jobs of all servers together.
 - **Not available**: `--jitconfig` and the [GitHub App](github-app.md) work only with GitHub. `--runnergroup`, `--work`, and `--disableupdate` have no effect.
 - **Kubernetes**: Labels with `kubernetes://` are refused.
-- **Pull requests from forks**: Their jobs are refused on Gitea and Forgejo too, unless [`fork_pull_requests`](security-and-hooks.md#fork-pull-request-protection) is on.
+- **Pull requests from forks**: Their jobs, and those of pull requests pushed to `refs/for/<branch>`, are refused on Gitea and Forgejo too, unless [`fork_pull_requests`](security-and-hooks.md#fork-pull-request-protection) is on.

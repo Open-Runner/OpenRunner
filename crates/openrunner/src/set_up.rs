@@ -382,17 +382,36 @@ fn dict_pairs(data: &ContextData) -> Option<&[(String, Option<ContextData>)]> {
     }
 }
 
-/// Whether `github.event.pull_request.head.repo.fork` is boolean `true`.
+/// The value that `keys` lead to from `data`, one object after the other.
+fn nested<'a>(data: &'a ContextData, keys: &[&str]) -> Option<&'a ContextData> {
+    keys.iter()
+        .try_fold(data, |data, key| dict_lookup(dict_pairs(data)?, key))
+}
+
+/// Whether the job is for a pull request that does not come from a branch of
+/// its own repository. Somebody who may not write to the repository can have
+/// made such a pull request. An event that does not prove where its pull
+/// request comes from counts as one of them.
 #[must_use]
 pub fn is_fork_pull_request(body: &JobBody) -> bool {
-    let mut pairs = body.context_data.as_slice();
-    for key in ["github", "event", "pull_request", "head", "repo"] {
-        let Some(next) = dict_lookup(pairs, key).and_then(dict_pairs) else {
-            return false;
-        };
-        pairs = next;
-    }
-    matches!(dict_lookup(pairs, "fork"), Some(ContextData::Boolean(true)))
+    dict_lookup(&body.context_data, "github")
+        .and_then(|github| nested(github, &["event", "pull_request"]))
+        .is_some_and(|pull_request| !is_from_own_branch(pull_request))
+}
+
+fn is_from_own_branch(pull_request: &ContextData) -> bool {
+    let repository = |side| {
+        nested(pull_request, &[side, "repo", "id"])
+            .filter(|id| matches!(id, ContextData::Number(_)))
+    };
+    let is_same = repository("head").is_some_and(|head| repository("base") == Some(head));
+    // A push to refs/for/ opens a pull request without a branch. Its head
+    // names the repository itself, although reading it is enough for the push.
+    let has_branch = matches!(
+        nested(pull_request, &["head", "ref"]),
+        Some(ContextData::String(name)) if !name.starts_with("refs/pull/")
+    );
+    is_same && has_branch
 }
 
 #[cfg(test)]

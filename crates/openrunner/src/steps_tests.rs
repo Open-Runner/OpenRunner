@@ -2165,9 +2165,13 @@ fn add_fork_pr_event(msg: &mut Value) {
     let Some(arr) = msg["contextData"]["github"]["d"].as_array_mut() else {
         panic!("github context array");
     };
-    let repo = json!({ "t": 2, "d": [{ "k": "fork", "v": true }] });
-    let head = json!({ "t": 2, "d": [{ "k": "repo", "v": repo }] });
-    let pr = json!({ "t": 2, "d": [{ "k": "head", "v": head }] });
+    let side = |name: &str, id: u64, is_fork: bool| {
+        let pairs = json!([{ "k": "id", "v": id }, { "k": "fork", "v": is_fork }]);
+        let repo = json!({ "t": 2, "d": pairs });
+        json!({ "t": 2, "d": [{ "k": "ref", "v": name }, { "k": "repo", "v": repo }] })
+    };
+    let (head, base) = (side("topic", 2, true), side("main", 1, false));
+    let pr = json!({ "t": 2, "d": [{ "k": "head", "v": head }, { "k": "base", "v": base }] });
     let event = json!({ "t": 2, "d": [{ "k": "pull_request", "v": pr }] });
     arr.push(json!({ "k": "event", "v": event }));
 }
