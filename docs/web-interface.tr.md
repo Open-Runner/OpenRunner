@@ -147,6 +147,8 @@ web_url = "https://runner.example.com"
     }
     ```
 
+Proxy, 80 numaralı porta gelen herkesi HTTPS adresine yönlendirmelidir. `http://` ile açılan sayfada giriş yapılamaz.
+
 ## Web Arayüzünü Kullanma
 
 Arayüzün dili tarayıcınıza, teması sisteminize göre seçilir. İkisini de her sayfanın üstündeki iki düğmeyle değiştirebilirsiniz. Düğmelerin yanındaki arama alanı kayıtları, repoları ve ayarları bulur. `/` tuşu sizi bu alana götürür.

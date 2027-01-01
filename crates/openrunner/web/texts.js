@@ -204,6 +204,8 @@ export const TEXTS = {
     "error.app_connected": "This account is connected already.",
     "error.wrong_state": "The answer of GitHub is not for a connection that this server started in the last hour. If your GitHub account shows the new App under Settings > Developer settings > GitHub Apps, delete it there. Then add the account again.",
     "error.setting": "Setting: {setting}.",
+    "error.wrong_origin":
+      "The server does not accept this address. Open the page at the https:// address that web_url names.",
     "error.other": "The server had an error ({code}). Its log has the details.",
     "status.machine": "Machine",
     "status.version": "Version",
@@ -733,6 +735,8 @@ export const TEXTS = {
     "error.app_connected": "Bu hesap zaten bağlı.",
     "error.wrong_state": "GitHub'ın cevabı, bu sunucunun son bir saatte başlattığı bir bağlantıya ait değil. GitHub hesabınızda Settings > Developer settings > GitHub Apps altında yeni App görünüyorsa onu oradan silin. Ardından hesabı yeniden ekleyin.",
     "error.setting": "Ayar: {setting}.",
+    "error.wrong_origin":
+      "Sunucu bu adresi kabul etmiyor. Sayfayı, web_url ayarındaki https:// adresinden açın.",
     "error.other": "Sunucuda bir hata oluştu ({code}). Ayrıntılar servisin log'unda yazar.",
     "status.machine": "Makine",
     "status.version": "Sürüm",

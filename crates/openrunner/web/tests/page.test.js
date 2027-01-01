@@ -27,7 +27,7 @@ import { changeOf, grouped, groupOf, partOf, refusedValue, risksOf, SETTINGS, st
 import { focusOf, windowOf } from "../steps.js";
 import { aboutUpdate, accountsOf, ruleOf, ruleValue } from "../system.js";
 import { tailReader } from "../tail.js";
-import { TEXTS, ago, clock, elapsed } from "../texts.js";
+import { TEXTS, ago, clock, elapsed, errorText } from "../texts.js";
 
 const TIME = "2026-01-02T03:04:05.1234567Z ";
 
@@ -1314,3 +1314,13 @@ test("the error of a poll goes when a poll works again", () =>
     });
     assert.deepEqual([...seen, problems.code], [null, "offline", null]);
   }));
+
+test("a page at a refused address does not send the reader to the log", () => {
+  globalThis.document = { documentElement: { lang: "en" } };
+  try {
+    assert.ok(!errorText("wrong_origin").includes("log"));
+    assert.ok(errorText("wrong_origin").includes("https://"));
+  } finally {
+    delete globalThis.document;
+  }
+});

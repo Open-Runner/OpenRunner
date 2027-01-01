@@ -147,6 +147,8 @@ web_url = "https://runner.example.com"
     }
     ```
 
+The proxy must send every visitor of port 80 to HTTPS. A page that is opened at `http://` takes no login.
+
 ## Using the Web Interface
 
 The language follows your browser and the theme follows your system. Two buttons at the top of each page change them. The search field beside them finds registrations, repositories and settings; the key `/` leads to it.
