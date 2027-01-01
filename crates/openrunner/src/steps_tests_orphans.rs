@@ -307,3 +307,25 @@ async fn only_a_false_job_variable_turns_the_clean_up_off() {
         }
     }
 }
+
+/// The next start ends the programs of a job by this file.
+#[tokio::test(flavor = "current_thread")]
+async fn a_job_is_noted_under_its_tracking_id_while_it_runs() {
+    let place = Place::new();
+    let settings = place.settings();
+    let running = settings.pages.with_file_name("running");
+    let seen = place.0.path().join("seen");
+    let look = format!(
+        "test -f '{}'/\"${VARIABLE}\" && echo noted > '{}'",
+        running.display(),
+        seen.display()
+    );
+    let tls = TlsMock::start().await;
+    let mut body = job_body(&tls);
+    body["steps"] = json!([script_step("01", "look", "success()", &look)]);
+    serving(&tls, &body).await;
+    blobs(&tls, 201).await;
+    run_job(&tls, hosting(settings)).await;
+    assert_eq!(fs::read_to_string(seen).unwrap(), "noted\n");
+    assert_eq!(fs::read_dir(running).unwrap().count(), 0);
+}

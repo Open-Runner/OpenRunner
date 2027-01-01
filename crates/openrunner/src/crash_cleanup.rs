@@ -20,6 +20,7 @@ use crate::cache_store;
 use crate::command::Terminal;
 use crate::config::{ExecutionPolicy, KeepWorkspace, LogLevel};
 use crate::registrations::{self, AnyRegistration};
+use crate::running_jobs;
 use crate::serve::Served;
 use crate::setup::JobSettings;
 
@@ -34,6 +35,7 @@ const CLEANING: &str = "Cleaning up what earlier jobs left and checking the owne
 #[derive(Debug, Default)]
 pub struct StartupCleanupReport {
     pub pages_removed: u64,
+    pub processes_ended: u64,
     pub containers_removed: u64,
     pub networks_removed: u64,
     pub workspaces_removed: u64,
@@ -49,6 +51,7 @@ impl StartupCleanupReport {
     #[must_use]
     pub const fn cleaned_items(&self) -> u64 {
         self.pages_removed
+            + self.processes_ended
             + self.containers_removed
             + self.networks_removed
             + self.workspaces_removed
@@ -56,7 +59,8 @@ impl StartupCleanupReport {
     }
 }
 
-/// Cleans leftover `pages/` blocks, old runtimes and per-registration stale
+/// Ends the programs of jobs whose process died, then cleans leftover `pages/`
+/// blocks, old runtimes and per-registration stale
 /// containers, networks, `_temp` folders and workspaces before serving begins, then
 /// gives the tool cache entries another user owns back to the service.
 ///
@@ -145,6 +149,10 @@ async fn run_with_mode<T: Terminal>(
     let caches = caches.map(|server| server.dir().to_path_buf());
     let mut report = tokio::task::spawn_blocking(move || {
         let mut report = claim_pages(&pages);
+        // They write into the workspaces that are emptied next.
+        let (ended, failures) = running_jobs::end_left(&pages);
+        report.processes_ended = ended;
+        report.warnings.extend(failures);
         report.warnings.extend(remove_old_runtimes(&externals));
         let kept = caches.as_deref().and_then(remove_uploads);
         report.warnings.extend(kept);
@@ -480,6 +488,58 @@ mod tests {
         // The last one ended and left it.
         assert_eq!(start().await.pages_removed, 1);
         assert!(!block.exists());
+    }
+
+    /// Keeps a process of the next test running; it is no test of its own.
+    #[test]
+    #[ignore = "the next test starts it as a process"]
+    fn keeper() {
+        std::thread::sleep(std::time::Duration::from_secs(60));
+    }
+
+    /// The process of the first job died; the one of the second still runs.
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_programs_of_a_job_end_when_its_process_died() {
+        use std::process::{Command, Stdio};
+
+        use openrunner_worker::orphans::VARIABLE;
+
+        let root = tempfile::tempdir().unwrap();
+        let settings = with_docker(root.path());
+        let terminal = Rc::new(RefCell::new(Recorder::default()));
+        let ids = ["died", "lives"].map(|name| format!("{name}-{}", std::process::id()));
+        let mut programs = ids.clone().map(|id| {
+            Command::new(std::env::current_exe().unwrap())
+                .args(["--ignored", "--exact", "crash_cleanup::tests::keeper"])
+                .env(VARIABLE, id)
+                .stdout(Stdio::null())
+                .stderr(Stdio::null())
+                .spawn()
+                .unwrap()
+        });
+        let noted = ids
+            .each_ref()
+            .map(|id| running_jobs::RunningJob::note(&settings.pages, id).unwrap());
+        let running = settings.pages.with_file_name("running");
+        let [died, lives] = noted;
+        drop(died);
+        // A process that died removes nothing.
+        fs::write(running.join(&ids[0]), "").unwrap();
+
+        let report = run(&[], &settings, &terminal).await.unwrap();
+        let ended = programs[0].try_wait();
+        let other = programs[1].try_wait();
+        for program in &mut programs {
+            program.kill().unwrap();
+            program.wait().unwrap();
+        }
+        assert!(ended.unwrap().is_some());
+        assert!(other.unwrap().is_none());
+        assert_eq!(report.processes_ended, 1);
+        assert!(!running.join(&ids[0]).exists());
+        assert!(running.join(&ids[1]).exists());
+        drop(lives);
+        assert!(!running.join(&ids[1]).exists());
     }
 
     #[tokio::test(flavor = "current_thread")]

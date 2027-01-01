@@ -61,6 +61,7 @@ use crate::live::Live;
 use crate::metrics::Metrics;
 use crate::own_server::OwnServer;
 use crate::registrations;
+use crate::running_jobs::RunningJob;
 use crate::self_repository;
 use crate::set_up::{
     ExecutionMode, Prepared, Registered, container_refusal, prepare_for_os, promote_to_container,
@@ -709,6 +710,10 @@ async fn after_set_up<S: Sender>(
     if let Some(prepared) = set_up {
         ran.borrow_mut().reached = Reached::NotStarted;
         let tracking = cleans_processes(body).then_some(ids.tracking.as_str());
+        let noted = tracking.map(|id| RunningJob::note(&settings.pages, id));
+        if let Some(Err(error)) = &noted {
+            timeline.job_debug(&format!("The job could not be noted as running: {error}"))?;
+        }
         let tracked = tracking.map(|id| Box::new(settings.tracked(id)));
         let plan = RunPlan {
             settings: tracked.as_deref().unwrap_or(settings),

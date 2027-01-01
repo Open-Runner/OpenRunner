@@ -79,6 +79,7 @@ pub mod remove;
 pub mod restart;
 pub mod retries;
 pub mod roster;
+mod running_jobs;
 pub mod script;
 mod self_repository;
 pub mod serve;
