@@ -566,6 +566,62 @@ async fn failing_polls_wait_get_new_tokens_and_stop_on_the_tenth() {
     assert_eq!(run.lines.details("debug: Get next message failed"), 8);
 }
 
+/// An empty poll ends the first loss, and the second one is as bad.
+#[tokio::test(flavor = "current_thread")]
+async fn each_loss_of_the_broker_shows_in_the_status_and_in_the_metrics() {
+    let tls = TlsMock::start().await;
+    mount(&tls, "POST", "/token", token_answer("token-1"), 100).await;
+    mount(&tls, "POST", "/session", session_answer(SESSION_A), 1).await;
+    // A poll is tried five times before it counts as failed.
+    for (status, times) in [(500, 5), (202, 1), (500, 5)] {
+        mount(
+            &tls,
+            "GET",
+            "/message",
+            ResponseTemplate::new(status),
+            times,
+        )
+        .await;
+    }
+    let held = ResponseTemplate::new(202).set_delay(Duration::from_secs(60));
+    mount(&tls, "GET", "/message", held, 1).await;
+    let host = host();
+    let jobs = host.jobs.clone();
+    let registration = registration(&tls, false);
+    let policy = vss::CONNECTION;
+    let (link, _) = with_host(
+        &tls,
+        &registration,
+        no_files(),
+        policy,
+        host,
+        async |listener| {
+            let polls = async {
+                while requests(&tls, "GET", "/message").await.len() < 12 {
+                    tokio::time::sleep(Duration::from_millis(10)).await;
+                }
+                tokio::time::sleep(Duration::from_millis(50)).await;
+            };
+            tokio::select! {
+                message = listener.next_message() => panic!("{message:?}"),
+                () = polls => {}
+            }
+            listener.link
+        },
+    )
+    .await;
+    assert_eq!(link, Link::Reconnecting);
+    let metrics = jobs.get().metrics.render();
+    assert!(
+        metrics.contains("openrunner_registrations_connected 0\n"),
+        "{metrics}"
+    );
+    assert!(
+        metrics.contains("openrunner_reconnects_total 1\n"),
+        "{metrics}"
+    );
+}
+
 // Session errors.
 
 #[tokio::test(flavor = "current_thread")]

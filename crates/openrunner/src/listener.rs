@@ -440,6 +440,15 @@ pub struct Listener<O, P> {
     pause: P,
 }
 
+/// How a poll ended.
+enum Polled {
+    Message(Message),
+    /// The time of the poll was over.
+    Nothing,
+    /// This process ended it before an answer came.
+    Cut,
+}
+
 impl<O, P> Listener<O, P>
 where
     O: Output,
@@ -718,14 +727,22 @@ where
         } else {
             self.session_stops(error, failure).await?
         };
-        if *failing {
-            self.output.log(LogLevel::Debug, &trace)?;
-        } else {
-            self.output.log(LogLevel::Warn, &connect_error(&error))?;
-            *failing = true;
-        }
+        self.tell_failed_session(&error, &trace, failing)?;
         tokio::time::sleep((self.pause)(SESSION_RETRY_WAIT)).await;
         Ok(())
+    }
+
+    /// The first failure in a row is a warning, and each later one a detail.
+    fn tell_failed_session(
+        &mut self,
+        error: &CallError,
+        trace: &str,
+        failing: &mut bool,
+    ) -> io::Result<()> {
+        if std::mem::replace(failing, true) {
+            return self.output.log(LogLevel::Debug, trace);
+        }
+        self.output.log(LogLevel::Warn, &connect_error(error))
     }
 
     /// The rules that end the attempts while the migration is off: a
@@ -825,12 +842,14 @@ where
                 self.reload_credentials().map_err(Ended::Files)?;
             }
             match self.poll().await {
-                Ok(Some(message)) => {
+                Ok(Polled::Message(message)) => {
                     self.mark_connected(false);
                     self.poll_retries.delivered();
                     return Ok(message);
                 }
-                Ok(None) => {
+                // GitHub told nothing, so the link stays as it is.
+                Ok(Polled::Cut) => {}
+                Ok(Polled::Nothing) => {
                     self.mark_connected(false);
                     self.output
                         .log(LogLevel::Trace, "The poll brought no message.")?;
@@ -961,7 +980,7 @@ where
     /// One poll with the current status. A status change cancels it, and
     /// the next poll goes out at once with the new status. A closed gate
     /// cancels the poll of an idle registration.
-    async fn poll(&mut self) -> Result<Option<Message>, CallError> {
+    async fn poll(&mut self) -> Result<Polled, CallError> {
         let gate = self.gate();
         let mut changes = self.busy.subscribe();
         let is_busy = *changes.borrow_and_update();
@@ -981,9 +1000,9 @@ where
                 .await
         });
         tokio::select! {
-            polled = polled => polled,
-            Ok(()) = changes.changed() => Ok(None),
-            () = gate.closed(), if !is_busy => Ok(None),
+            polled = polled => Ok(polled?.map_or(Polled::Nothing, Polled::Message)),
+            Ok(()) = changes.changed() => Ok(Polled::Cut),
+            () = gate.closed(), if !is_busy => Ok(Polled::Cut),
         }
     }
 
@@ -1024,8 +1043,8 @@ where
             return Err(Ended::PollFailed(error));
         };
         let trace = format!("Get next message failed with exception: {error}");
+        self.mark_disconnected(true);
         if first {
-            self.mark_disconnected(true);
             self.output.log(LogLevel::Warn, &connect_error(&error))?;
         } else {
             self.output.log(LogLevel::Debug, &trace)?;
