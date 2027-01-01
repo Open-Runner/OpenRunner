@@ -511,6 +511,8 @@ export const TEXTS = {
     "operation.code.settings_kept":
       "Its values are still in the config file, because the service could not change that file. The log of the service has the reason.",
     "operation.code.release_unreachable": "The address that has the new versions could not be reached.",
+    "operation.code.release_refused":
+      "The address that has the new versions did not accept the request now. Try again later.",
     "operation.code.bad_release":
       "This version cannot be used. The log of the service has the reason.",
     "operation.code.not_trusted":
@@ -1043,6 +1045,8 @@ export const TEXTS = {
     "operation.code.settings_kept":
       "Kaydın ayarları config dosyasında kaldı, çünkü servis bu dosyayı değiştiremedi. Nedeni servisin log'unda yazar.",
     "operation.code.release_unreachable": "Yeni sürümlerin bulunduğu adrese ulaşılamadı.",
+    "operation.code.release_refused":
+      "Yeni sürümlerin bulunduğu adres şu anda isteği kabul etmedi. Daha sonra yeniden deneyin.",
     "operation.code.bad_release": "Bu sürüm kullanılamıyor. Nedeni servisin log'unda yazar.",
     "operation.code.not_trusted":
       "İndirilen dosya imzalı dosyayla aynı olmadığı için kullanılmadı. Ayrıntılar servisin log'unda yazar.",

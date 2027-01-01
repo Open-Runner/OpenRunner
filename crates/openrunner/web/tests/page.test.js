@@ -812,6 +812,7 @@ test("the reader is told how each operation goes and why it failed", () => {
     "not_saved",
     "not_trusted",
     "old_stays",
+    "release_refused",
     "release_unreachable",
     "settings_kept",
     "taken_on_github",

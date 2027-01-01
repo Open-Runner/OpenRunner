@@ -971,6 +971,11 @@ fn update_code(error: &UpdateError) -> &'static str {
         UpdateError::Request { .. } | UpdateError::Http(HttpError::Transport { .. }) => {
             "release_unreachable"
         }
+        UpdateError::Http(HttpError::Status { status, .. })
+            if matches!(status.as_u16(), 403 | 429) || status.is_server_error() =>
+        {
+            "release_refused"
+        }
         UpdateError::Http(_)
         | UpdateError::Json(_)
         | UpdateError::InvalidVersion(_)

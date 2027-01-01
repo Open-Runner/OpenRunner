@@ -11,7 +11,7 @@ use openrunner_testkit::TlsMock;
 use serde_json::{Value, json};
 use tempfile::TempDir;
 use tokio::sync::oneshot;
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{any, method, path};
 use wiremock::{Mock, ResponseTemplate};
 
 use super::*;
@@ -1039,6 +1039,27 @@ async fn an_update_installs_the_version_that_was_found() {
     assert_eq!(fs::read(&installed).unwrap(), binary);
     assert_eq!(machine.updates.new_version(), None);
     assert_eq!(machine.logged(), Vec::<String>::new());
+}
+
+/// The limit of GitHub for an address says nothing about the version.
+#[tokio::test(flavor = "current_thread")]
+async fn an_update_that_github_refuses_for_now_is_no_bad_release() {
+    for (status, code) in [
+        (403, "release_refused"),
+        (429, "release_refused"),
+        (503, "release_refused"),
+        (404, "bad_release"),
+    ] {
+        let tls = TlsMock::start().await;
+        Mock::given(any())
+            .respond_with(ResponseTemplate::new(status))
+            .mount(tls.server())
+            .await;
+        let (machine, _) = updatable(&tls, &tls.url("/releases"));
+        let started = machine.operations.update();
+        let ended = machine.carried_out(started).await;
+        assert_eq!(ended.code, Some(code), "{status}");
+    }
 }
 
 /// The service goes on with the version it has, and the admin can try again.
