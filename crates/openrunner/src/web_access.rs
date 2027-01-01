@@ -295,22 +295,20 @@ fn shown(user: &User, site: &Site) -> Answer {
     }))
 }
 
-/// The address that a provider sends browsers back to, for a request that
-/// came under it. A browser that uses another name of the server would not
-/// have the cookie of the login there.
+/// The address that a provider sends browsers back to, for a page that was
+/// opened under it. A browser that uses another name of the server would not
+/// have the cookie of the login there. The host does not tell the address,
+/// because a proxy may send its own.
 fn origin(request: &Request<Incoming>, access: &Access) -> Option<String> {
-    let url = access.url()?;
-    let host = super::only_value(request.headers(), &hyper::header::HOST)?;
-    let is_same = url
-        .strip_prefix("https://")
-        .is_some_and(|known| known.eq_ignore_ascii_case(host));
-    is_same.then_some(url)
+    let page = super::only_value(request.headers(), &hyper::header::ORIGIN)?;
+    access.url().filter(|url| url == page)
 }
 
-/// Whether the login page offers the way through the provider.
-pub(super) fn state(request: &Request<Incoming>, access: &Access) -> Answer {
+/// The address under which the login page offers the way through the
+/// provider; none without one.
+pub(super) fn state(access: &Access) -> Answer {
     let has_settings = access.sso().is_some_and(|sso| sso.settings().is_some());
-    json_answer(&json!({ "is_on": has_settings && origin(request, access).is_some() }))
+    json_answer(&json!({ "origin": access.url().filter(|_| has_settings) }))
 }
 
 /// Starts a login that opens a session.
@@ -390,7 +388,7 @@ async fn finished(
 ) -> Result<(&'static str, Option<String>), SsoError> {
     let access = &site.access;
     let sso = access.sso().ok_or(SsoError::Off)?;
-    let origin = origin(request, access).ok_or(SsoError::Ticket)?;
+    let origin = access.url().ok_or(SsoError::Ticket)?;
     let ticket = cookie(request.headers(), TICKET_COOKIE).ok_or(SsoError::Ticket)?;
     let query = request.uri().query().unwrap_or_default();
     let done = sso

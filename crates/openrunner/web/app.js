@@ -164,10 +164,10 @@ function logo(size) {
   return el("img", { src: "/favicon.svg", alt: "", width: size, height: size });
 }
 
-/** Whether the server lets people in through a provider. */
+/** Whether the server lets people in through a provider at this address. */
 async function hasSso() {
   try {
-    return (await get("/api/sso")).is_on;
+    return (await get("/api/sso")).origin === location.origin;
   } catch (error) {
     say(errorText(error.code));
     return false;

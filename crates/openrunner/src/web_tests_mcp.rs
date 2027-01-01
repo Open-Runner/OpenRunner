@@ -369,7 +369,7 @@ async fn without_its_secret_each_half_is_not_there() {
         // The owner has no login here, and the secret of the address opens
         // the page that connects a GitHub App.
         let started = done(&server, "connect_github_app", &json!({})).await;
-        let start = start_path(&started, &server.own_origin());
+        let start = start_path(&started, URL);
         assert_eq!(page(server.request(Method::GET, &start)).await.0, 200);
     })
     .await;
@@ -739,11 +739,11 @@ fn created_path(state: &str) -> String {
 #[tokio::test(flavor = "current_thread")]
 async fn a_client_connects_a_github_app_through_the_browser_of_the_owner() {
     Server::run(async |server| {
-        let origin = server.own_origin();
+        let origin = URL;
         let get = |path: &str| server.request(Method::GET, path);
         let start = async || {
             let started = done(&server, "connect_github_app", &json!({})).await;
-            start_path(&started, &origin)
+            start_path(&started, origin)
         };
         let old = start().await;
         let new = start().await;
@@ -814,7 +814,7 @@ async fn the_browser_of_the_owner_goes_on_to_the_choice_of_the_repositories() {
         Server::run(async |server| {
             let get = |path: &str| server.request(Method::GET, path);
             let started = done(&server, "connect_github_app", &json!({})).await;
-            let start = start_path(&started, &server.own_origin());
+            let start = start_path(&started, URL);
             let right = created_path(&state_on(&page(get(&start)).await.1));
             let ending = async {
                 while server.current.get().is_none() {
@@ -845,25 +845,27 @@ async fn the_browser_of_the_owner_goes_on_to_the_choice_of_the_repositories() {
     }
 }
 
-/// A client that reaches the service through its address outside of the
-/// host gets an address there, since the browser of the owner reaches the
-/// service the same way.
+/// The browser of the owner can be on another computer. A proxy may send its
+/// own name of the server, so the host of the client does not count.
 #[tokio::test(flavor = "current_thread")]
-async fn the_address_of_the_page_is_under_the_name_that_the_client_used() {
+async fn the_address_of_the_page_is_the_public_one_of_the_server() {
     Server::run(async |server| {
         let outside = URL.strip_prefix("https://").unwrap();
-        let connect = tool_call("connect_github_app", &json!({}));
-        let headers = with(&headers_of(&connect), "host", outside);
-        let (status, _, answer) = send(post(&server, &headers, connect.to_string())).await;
-        assert_eq!(status, 200, "{answer}");
-        let text = answer["result"]["content"][0]["text"].as_str().unwrap();
-        let path = start_path(&serde_json::from_str(text).unwrap(), URL);
+        let inside = server.address.to_string();
+        for host in [outside, inside.as_str()] {
+            let connect = tool_call("connect_github_app", &json!({}));
+            let headers = with(&headers_of(&connect), "host", host);
+            let (status, _, answer) = send(post(&server, &headers, connect.to_string())).await;
+            assert_eq!(status, 200, "{answer}");
+            let text = answer["result"]["content"][0]["text"].as_str().unwrap();
+            let path = start_path(&serde_json::from_str(text).unwrap(), URL);
 
-        let opened = server.request(Method::GET, &path);
-        let (status, shown) = page(opened.header(header::HOST, outside)).await;
-        assert_eq!(status, 200);
-        let back = format!("&quot;redirect_url&quot;:&quot;{URL}/github-app/created&quot;");
-        assert!(shown.contains(&back), "{shown}");
+            let opened = server.request(Method::GET, &path);
+            let (status, shown) = page(opened.header(header::HOST, host)).await;
+            assert_eq!(status, 200);
+            let back = format!("&quot;redirect_url&quot;:&quot;{URL}/github-app/created&quot;");
+            assert!(shown.contains(&back), "{shown}");
+        }
     })
     .await;
 }
@@ -876,7 +878,7 @@ async fn the_answer_of_github_is_good_again_after_a_busy_service() {
     Server::run(async |server| {
         let get = |path: &str| server.request(Method::GET, path);
         let started = done(&server, "connect_github_app", &json!({})).await;
-        let start = start_path(&started, &server.own_origin());
+        let start = start_path(&started, URL);
         let right = created_path(&state_on(&page(get(&start)).await.1));
         let running = done(&server, "add_registration", &addition()).await;
 
@@ -908,7 +910,7 @@ async fn a_client_connects_and_removes_one_account_beside_another() {
         }
         let asked = json!({ "organization": "example-org" });
         let started = done(&server, "connect_github_app", &asked).await;
-        let start = start_path(&started, &server.own_origin());
+        let start = start_path(&started, URL);
         let (_, shown) = page(server.request(Method::GET, &start)).await;
         let action = "https://github.com/organizations/example-org/settings/apps/new?state=";
         assert!(shown.contains(action), "{shown}");

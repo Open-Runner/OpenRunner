@@ -106,7 +106,7 @@ async fn a_person_of_the_list_signs_in_for_twelve_hours() {
         let state = server
             .request(Method::GET, STATE)
             .header(header::HOST, HOST);
-        assert_eq!(send(state).await.2, json!({ "is_on": true }));
+        assert_eq!(send(state).await.2, json!({ "origin": URL }));
         let asked = server.outside(START, &json!({}), "");
         let (_, headers, _) = send(asked).await;
         let ticket = headers[header::SET_COOKIE].to_str().unwrap();
@@ -155,12 +155,36 @@ async fn a_login_starts_only_under_the_address_of_the_server_and_with_settings()
         assert_eq!(refusal(server.outside(START, &json!({}), "")).await, off);
         let _idp = server.with_sso(&["example.com"]).await;
         assert_eq!(refusal(server.ask(START, &json!({}))).await, off);
-        let state = send(server.request(Method::GET, STATE)).await.2;
-        assert_eq!(state, json!({ "is_on": false }));
         let foreign = server.request(Method::POST, START);
         let foreign = foreign.header(header::HOST, HOST).body("{}");
         let foreign = foreign.header(header::ORIGIN, "https://evil.test");
         assert_eq!(refusal(foreign).await, refused_with(403, "wrong_origin"));
+    })
+    .await;
+}
+
+/// nginx sends the address of `proxy_pass` as the host by default, and only
+/// the origin of a page tells where the browser is.
+#[tokio::test(flavor = "current_thread")]
+async fn a_login_goes_through_a_proxy_that_sends_its_own_host() {
+    Server::run(async |server| {
+        let state = async || send(server.request(Method::GET, STATE)).await.2;
+        assert_eq!(state().await, json!({ "origin": null }));
+        let idp = server.with_sso(&["example.com"]).await;
+        assert_eq!(state().await, json!({ "origin": URL }));
+
+        let start = server.request(Method::POST, START);
+        let start = start.header(header::ORIGIN, URL);
+        let start = start.header(header::CONTENT_TYPE, "application/json");
+        let (status, headers, begun) = send(start.body("{}")).await;
+        assert_eq!(status, 200, "{begun}");
+        let address = begun["address"].as_str().unwrap();
+        let query = idp.sign_in(address, PERSON, &json!({})).await;
+        let back = server.request(Method::GET, &format!("/sso/callback?{query}"));
+        let ticket = cookies(&headers).concat();
+        let back = back.header(header::COOKIE, ticket).send().await.unwrap();
+        assert_eq!(back.status(), 200);
+        assert_eq!(cookies(back.headers()).len(), 1);
     })
     .await;
 }

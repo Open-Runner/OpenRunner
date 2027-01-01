@@ -20,6 +20,7 @@
 - On Linux, a job that runs on the host can no longer use the next package upgrade or run of `install.sh` to become root. The installer now works in the directories of the service as the user `openrunner`.
 - A composite action can use a local action outside the workspace, such as `./../../_actions/current/setup`, and a local action that an earlier step changed is read anew.
 - A center can no longer change the environment variables of the jobs of its servers by sending the change as a list.
+- Behind a proxy that sends its own `Host` header, as nginx does by default, the login page offers **Sign in with SSO**, and the MCP tool `connect_github_app` gives an address under `web_url`.
 
 ## [2.0.0] - 2027-01-01
 

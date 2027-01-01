@@ -23,7 +23,7 @@ Use one of these three ways.
 
 - **Web interface**: Open the **Accounts** page, select **Add an account**, and choose your own account or an organization.
 - **Command line**: Run [`openrunner app connect`](cli.md#openrunner-app-connect) on the server and open the address that it prints. For an organization, add `--organization <name>`.
-- **MCP**: The tool `connect_github_app` gives an address, for an organization with its name in `organization`. Open it in a browser that reaches the service under the same address as the AI client.
+- **MCP**: The tool `connect_github_app` gives an address, for an organization with its name in `organization`. Open it in a browser. The address starts with `web_url` when you set one. Without it, the browser must reach the service under the same address as the AI client.
 
 The address of the command and of the tool is good for one hour and for one use. To connect an organization, you must be its owner.
 

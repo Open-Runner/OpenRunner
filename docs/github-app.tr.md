@@ -23,7 +23,7 @@ Bir sunucuya [birden fazla hesap](#birden-fazla-hesap) bağlayabilirsiniz, örne
 
 - **Web arayüzü**: **Hesaplar** sayfasını açın, **Hesap ekle** düğmesini seçin ve kendi hesabınızı veya bir organization'ı seçin.
 - **Komut satırı**: Sunucuda [`openrunner app connect`](cli.tr.md#openrunner-app-connect) komutunu çalıştırın ve yazdırdığı adresi açın. Organization için `--organization <ad>` ekleyin.
-- **MCP**: `connect_github_app` tool'u bir adres verir. Organization için adını `organization` alanına yazın. Adresi, servise yapay zekâ istemcisiyle aynı adresten ulaşan bir tarayıcıda açın.
+- **MCP**: `connect_github_app` tool'u bir adres verir. Organization için adını `organization` alanına yazın. Adresi tarayıcıda açın. `web_url` ayarlıysa adres onunla başlar. Ayarlı değilse tarayıcı, servise yapay zekâ istemcisiyle aynı adresten ulaşmalıdır.
 
 Komutun ve tool'un verdiği adres bir saat geçerlidir ve bir kez kullanılır. Bir organization'ı bağlamak için onun sahibi (owner) olmalısınız.
 

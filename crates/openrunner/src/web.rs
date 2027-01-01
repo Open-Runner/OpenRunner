@@ -349,18 +349,12 @@ impl Site {
             || self.access.url().as_deref() == Some(origin)
     }
 
-    /// The origin of the pages for a browser that names the server `host`,
-    /// which is a name of the server.
+    /// The origin of the pages for a client that names the server `host`,
+    /// which is a name of the server. A proxy may send its own name, so the
+    /// public address goes first.
     fn origin_of(&self, host: &str) -> String {
-        let local = self
-            .names
-            .iter()
-            .find(|name| name.eq_ignore_ascii_case(host));
-        match (local, self.access.url()) {
-            (None, Some(url)) => url,
-            (Some(name), _) => format!("http://{name}"),
-            (None, None) => format!("http://{host}"),
-        }
+        let public = self.access.url();
+        public.unwrap_or_else(|| format!("http://{}", host.to_ascii_lowercase()))
     }
 }
 
@@ -949,7 +943,7 @@ async fn answer_open(
         Open::Login => login(request, access).await,
         Open::Logout => logout(request.headers(), access),
         Open::Preferences => preferences(request).await,
-        Open::Sso => Ok(paths::state(&request, access)),
+        Open::Sso => Ok(paths::state(access)),
         Open::SsoStart => paths::start(request, access).await,
         Open::SsoCallback => paths::finish(&request, site).await,
     }
