@@ -61,6 +61,7 @@ use crate::restart::{Installed, Restarter, StartCheck};
 use crate::roster::{self, Changes, Service, serve_all};
 use crate::serve::{Exit, Served, Signals, turned};
 use crate::service_log::ServiceLog;
+use crate::serving_lock;
 use crate::settings::SettingsStore;
 use crate::settings_command::{self, SetError};
 use crate::setup::{CurrentSettings, JobSettings};
@@ -587,6 +588,12 @@ fn run_registrations<T: Terminal + 'static>(
     let config = load_config(config_path, env)?;
     #[cfg(windows)]
     crate::hosted::check_free(&config.data_dir)?;
+    // A second process would clean up what the jobs of the first one use. One
+    // with a JIT config leaves that alone.
+    let _serving = match jit_config {
+        Some(_) => None,
+        None => Some(serving_lock::claim(&config.data_dir)?),
+    };
     let log_level = Rc::new(Cell::new(config.log_level));
     let log_format = Rc::new(Cell::new(config.log_format));
     let terminal = Rc::new(RefCell::new(ServiceLog::new(

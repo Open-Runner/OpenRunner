@@ -85,6 +85,7 @@ pub mod serve;
 #[cfg(windows)]
 pub mod service_host;
 pub mod service_log;
+mod serving_lock;
 pub mod set_up;
 pub mod settings;
 pub mod settings_command;

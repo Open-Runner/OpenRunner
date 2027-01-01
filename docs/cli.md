@@ -77,7 +77,7 @@ A registration on a Gitea or Forgejo server is removed with `--pat` or `--local`
 
 ## `openrunner run`
 
-Starts the runner loop. When invoked without `--jitconfig`, OpenRunner loads all configured registrations under `<data_dir>/registrations/` and runs them concurrently in one process. It also serves a registration that `configure` adds later and lets go of one that is removed. Without any registration, the process stays up and waits for one. See [Adding and Removing Registrations](configuration.md#adding-and-removing-registrations).
+Starts the runner loop. When invoked without `--jitconfig`, OpenRunner loads all configured registrations under `<data_dir>/registrations/` and runs them concurrently in one process. It also serves a registration that `configure` adds later and lets go of one that is removed. Without any registration, the process stays up and waits for one. While a service or another process serves the same `data_dir`, the command ends with an error and changes nothing. See [Adding and Removing Registrations](configuration.md#adding-and-removing-registrations).
 
 ```sh
 openrunner run

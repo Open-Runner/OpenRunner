@@ -19,6 +19,7 @@ use openrunner_worker::which;
 use crate::cache_store;
 use crate::command::Terminal;
 use crate::config::{ExecutionPolicy, KeepWorkspace, LogLevel};
+use crate::files;
 use crate::registrations::{self, AnyRegistration};
 use crate::serve::Served;
 use crate::setup::JobSettings;
@@ -301,7 +302,7 @@ fn registration_targets(
 /// tells the processes that start later that this one does.
 fn claim_pages(pages: &Path) -> StartupCleanupReport {
     let path = pages.with_extension("lock");
-    let claimed = open_lock(&path).and_then(|lock| {
+    let claimed = files::open_lock(&path).and_then(|lock| {
         let report = match lock.try_lock() {
             Ok(()) => {
                 let report = clean_pages(pages);
@@ -328,15 +329,6 @@ fn claim_pages(pages: &Path) -> StartupCleanupReport {
             ..StartupCleanupReport::default()
         },
     }
-}
-
-fn open_lock(path: &Path) -> io::Result<File> {
-    if let Some(dir) = path.parent() {
-        fs::create_dir_all(dir)?;
-    }
-    let mut options = File::options();
-    options.write(true).create(true).truncate(false);
-    options.open(path)
 }
 
 /// Removes what is in `pages`; the report holds nothing else.

@@ -405,7 +405,46 @@ fn give_to_owner(_dir: &Path) -> io::Result<()> {
     Ok(())
 }
 
-/// Writes the new file, lets `prepare` change it and puts it at `path`.
+/// Opens the file `path` for a lock, and makes it with mode 0600 when it is
+/// missing. Made by root, it goes to the owner of its directory, whose
+/// service could not open it otherwise.
+///
+/// # Errors
+///
+/// Fails when the file or its directory cannot be made or opened.
+pub(crate) fn open_lock(path: &Path) -> io::Result<File> {
+    let existing = || File::options().write(true).open(path);
+    match existing() {
+        Err(error) if error.kind() == io::ErrorKind::NotFound => {}
+        opened => return opened,
+    }
+    let dir = path.parent().unwrap_or(path);
+    create_private_dir(dir)?;
+    match new_lock(path, dir) {
+        // Another process made it just now.
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => existing(),
+        made => made,
+    }
+}
+
+#[cfg(unix)]
+fn new_lock(path: &Path, dir: &Path) -> io::Result<File> {
+    let mut options = File::options();
+    options.write(true).create_new(true).mode(0o600);
+    let file = options.open(path)?;
+    // Only root can give a file away.
+    if file.metadata()?.uid() == 0 {
+        let owner = fs::metadata(dir)?;
+        fchown(&file, Some(owner.uid()), Some(owner.gid()))?;
+    }
+    Ok(file)
+}
+
+#[cfg(windows)]
+fn new_lock(path: &Path, _dir: &Path) -> io::Result<File> {
+    File::options().write(true).create_new(true).open(path)
+}
+
 /// Writes `contents` to `path` atomically, for every user to read.
 ///
 /// # Errors
@@ -429,6 +468,7 @@ pub(crate) fn write_public(path: &Path, contents: &[u8]) -> Result<(), FileError
     write_private(path, contents)
 }
 
+/// Writes the new file, lets `prepare` change it and puts it at `path`.
 fn write_atomic(
     path: &Path,
     contents: &[u8],
@@ -535,6 +575,32 @@ mod tests {
             assert_eq!((made.uid(), made.gid()), owner);
         }
         create_dir_for_owner(&dir.path().join("missing/x")).unwrap_err();
+    }
+
+    /// A lock that root took first must not keep the service from its own.
+    #[test]
+    fn a_lock_file_that_root_makes_goes_to_the_owner_of_its_directory() {
+        let dir = tempfile::tempdir().unwrap();
+        let own = fs::metadata(dir.path()).unwrap();
+        let owner = if own.uid() == 0 {
+            (4321, 8765)
+        } else {
+            (own.uid(), own.gid())
+        };
+        std::os::unix::fs::chown(dir.path(), Some(owner.0), Some(owner.1)).unwrap();
+        let path = dir.path().join("serving.lock");
+        for _ in 0..2 {
+            open_lock(&path).unwrap();
+            let made = fs::metadata(&path).unwrap();
+            assert_eq!((made.uid(), made.gid()), owner);
+            assert_eq!(made.mode() & 0o777, 0o600);
+        }
+        // Root must not make or give away what a link of the service names.
+        let target = dir.path().join("target");
+        let link = dir.path().join("link.lock");
+        std::os::unix::fs::symlink(&target, &link).unwrap();
+        open_lock(&link).unwrap_err();
+        assert!(!target.exists());
     }
 
     /// Root changes the file of a service that runs as another user, which

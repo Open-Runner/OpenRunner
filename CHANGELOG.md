@@ -29,6 +29,7 @@
 - A job in an image without `find`, such as `amazonlinux:2023`, no longer fails at its end after all its steps passed.
 - On a Mac, the registry password of a job (`container.credentials`) no longer stays in the keychain. It replaced your own login for that registry, and later jobs could pull with it.
 - A process with `--jitconfig` no longer deletes the log files of jobs that another process runs beside it. Those jobs failed.
+- `openrunner run` ends at once while another process serves the same data directory. It removed the containers and workspaces of the running jobs before.
 
 ## [2.0.0] - 2027-01-01
 

@@ -576,6 +576,11 @@ fn terminate(running: &mut Running, limit: Duration) -> Result<Option<i32>, Box<
     let id = running.0.id().to_string();
     let sent = Command::new("kill").args(["-TERM", &id]).status()?;
     assert!(sent.success());
+    end_of(running, limit)
+}
+
+/// The exit code of `running`, or none when it still runs after `limit`.
+fn end_of(running: &mut Running, limit: Duration) -> Result<Option<i32>, Box<dyn Error>> {
     let started = Instant::now();
     while started.elapsed() < limit {
         if let Some(ended) = running.0.try_wait()? {
@@ -766,6 +771,35 @@ fn a_process_whose_only_registration_is_broken_keeps_running_and_can_restart() {
     service.install_next().unwrap();
     let expected = format!("{} run\n", running.0.id());
     assert_eq!(service.next_log(LIMIT).unwrap(), Some(expected));
+}
+
+/// The clean-up of a second process would remove what the jobs of the first
+/// one use.
+#[test]
+fn a_second_process_on_the_same_data_directory_ends_before_it_cleans_up()
+-> Result<(), Box<dyn Error>> {
+    let service = Service::new()?;
+    let _first = service.start_with(&service.path("link"), &[])?;
+    service.wait_until_serving()?;
+    let workspace = service.path("work/example/repo/repo");
+    fs::create_dir_all(&workspace)?;
+    let log = service.path("second.log");
+    let output = fs::File::create(&log)?;
+    let second = Command::new(service.path("link"))
+        .arg("run")
+        .env("OPENRUNNER_CONFIG", service.path("config.toml"))
+        .env("OPENRUNNER_DATA_DIR", service.root.path())
+        .env("OPENRUNNER_EXECUTION_MODE", "host")
+        .env("RUNNER_TOOL_CACHE", service.path("tools"))
+        .stderr(output.try_clone()?)
+        .stdout(output)
+        .spawn()?;
+    let ended = end_of(&mut Running(second), LIMIT)?;
+    let shown = fs::read_to_string(&log)?;
+    assert!(ended.is_some_and(|code| code != 0), "{ended:?}: {shown}");
+    assert!(shown.contains("another running process"), "{shown}");
+    assert!(workspace.exists());
+    Ok(())
 }
 
 #[test]

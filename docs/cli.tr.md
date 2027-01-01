@@ -77,7 +77,7 @@ Gitea veya Forgejo sunucusundaki kayıt `--pat` veya `--local` ile silinir, `--t
 
 ## `openrunner run`
 
-Runner döngüsünü başlatır. `--jitconfig` verilmediğinde OpenRunner `<data_dir>/registrations/` altındaki tüm kayıtları yükler ve aynı süreç içinde eşzamanlı çalıştırır. Sonradan `configure` ile eklenen kaydı da çalıştırır, silinen kaydı bırakır. Hiç kayıt yoksa süreç açık kalır ve kayıt bekler. Ayrıntılar: [Kayıt Ekleme ve Silme](configuration.tr.md#kayt-ekleme-ve-silme).
+Runner döngüsünü başlatır. `--jitconfig` verilmediğinde OpenRunner `<data_dir>/registrations/` altındaki tüm kayıtları yükler ve aynı süreç içinde eşzamanlı çalıştırır. Sonradan `configure` ile eklenen kaydı da çalıştırır, silinen kaydı bırakır. Hiç kayıt yoksa süreç açık kalır ve kayıt bekler. Aynı `data_dir` dizinini bir servis veya başka bir süreç kullanıyorsa komut hata vererek biter ve hiçbir şeyi değiştirmez. Ayrıntılar: [Kayıt Ekleme ve Silme](configuration.tr.md#kayt-ekleme-ve-silme).
 
 ```sh
 openrunner run
