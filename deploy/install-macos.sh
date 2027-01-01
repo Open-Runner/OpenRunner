@@ -80,13 +80,9 @@ validate_ident() {
 }
 
 escape_xml() {
-    local s="$1"
-    s="${s//&/&amp;}"
-    s="${s//</&lt;}"
-    s="${s//>/&gt;}"
-    s="${s//\"/&quot;}"
-    s="${s//\'/&apos;}"
-    printf '%s' "$s"
+    # The versions of bash do not agree on "&" in a ${s//a/b}.
+    printf '%s' "$1" | sed -e 's/&/\&amp;/g' -e 's/</\&lt;/g' -e 's/>/\&gt;/g' \
+        -e 's/"/\&quot;/g' -e "s/'/\\&apos;/g"
 }
 
 parse_args() {

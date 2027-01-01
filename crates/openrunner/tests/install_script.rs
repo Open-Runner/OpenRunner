@@ -121,6 +121,11 @@ impl Target {
 
     /// Installs the macOS agent `agent` with the paths of this target.
     fn run_macos(&self) -> Output {
+        self.run_macos_with("data")
+    }
+
+    /// [`Target::run_macos`] with the data directory `data`.
+    fn run_macos_with(&self, data: &str) -> Output {
         let script = Path::new(env!("CARGO_MANIFEST_DIR")).join("../../deploy/install-macos.sh");
         let Ok(search) = std::env::var("PATH") else {
             panic!("PATH is not set");
@@ -133,7 +138,7 @@ impl Target {
             .arg("--config-dir")
             .arg(self.path("etc"))
             .arg("--data-dir")
-            .arg(self.path("data"))
+            .arg(self.path(data))
             .arg("--bin-link")
             .arg(self.path("links/openrunner"))
             .arg("--agent-dir")
@@ -508,6 +513,20 @@ fn the_macos_agent_has_the_time_to_end_its_jobs() {
     let plist = read(&target.path("agents/agent.plist"));
     let value = plist.split_once("<key>ExitTimeOut</key>").unwrap().1;
     assert!(value.trim_start().starts_with("<integer>90</integer>"));
+}
+
+/// Every version of bash must write the same path.
+#[test]
+fn a_macos_agent_keeps_the_signs_of_its_paths() {
+    let target = Target::new();
+    let data = "Ann's disk & <b>";
+    let output = target.run_macos_with(data);
+    assert!(output.status.success(), "{}", stderr(&output));
+    let plist = read(&target.path("agents/agent.plist"));
+    let value = plist.split_once("<key>WorkingDirectory</key>").unwrap().1;
+    let value = value.trim_start().lines().next().unwrap();
+    let end = "/Ann&apos;s disk &amp; &lt;b&gt;</string>";
+    assert!(value.ends_with(end), "{value}");
 }
 
 #[test]
