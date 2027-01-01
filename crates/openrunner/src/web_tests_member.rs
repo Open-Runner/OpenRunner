@@ -10,7 +10,7 @@ use url::Url;
 use super::mcp::{done, refused_by};
 use super::*;
 use crate::app_sync::tests::{installations, installed_in, repositories, source, tokens};
-use crate::app_sync::{LiveWorks, Mark, Work, Works};
+use crate::app_sync::{LiveWorks, Mark, Sides, Work, Works};
 use crate::center::{JOIN_PATH, LINK_PATH};
 use crate::distribution::tests::machine;
 use crate::distribution::{Distributor, RECENT};
@@ -383,7 +383,8 @@ async fn a_member_takes_the_repositories_of_its_center_until_it_leaves() {
         assert!(!own_apps.is_resting());
         let member = server.as_member();
         let attached = server.manager.attached();
-        let sync = sync(&server.manager, std::time::SystemTime::now);
+        let sides = Sides::new(Apps::new(server.root.path()), attached.marks.clone());
+        let sync = sync(&server.manager, Rc::new(sides), std::time::SystemTime::now);
         // It goes on without the App of this server.
         assert!(*sync.is_on.borrow());
         let mut own = sync.work;

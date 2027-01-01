@@ -516,7 +516,12 @@ impl Machine {
     }
 
     fn sync(&self) -> AppSync<&Fake> {
+        let sides = Sides::new(
+            Apps::new(self.root.path()),
+            Marks::of_center(self.root.path()),
+        );
         AppSync {
+            sides: Rc::new(sides),
             work: &self.fake,
             chooser: Chooser::Own,
             store: self.fake.store.clone(),
@@ -1159,6 +1164,7 @@ struct Connected {
     seen: SeenAccounts,
     asked: Rc<Notify>,
     log: Rc<RefCell<Console>>,
+    sides: Rc<Sides>,
 }
 
 /// The work of one account of [`Connected`].
@@ -1229,6 +1235,10 @@ impl Connected {
             owner: fake(owner, 40),
             org: fake(org, 80),
             removed: fake(&[], 0),
+            sides: Rc::new(Sides::new(
+                Apps::new(root.path()),
+                Marks::of_center(root.path()),
+            )),
             root,
             resting: Cell::new(false),
             turn: watch::Sender::new(true),
@@ -1250,7 +1260,7 @@ impl Connected {
     async fn while_following_at(&self, pace: Pace, owner: impl Future<Output = ()>) {
         let syncs = AccountSyncs {
             works: self,
-            apps: self.apps(),
+            sides: Rc::clone(&self.sides),
             store: self.owner.store.clone(),
             machine: MACHINE.to_owned(),
             is_on: self.turn.subscribe(),
@@ -1270,6 +1280,25 @@ impl Connected {
         fake.reads.replace(VecDeque::from([read]));
         self.asked.notify_one();
         tokio::time::sleep(Duration::from_secs(1)).await;
+    }
+
+    /// One look at what the center gives, which `fake` tells.
+    async fn look_at_center(&self, fake: &Fake) {
+        let mut sync = AppSync {
+            work: fake,
+            chooser: Chooser::Center,
+            store: self.owner.store.clone(),
+            marks: self.sides.center.clone(),
+            sides: Rc::clone(&self.sides),
+            machine: MACHINE.to_owned(),
+            is_on: watch::Sender::new(true).subscribe(),
+            seen: Seen::default(),
+            asked: Rc::default(),
+            clock: || UNIX_EPOCH + Duration::from_secs(1_700_000_000),
+            told: BTreeSet::new(),
+        };
+        let read = sync.look(FAST, &self.log).await.unwrap();
+        assert!(read.is_none_or(|read| read.failure.is_none()));
     }
 
     fn remove(&self, id: &str) {
@@ -1512,4 +1541,125 @@ async fn each_account_is_read_at_its_own_pace() {
             assert_eq!(server.owner.read_count.get(), 1);
         })
         .await;
+}
+
+// The accounts of a server and its center.
+
+/// GitHub still lists the registration that this server closed, whoever chose
+/// its repository before. Without its number the server takes it for the one
+/// of another machine.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_server_takes_its_own_names_over_between_its_app_and_a_center() {
+    const NAME: &str = "example-host-repo-a";
+    let machine = Connected::new(&[REPO_A], &[]);
+    machine
+        .while_following(async {
+            tokio::time::sleep(SHORT).await;
+            assert_eq!(machine.registrations(), [NAME]);
+            machine.resting.set(true);
+            machine.remove("7");
+            tokio::time::sleep(SHORT).await;
+        })
+        .await;
+    assert_eq!(machine.registrations(), [""; 0]);
+
+    let center = Fake::new(
+        machine.root.path(),
+        &[Ok(Some(vec![REPO_A])), Ok(Some(vec![]))],
+    );
+    center.next_id.set(60);
+    machine.look_at_center(&center).await;
+    assert_eq!(center.replaced.take(), [format!("{NAME} 40")]);
+    assert_eq!(machine.registrations(), [NAME]);
+    for removed in machine.apps().removed().unwrap() {
+        assert_eq!(Marks::new(removed).read().unwrap(), []);
+    }
+
+    // The server leaves the center and has its own App again.
+    machine.look_at_center(&center).await;
+    assert_eq!(machine.registrations(), [""; 0]);
+    connect_example(machine.root.path());
+    machine.resting.set(false);
+    machine
+        .while_following(async { tokio::time::sleep(SHORT).await })
+        .await;
+    assert_eq!(machine.owner.replaced.take(), [format!("{NAME} 60")]);
+    assert_eq!(machine.sides.center.read().unwrap(), []);
+}
+
+/// What one side opened stays the one of it, and so does a mark of a
+/// repository that the other side does not choose.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn only_the_closed_marks_of_the_chosen_repositories_are_taken_over() {
+    let machine = Connected::new(&[], &[]);
+    let own = Marks::new(account(machine.root.path(), 7).marks);
+    machine.owner.register("open", REPO_A, 7);
+    machine.owner.register("half-closed", ORG_A, 9);
+    let before = [
+        mark("open", REPO_A, 7),
+        closed(mark("other", ORG_B, 8)),
+        // The process ended between this mark and the close.
+        closed(mark("half-closed", ORG_A, 9)),
+    ];
+    own.write(&before).unwrap();
+    let center = Fake::new(
+        machine.root.path(),
+        &[Ok(Some(vec![REPO_A, ORG_A])), Ok(Some(vec![]))],
+    );
+    machine.look_at_center(&center).await;
+    machine.look_at_center(&center).await;
+    assert_eq!(own.read().unwrap(), before);
+    assert_eq!(machine.sides.center.read().unwrap(), []);
+    assert_eq!(machine.registrations(), ["half-closed", "open"]);
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_stop_between_the_two_writes_of_a_move_leaves_one_mark() {
+    let machine = Connected::new(&[], &[]);
+    let own = Marks::new(account(machine.root.path(), 7).marks);
+    let moved = closed(mark("example-host-repo-b", REPO_B, 7));
+    own.write(std::slice::from_ref(&moved)).unwrap();
+    machine.sides.center.write(&[moved]).unwrap();
+    let center = Fake::new(machine.root.path(), &[Ok(Some(vec![REPO_B]))]);
+    machine.look_at_center(&center).await;
+    assert_eq!(center.replaced.take(), ["example-host-repo-b 7"]);
+    assert_eq!(own.read().unwrap(), []);
+    let opened = [mark("example-host-repo-b", REPO_B, 40)];
+    assert_eq!(machine.sides.center.read().unwrap(), opened);
+}
+
+/// A look keeps its marks in memory and writes them again, so a move from
+/// its file in between would be undone.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_look_of_the_other_side_waits_for_the_end_of_the_one_that_runs() {
+    let machine = Connected::new(&[REPO_A], &[]);
+    machine.owner.is_cut.set(true);
+    let center = Fake::new(machine.root.path(), &[Ok(Some(vec![REPO_B]))]);
+    machine
+        .while_following(async {
+            tokio::time::sleep(SHORT).await;
+            assert_eq!(machine.owner.added.borrow().len(), 1);
+            let look = machine.look_at_center(&center);
+            tokio::time::timeout(SHORT, look).await.unwrap_err();
+            assert_eq!(center.read_count.get(), 0);
+            // The operation of the first one ends.
+            machine.owner.untold.take();
+            machine.look_at_center(&center).await;
+        })
+        .await;
+    assert_eq!(center.added.take(), ["example-host-repo-b"]);
+}
+
+/// Another side with a broken file does not stop this one.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_broken_file_of_the_other_side_is_told_once_and_stops_nothing() {
+    let machine = Machine::new(&[Ok(Some(vec![REPO_A]))]);
+    let center = Marks::of_center(machine.root.path());
+    files::write_private_for_owner(&center.path, b"{").unwrap();
+    let mut sync = machine.sync();
+    machine.look_of(&mut sync).await;
+    machine.look_of(&mut sync).await;
+    assert_eq!(machine.registrations(), ["example-host-repo-a"]);
+    assert_eq!(machine.warnings().len(), 1, "{:?}", machine.warnings());
+    assert_eq!(fs::read(&center.path).unwrap(), b"{");
 }

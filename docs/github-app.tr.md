@@ -59,7 +59,7 @@ App'in kendisi GitHub'da durur. Onu **Settings**, **Developer settings**, **GitH
 
 - **Sizin kayıtlarınız**: Sunucu, token ile eklediğiniz bir kaydı hiçbir zaman kaldırmaz ve değiştirmez.
 - **Bir kaydın ayarları**: App'in eklediği kayıt, `config.toml` ayarlarını diğer kayıtlar gibi kullanır. Ona `[registrations.<ad>]` bölümünde kendi değerlerini verebilirsiniz. Sunucu kaydı kaldırdığında bu değerler yerinde kalır. Repoyu yeniden seçtiğinizde kayıt aynı değerlerle geri gelir.
-- **GitHub'daki satır**: Bir repoyu seçimden çıkardığınızda App o repoya artık ulaşamaz. O reponun runner listesinde sunucunun satırı offline olarak kalır. Satırı oradan silebilir veya bırakabilirsiniz: repoyu yeniden seçtiğinizde sunucu aynı satırı devralır.
+- **GitHub'daki satır**: Bir repoyu seçimden çıkardığınızda App o repoya artık ulaşamaz. O reponun runner listesinde sunucunun satırı offline olarak kalır. Satırı oradan silebilir veya bırakabilirsiniz: repoyu burada veya bir [merkezde](multiple-servers.tr.md) yeniden seçtiğinizde sunucu aynı satırı devralır.
 - **Kendi kaldırdığınız kayıt**: Reposu seçili kaldığı sürece sunucu onu sonraki okumada yeniden ekler. Önce repoyu GitHub'da seçimden çıkarın.
 - **Repo başına bir bağlantı**: Her kayıt GitHub'a bir açık bağlantı tutar ve aynı anda bir job çalıştırır. "All repositories" seçeneğinde sunucu, hesabın her reposu için bir kayıt ekler.
 

@@ -107,7 +107,7 @@ The MCP tools take the name of a server in the argument `server`. The tool `list
 - **At the center**: Open the server under **Servers** and select **Remove the server**. A server that is off learns it when it connects the next time.
 - **On the server**: Run `openrunner leave`. When the center cannot be reached, remove the server there too.
 
-The server then ends its running jobs and closes the registrations that it opened for the center. The registrations that you added yourself stay. GitHub can show the closed ones as offline until you delete them there.
+The server then ends its running jobs and closes the registrations that it opened for the center. The registrations that you added yourself stay. GitHub can show the closed ones as offline until you delete them there. When the server gets such a repository again, from its own GitHub App or from a center, it takes the same row over.
 
 Only this closes registrations. A center that is off, a broken connection or an error of a proxy closes none.
 

@@ -59,7 +59,7 @@ The App itself stays on GitHub. Delete it there under **Settings**, **Developer 
 
 - **Your own registrations**: The server never removes or changes a registration that you added with a token.
 - **Settings of a registration**: A registration of the App takes the settings of `config.toml` like every other one. You can give it values of its own in a `[registrations.<name>]` section. These values stay when the server removes the registration, so the registration has them again when you choose the repository again.
-- **The row on GitHub**: After you take a repository out of the choice, the App can no longer reach it. The runner list of that repository keeps the row of the server as offline. Delete the row there, or leave it: when you choose the repository again, the server takes the same row over.
+- **The row on GitHub**: After you take a repository out of the choice, the App can no longer reach it. The runner list of that repository keeps the row of the server as offline. Delete the row there, or leave it: when you choose the repository again, here or at a [center](multiple-servers.md), the server takes the same row over.
 - **A registration that you remove yourself**: While its repository is still chosen, the server adds it again at the next read. Take the repository out of the choice on GitHub first.
 - **One connection per repository**: Each registration holds one open connection to GitHub and runs one job at a time. With "All repositories", the server adds a registration for every repository of the account.
 

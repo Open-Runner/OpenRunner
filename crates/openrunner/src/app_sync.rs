@@ -19,7 +19,7 @@ use openrunner_protocol::jwt;
 use openrunner_protocol::timestamp::millisecond_utc;
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
-use tokio::sync::{Notify, oneshot, watch};
+use tokio::sync::{Mutex, Notify, oneshot, watch};
 use tokio::time::Instant;
 
 use crate::auto_update::turned_on;
@@ -181,6 +181,39 @@ impl Marks {
             .map_err(|error| error.to_string())?;
         files::write_private_for_owner(&self.path, text.as_bytes())
             .map_err(|error| error.to_string())
+    }
+}
+
+/// The files of the marks of this server: those of its accounts, connected
+/// and removed, and the one of its center. Each of them is the work of one
+/// look at a time.
+pub struct Sides {
+    pub apps: Apps,
+    pub center: Marks,
+    /// Held by the look that runs. It keeps the marks of its file in memory
+    /// until its end, so no other look may change the file before.
+    turn: Mutex<()>,
+}
+
+impl Sides {
+    #[must_use]
+    pub fn new(apps: Apps, center: Marks) -> Self {
+        Self {
+            apps,
+            center,
+            turn: Mutex::new(()),
+        }
+    }
+
+    /// Every file of marks but `own`.
+    fn others(&self, own: &Marks) -> Result<Vec<Marks>, String> {
+        let accounts = self.apps.accounts().map_err(|error| error.to_string())?;
+        let removed = self.apps.removed().map_err(|error| error.to_string())?;
+        let accounts = accounts.into_iter().map(|account| account.marks);
+        let mut all: Vec<Marks> = accounts.chain(removed).map(Marks::new).collect();
+        all.push(self.center.clone());
+        all.retain(|marks| marks.path != own.path);
+        Ok(all)
     }
 }
 
@@ -560,6 +593,7 @@ pub(crate) struct AppSync<W> {
     pub chooser: Chooser,
     pub store: Registrations,
     pub marks: Marks,
+    pub sides: Rc<Sides>,
     /// The name of the machine, with which each name starts.
     pub machine: String,
     /// The setting `github_app_sync`.
@@ -665,9 +699,15 @@ impl<W: Work> AppSync<W> {
         pace: Pace,
         terminal: &Rc<RefCell<T>>,
     ) -> io::Result<Result<Found, String>> {
-        let (selection, plan) = match self.planned().await {
-            Ok(Some(planned)) => planned,
+        let sides = Rc::clone(&self.sides);
+        let _turn = sides.turn.lock().await;
+        let selection = match self.work.read().await {
+            Ok(Some(selection)) => selection,
             Ok(None) => return Ok(Ok(Found::NoApp)),
+            Err(failure) => return Ok(Err(failure)),
+        };
+        let plan = match self.planned(&selection, terminal)? {
+            Ok(plan) => plan,
             Err(failure) => return Ok(Err(failure)),
         };
         self.change(plan, pace, terminal).await?;
@@ -678,21 +718,67 @@ impl<W: Work> AppSync<W> {
         }))
     }
 
-    /// Reads the repositories, the marks and the registrations, and drops
-    /// the marks that lead to their registration no more. None while the
-    /// server has no App.
-    async fn planned(&self) -> Result<Option<(Selection, Plan)>, String> {
-        let Some(selection) = self.work.read().await? else {
-            return Ok(None);
+    /// Reads the marks and the registrations, and drops the marks that lead
+    /// to their registration no more.
+    fn planned<T: Terminal>(
+        &mut self,
+        selection: &Selection,
+        terminal: &Rc<RefCell<T>>,
+    ) -> io::Result<Result<Plan, String>> {
+        let local = match self.local() {
+            Ok(local) => local,
+            Err(failure) => return Ok(Err(failure)),
         };
-        let marks = self.marks.read()?;
-        let local = self.local()?;
-        let machine = selection.machine.as_ref().unwrap_or(&self.machine);
-        let plan = plan(machine, &selection.repositories, &local, &marks);
-        if plan.kept != marks {
-            self.marks.write(&plan.kept)?;
+        if let Err(failure) = self.take_over(&selection.repositories, &local, terminal)? {
+            return Ok(Err(failure));
         }
-        Ok(Some((selection, plan)))
+        let machine = selection.machine.as_ref().unwrap_or(&self.machine);
+        Ok(self.marks.read().and_then(|marks| {
+            let plan = plan(machine, &selection.repositories, &local, &marks);
+            if plan.kept != marks {
+                self.marks.write(&plan.kept)?;
+            }
+            Ok(plan)
+        }))
+    }
+
+    /// Moves the marks of closed registrations of `selected` here from the
+    /// other files, because this server closed them too. Those of open ones
+    /// stay, so that no side closes a registration of another one.
+    fn take_over<T: Terminal>(
+        &mut self,
+        selected: &[GitHubUrl],
+        local: &[Local],
+        terminal: &Rc<RefCell<T>>,
+    ) -> io::Result<Result<(), String>> {
+        if selected.is_empty() {
+            return Ok(Ok(()));
+        }
+        let others = match self.sides.others(&self.marks) {
+            Ok(others) => others,
+            Err(failure) => return Ok(Err(failure)),
+        };
+        let moves = |mark: &Mark| {
+            // One with a registration was closed only in part.
+            let is_closed = mark.closed && !local.iter().any(|local| local.name == mark.name);
+            let is_url = |url: &GitHubUrl| is_same(url.as_str(), &mark.url);
+            is_closed && selected.iter().any(is_url)
+        };
+        for other in others {
+            let marks = match other.read() {
+                Ok(marks) => marks,
+                Err(failure) => {
+                    let failure = one_line(&failure);
+                    let line = format!("The marks of closed registrations stay there: {failure}");
+                    self.tell_once("*", &failure, &line, terminal)?;
+                    continue;
+                }
+            };
+            if let Err(failure) = move_marks(marks, &other, &self.marks, moves) {
+                return Ok(Err(failure));
+            }
+        }
+        Ok(Ok(()))
     }
 
     /// Closes and opens the registrations of `plan`.
@@ -1035,7 +1121,7 @@ impl Turn {
 /// one operation at a time.
 pub(crate) struct AccountSyncs<W> {
     pub works: W,
-    pub apps: Apps,
+    pub sides: Rc<Sides>,
     pub store: Registrations,
     pub machine: String,
     /// The setting `github_app_sync`.
@@ -1191,10 +1277,16 @@ impl<W: Works> AccountSyncs<W> {
 
     /// Ends the removals and returns the accounts that are left.
     fn settled(&self, turns: &mut Turns, pace: Pace) -> Result<Vec<Account>, String> {
-        if self.apps.settle().map_err(|error| error.to_string())? {
+        if self
+            .sides
+            .apps
+            .settle()
+            .map_err(|error| error.to_string())?
+        {
             turns.removed.due = Instant::now();
         }
-        let accounts = self.apps.accounts().map_err(|error| error.to_string())?;
+        let accounts = self.sides.apps.accounts();
+        let accounts = accounts.map_err(|error| error.to_string())?;
         turns.keep(&accounts, pace);
         let is_one = |id: &String| accounts.iter().any(|account| account.id == *id);
         self.seen.borrow_mut().retain(|id, _| is_one(id));
@@ -1216,6 +1308,7 @@ impl<W: Works> AccountSyncs<W> {
             chooser,
             store: self.store.clone(),
             marks,
+            sides: Rc::clone(&self.sides),
             machine: self.machine.clone(),
             is_on: self.is_on.clone(),
             seen: Seen::default(),
@@ -1263,7 +1356,8 @@ impl<W: Works> AccountSyncs<W> {
     /// Moves the marks of each account out of those of the removed ones, and
     /// returns what is left of these.
     fn taken_back(&self, accounts: &[Account]) -> Result<Vec<Marks>, String> {
-        let removed = self.apps.removed().map_err(|error| error.to_string())?;
+        let removed = self.sides.apps.removed();
+        let removed = removed.map_err(|error| error.to_string())?;
         let removed: Vec<Marks> = removed.into_iter().map(Marks::new).collect();
         if removed.is_empty() {
             return Ok(removed);
@@ -1273,7 +1367,7 @@ impl<W: Works> AccountSyncs<W> {
             let Some(app) = app else { continue };
             let own = Marks::new(account.marks.clone());
             for marks in &removed {
-                take_back(&app.owner, marks, &own)?;
+                move_marks(marks.read()?, marks, &own, |mark| is_of(mark, &app.owner))?;
             }
         }
         Ok(removed)
@@ -1289,20 +1383,28 @@ fn is_of(mark: &Mark, owner: &str) -> bool {
     })
 }
 
-/// Moves the marks of the repositories of `owner` from `removed` to `own`. A
-/// stop between the two writes leaves them in both, and the next call ends it.
-fn take_back(owner: &str, removed: &Marks, own: &Marks) -> Result<(), String> {
-    let marks = removed.read()?.into_iter();
-    let (back, rest): (Vec<Mark>, Vec<Mark>) = marks.partition(|mark| is_of(mark, owner));
-    if back.is_empty() {
+/// Moves those of `marks`, which are the ones of `from`, that `moves` picks
+/// to `own`. A stop between the two writes leaves them in both, and the next
+/// call ends it.
+fn move_marks(
+    marks: Vec<Mark>,
+    from: &Marks,
+    own: &Marks,
+    moves: impl Fn(&Mark) -> bool,
+) -> Result<(), String> {
+    let (picked, rest): (Vec<Mark>, Vec<Mark>) = marks.into_iter().partition(moves);
+    if picked.is_empty() {
         return Ok(());
     }
-    let mut marks = own.read()?;
-    let is_new = |mark: &Mark| !marks.iter().any(|known| known.name == mark.name);
-    let back: Vec<Mark> = back.into_iter().filter(is_new).collect();
-    marks.extend(back);
-    own.write(&marks)?;
-    removed.write(&rest)
+    let mut kept = own.read()?;
+    for mark in picked {
+        let is_it = |known: &Mark| known.name == mark.name && is_same(&known.url, &mark.url);
+        if !kept.iter().any(is_it) {
+            kept.push(mark);
+        }
+    }
+    own.write(&kept)?;
+    from.write(&rest)
 }
 
 #[cfg(test)]

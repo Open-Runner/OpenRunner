@@ -23,6 +23,7 @@
 - Behind a proxy that sends its own `Host` header, as nginx does by default, the login page offers **Sign in with SSO**, and the MCP tool `connect_github_app` gives an address under `web_url`.
 - After a GitHub account or an organization was renamed, its registrations stay. The server closed all of them before.
 - `hashFiles` no longer holds up the other jobs, the web interface and the connections to GitHub while it reads files. It ends after 120 seconds, and a named pipe in the workspace fails the step and no longer stops the service.
+- A server that changes from its own GitHub App to a center, or back, adds its registrations for the same repositories again. It took its own rows on GitHub for those of another server before.
 
 ## [2.0.0] - 2027-01-01
 

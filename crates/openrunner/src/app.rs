@@ -27,7 +27,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::LocalSet;
 
 use crate::access::Access;
-use crate::app_sync::{AccountSyncs, AppSync, LiveWorks, Pace, Source};
+use crate::app_sync::{AccountSyncs, AppSync, LiveWorks, Pace, Sides, Source};
 use crate::auto_update::AutoUpdate;
 use crate::cache_server::{CacheServer, CacheServing};
 use crate::cli::{self, CommandLine, NotText};
@@ -945,12 +945,14 @@ fn syncs(
     let source = Distributor::new(source, apps.clone(), following.host, is_on.clone());
     let source = Rc::new(source);
     manager.center().distribute(Rc::clone(&source));
+    let marks = manager.attached().marks.clone();
+    let sides = Rc::new(Sides::new(apps, marks));
     let own = AccountSyncs {
         works: LiveWorks {
             source,
             manager: Rc::clone(manager),
         },
-        apps,
+        sides: Rc::clone(&sides),
         store: manager.registrations().clone(),
         machine: manager.machine().to_owned(),
         is_on,
@@ -958,7 +960,7 @@ fn syncs(
         asked: manager.app_asked(),
         clock,
     };
-    (own, member::sync(manager, clock))
+    (own, member::sync(manager, sides, clock))
 }
 
 /// Follows the repositories; a process without `syncs` never does.

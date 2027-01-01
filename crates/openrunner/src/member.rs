@@ -23,7 +23,8 @@ use tokio::time::Instant;
 use url::Url;
 
 use crate::app_sync::{
-    Addition, AppSync, CENTER_LIMIT, Chooser, LastRead, Marks, Seen as AppRead, Selection, Work,
+    Addition, AppSync, CENTER_LIMIT, Chooser, LastRead, Marks, Seen as AppRead, Selection, Sides,
+    Work,
 };
 use crate::center::{self, Join, Joined};
 use crate::command::Terminal;
@@ -625,13 +626,18 @@ fn given_token(answer: &Value) -> Result<Secret, String> {
 /// What keeps the registrations of this server in step with the repositories
 /// that its center gives. The setting `github_app_sync` of this server is
 /// about its own App, so only leaving the center ends this.
-pub(crate) fn sync(manager: &Rc<Manager>, clock: fn() -> SystemTime) -> AppSync<FromCenter> {
+pub(crate) fn sync(
+    manager: &Rc<Manager>,
+    sides: Rc<Sides>,
+    clock: fn() -> SystemTime,
+) -> AppSync<FromCenter> {
     let attached = manager.attached();
     AppSync {
         work: FromCenter::new(Rc::clone(manager)),
         chooser: Chooser::Center,
         store: manager.registrations().clone(),
         marks: attached.marks.clone(),
+        sides,
         machine: manager.machine().to_owned(),
         is_on: attached.always.subscribe(),
         seen: attached.read(),

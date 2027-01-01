@@ -107,7 +107,7 @@ MCP tool'ları `server` alanında bir sunucu adı alır. `list_servers` tool'u a
 - **Merkezden**: Sunucuyu **Sunucular** altında açın ve **Sunucuyu çıkar** düğmesine basın. Kapalı olan sunucu bunu bir sonraki bağlantısında öğrenir.
 - **Sunucudan**: `openrunner leave` komutunu çalıştırın. Merkeze ulaşılamıyorsa sunucuyu merkezden de çıkarın.
 
-Sunucu, çalışan işlerini bitirir ve merkez için açtığı kayıtları kapatır. Kendi eklediğiniz kayıtlar kalır. GitHub, kapanan kayıtları siz oradan silene kadar offline gösterebilir.
+Sunucu, çalışan işlerini bitirir ve merkez için açtığı kayıtları kapatır. Kendi eklediğiniz kayıtlar kalır. GitHub, kapanan kayıtları siz oradan silene kadar offline gösterebilir. Sunucu böyle bir repoyu kendi GitHub App'inden veya bir merkezden yeniden aldığında aynı satırı devralır.
 
 Kayıtlar yalnızca bu yolla kapanır. Merkezin kapalı olması, kopan bağlantı veya proxy hatası hiçbir kaydı kapatmaz.
 
