@@ -43,6 +43,7 @@
 - The settings page saves again after you changed the password or the MCP token on it. Before, it told that the config file was changed in between.
 - The web interface shows the error of a failed action until you act again or leave the page. Before, it went away after some seconds.
 - A page that is opened at an address that the server does not accept, such as `http://` in front of a reverse proxy, now names the right address. Before, it sent you to the log of the service.
+- The log no longer tells that a registration was not added when only the note about it could not be written.
 
 ## [2.0.0] - 2027-01-01
 

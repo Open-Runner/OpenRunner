@@ -1045,7 +1045,13 @@ impl<W: Work> AppSync<W> {
             closed: false,
         });
         if let Err(failure) = self.marks.write(kept) {
-            return self.not_added(name, "no_mark", &failure, terminal);
+            let app = self.chooser.app();
+            let failure = one_line(&failure);
+            let line = format!(
+                "The registration {name} for {app} was added, but the file that tells which \
+                 registrations this server opened was not written: {failure}"
+            );
+            return self.tell_once(name, "half_mark", &line, terminal);
         }
         self.told
             .retain(|told| !told.starts_with(&[name, "\n"].concat()));

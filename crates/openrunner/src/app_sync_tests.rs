@@ -367,6 +367,8 @@ struct Fake {
     /// Whether nobody tells how an operation ended.
     is_cut: Cell<bool>,
     untold: RefCell<Vec<oneshot::Sender<Outcome>>>,
+    /// A file that can be written no more once a registration was added.
+    blocked: RefCell<Option<PathBuf>>,
 }
 
 impl Fake {
@@ -387,6 +389,7 @@ impl Fake {
             closed: RefCell::default(),
             is_cut: Cell::new(false),
             untold: RefCell::default(),
+            blocked: RefCell::default(),
         }
     }
 
@@ -485,6 +488,10 @@ impl Work for &Fake {
         }
         self.register(name, url.as_str(), self.next_id.get());
         self.next_id.set(self.next_id.get() + 1);
+        if let Some(path) = &*self.blocked.borrow() {
+            fs::remove_file(path).unwrap();
+            fs::create_dir(path).unwrap();
+        }
         Ok(self.done())
     }
 
@@ -795,6 +802,20 @@ async fn a_registration_that_github_refuses_is_told_once_and_gets_no_mark() {
     let line = "The registration example-host-repo-a for the GitHub App was not added: the \
                 token\\nwas refused";
     assert_eq!(machine.warnings(), [line]);
+}
+
+/// The registration takes jobs, so the admin must find it in the log.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_mark_that_is_not_written_does_not_hide_the_new_registration() {
+    let machine = Machine::new(&[Ok(Some(vec![REPO_A]))]);
+    let path = machine.root.path().join("github-app-registrations.json");
+    machine.fake.blocked.replace(Some(path));
+    machine.look().await.unwrap();
+    assert_eq!(machine.registrations(), ["example-host-repo-a"]);
+    let warnings = machine.warnings();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    let added = "The registration example-host-repo-a for the GitHub App was added, but";
+    assert!(warnings[0].starts_with(added), "{warnings:?}");
 }
 
 /// The worker carries an operation out after the look that waits for it was
