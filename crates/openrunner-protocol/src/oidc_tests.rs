@@ -6,7 +6,7 @@ use std::collections::HashMap;
 
 use openrunner_testkit::TlsMock;
 use serde_json::json;
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{header, method, path};
 use wiremock::{Mock, ResponseTemplate};
 
 use super::*;
@@ -39,6 +39,7 @@ fn provider(issuer: &str) -> Provider {
         issuer: issuer.to_owned(),
         authorization: Url::parse("https://sso.example.com/authorize?tenant=one").unwrap(),
         token: Url::parse("https://sso.example.com/token").unwrap(),
+        userinfo: None,
         proof: Proof::Basic,
     }
 }
@@ -72,7 +73,8 @@ fn token(claims: &Value) -> String {
 
 fn read(provider: &Provider, changed: &Value, fresh: Option<u64>) -> Result<String, OidcError> {
     let claims = claims(&token(&with(changed)))?;
-    provider.email(&claims, CLIENT, &attempt(fresh), at(NOW))
+    provider.check(&claims, CLIENT, &attempt(fresh), at(NOW))?;
+    provider.email(&claims.person)
 }
 
 #[test]
@@ -179,6 +181,28 @@ fn only_an_organization_at_microsoft_may_leave_out_whether_the_address_is_verifi
             matches!(refused, Err(OidcError::Unverified)),
             "{issuer}: {refused:?}"
         );
+    }
+}
+
+/// Google stands for an address of its own and for one of an organization whose
+/// name it gives (Google Identity, "Verify the Google ID token").
+#[test]
+fn a_private_account_at_google_with_the_address_of_a_company_is_refused() {
+    const GOOGLE: &str = "https://accounts.google.com";
+    let read_as = |changed: Value| {
+        let mut changed = changed;
+        changed["iss"] = json!(GOOGLE);
+        read(&provider(GOOGLE), &changed, None)
+    };
+    let private = read_as(json!({ "email": "person@example.com" }));
+    assert!(matches!(private, Err(OidcError::Unverified)), "{private:?}");
+    let looks_alike = read_as(json!({ "email": "person@gmail.com.example.com" }));
+    assert!(looks_alike.is_err(), "{looks_alike:?}");
+    for right in [
+        json!({ "email": "person@example.com", "hd": "example.com" }),
+        json!({ "email": "Person@Gmail.com" }),
+    ] {
+        assert!(read_as(right.clone()).is_ok(), "{right}");
     }
 }
 
@@ -463,4 +487,55 @@ async fn a_refused_code_and_an_answer_without_a_token_name_nobody() {
         assert_eq!(matches!(error, OidcError::Token(_)), is_token, "{error:?}");
         assert!(is_token || matches!(error, OidcError::Http(_)), "{error:?}");
     }
+}
+
+/// The address of a person for an ID token with the changes of `changed`, at a
+/// provider that tells `more` at its userinfo endpoint.
+async fn with_userinfo(changed: &Value, more: ResponseTemplate) -> Result<String, OidcError> {
+    let tls = TlsMock::start().await;
+    let body = told(&tls, &json!({ "userinfo_endpoint": tls.url("/userinfo") }));
+    let found = discovered(&tls, ResponseTemplate::new(200).set_body_json(body)).await?;
+    let mut claims = with(changed);
+    claims["iss"] = json!(tls.url("/realm"));
+    claims["sub"] = json!("account-1");
+    let answer = json!({ "access_token": "access-for-tests", "id_token": token(&claims) });
+    let answer = ResponseTemplate::new(200).set_body_json(answer);
+    mount(&tls, "POST", "/token", answer).await;
+    let asked = Mock::given(method("GET")).and(path("/userinfo"));
+    let asked = asked.and(header("authorization", "Bearer access-for-tests"));
+    asked.respond_with(more).mount(tls.server()).await;
+    let (client, attempt) = (client(&tls), attempt(None));
+    found
+        .exchange(&client, &registered(None), &attempt, CODE, at(NOW))
+        .await
+}
+
+/// `OpenID` Connect Core 1.0, 5.3.2 and 5.4.
+#[tokio::test(flavor = "current_thread")]
+async fn an_address_that_the_id_token_leaves_out_comes_from_the_userinfo() {
+    let told = |more: Value| ResponseTemplate::new(200).set_body_json(more);
+    let right = json!({ "sub": "account-1", "email": "Other@Example.com", "email_verified": true });
+    let missing = json!({ "email": null, "email_verified": null });
+    for changed in [missing.clone(), json!({ "email_verified": null })] {
+        let email = with_userinfo(&changed, told(right.clone())).await;
+        assert_eq!(email.unwrap(), "other@example.com", "{changed}");
+    }
+    // A complete ID token needs no second answer.
+    let email = with_userinfo(&json!({}), ResponseTemplate::new(500)).await;
+    assert_eq!(email.unwrap(), "person@example.com");
+
+    for (key, value) in [
+        ("sub", json!("account-2")),
+        ("sub", Value::Null),
+        ("email", Value::Null),
+        ("email_verified", json!(false)),
+        ("email_verified", Value::Null),
+    ] {
+        let mut wrong = right.clone();
+        wrong[key] = value;
+        let refused = with_userinfo(&missing, told(wrong.clone())).await;
+        assert!(refused.is_err(), "{wrong}: {refused:?}");
+    }
+    let refused = with_userinfo(&missing, ResponseTemplate::new(401)).await;
+    assert!(matches!(refused, Err(OidcError::Http(_))), "{refused:?}");
 }

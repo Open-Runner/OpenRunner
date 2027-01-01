@@ -31,7 +31,8 @@ const ADDRESS_LIMIT: usize = 254;
 const ANSWER_LIMIT: usize = 256 * 1024;
 
 /// How long a provider may take for one answer, since a person waits for it.
-const ANSWER_TIME: Duration = Duration::from_secs(10);
+/// The end of a login can need three.
+const ANSWER_TIME: Duration = Duration::from_secs(8);
 
 const DISCOVERY: &str = ".well-known/openid-configuration";
 
@@ -83,6 +84,8 @@ pub struct Provider {
     pub issuer: String,
     authorization: Url,
     token: Url,
+    /// Where the provider tells more about a person.
+    userinfo: Option<Url>,
     proof: Proof,
 }
 
@@ -111,12 +114,14 @@ struct Configuration {
     issuer: String,
     authorization_endpoint: String,
     token_endpoint: String,
+    userinfo_endpoint: Option<String>,
     token_endpoint_auth_methods_supported: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
 struct TokenAnswer {
     id_token: Option<String>,
+    access_token: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -128,8 +133,19 @@ struct Claims {
     iat: f64,
     nonce: Option<String>,
     auth_time: Option<f64>,
+    #[serde(flatten)]
+    person: Person,
+}
+
+/// What the ID token or the userinfo endpoint tells about a person.
+#[derive(Deserialize)]
+struct Person {
+    /// The name of the account at the provider.
+    sub: Option<String>,
     email: Option<String>,
     email_verified: Option<Value>,
+    /// The organization at Google that owns the account.
+    hd: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -177,6 +193,11 @@ pub async fn discover(client: &Client, issuer: &str) -> Result<Provider, OidcErr
     Ok(Provider {
         authorization: endpoint(&told.authorization_endpoint)?,
         token: endpoint(&told.token_endpoint)?,
+        userinfo: told
+            .userinfo_endpoint
+            .as_deref()
+            .map(endpoint)
+            .transpose()?,
         proof: proof(told.token_endpoint_auth_methods_supported.as_deref())?,
         issuer: told.issuer,
     })
@@ -292,22 +313,47 @@ impl Provider {
         let told: TokenAnswer = serde_json::from_slice(&answer(request.body(form(&fields))).await?)
             .map_err(|_| OidcError::Token("the answer is not the expected JSON"))?;
         let token = told.id_token.ok_or(OidcError::Token("there is none"))?;
-        self.email(&claims(&token)?, client.id, attempt, now)
+        let claims = claims(&token)?;
+        self.check(&claims, client.id, attempt, now)?;
+        let person = self.known(http, claims.person, told.access_token).await?;
+        self.email(&person)
     }
 
-    fn email(
+    /// `person` of an ID token, or what the userinfo endpoint tells when the
+    /// token leaves something out.
+    async fn known(
         &self,
-        claims: &Claims,
-        client: &str,
-        attempt: &Attempt,
-        now: SystemTime,
-    ) -> Result<String, OidcError> {
-        self.check(claims, client, attempt, now)?;
-        let email = claims.email.as_deref().map_or_default(str::trim);
+        http: &Client,
+        person: Person,
+        access: Option<String>,
+    ) -> Result<Person, OidcError> {
+        let (Some(userinfo), Some(access)) = (&self.userinfo, access) else {
+            return Ok(person);
+        };
+        if self.is_complete(&person) {
+            return Ok(person);
+        }
+        let more = told_about(http, userinfo, &access).await?;
+        // The answer may be about somebody else (5.3.2).
+        if more.sub.is_none() || more.sub != person.sub {
+            return Err(OidcError::Token("the userinfo is about another person"));
+        }
+        Ok(more)
+    }
+
+    /// Whether the ID token tells all about the address. A provider may leave
+    /// that to its userinfo endpoint (`OpenID` Connect Core 1.0, 5.4).
+    fn is_complete(&self, person: &Person) -> bool {
+        person.email.is_some() && (person.email_verified.is_some() || self.vouches(None))
+    }
+
+    fn email(&self, person: &Person) -> Result<String, OidcError> {
+        let email = person.email.as_deref().map_or_default(str::trim);
         if !is_address(email) {
             return Err(OidcError::NoEmail);
         }
-        if !self.vouches(claims.email_verified.as_ref()) {
+        let is_owned = !self.is_at(&[GOOGLE]) || is_of_google(email, person.hd.as_deref());
+        if !is_owned || !self.vouches(person.email_verified.as_ref()) {
             return Err(OidcError::Unverified);
         }
         Ok(email.to_lowercase())
@@ -358,6 +404,24 @@ impl Provider {
         let host = issuer.as_ref().and_then(Url::host_str);
         host.is_some_and(|host| hosts.contains(&host))
     }
+}
+
+/// Whether Google itself stands for the address. Everybody can make a private
+/// account there with the address of a company, and keeps it after leaving the
+/// company; only an account of the company names it in `hd`.
+fn is_of_google(email: &str, organization: Option<&str>) -> bool {
+    organization.is_some() || email.to_lowercase().ends_with("@gmail.com")
+}
+
+/// What the provider tells at `userinfo` about the person of `access`.
+async fn told_about(http: &Client, userinfo: &Url, access: &str) -> Result<Person, OidcError> {
+    let mut bearer = HeaderValue::from_str(&format!("Bearer {access}"))
+        .map_err(|_| OidcError::Token("the access token cannot be sent"))?;
+    bearer.set_sensitive(true);
+    let request = http.get(userinfo.clone()).header(AUTHORIZATION, bearer);
+    let request = request.header(ACCEPT, JSON).timeout(ANSWER_TIME);
+    serde_json::from_slice(&answer(request).await?)
+        .map_err(|_| OidcError::Token("the userinfo is not the expected JSON"))
 }
 
 /// Whether `text` can be an address. It gets into the service log, so it has
