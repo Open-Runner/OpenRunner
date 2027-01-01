@@ -5,8 +5,11 @@ use std::fs;
 use std::process::Command as Program;
 
 use openrunner_protocol::gitea_access::Access;
+use openrunner_testkit::TlsMock;
 use openrunner_worker::archive::extract_tar_gz;
 use tempfile::TempDir;
+use wiremock::matchers::any;
+use wiremock::{Mock, ResponseTemplate};
 
 use super::*;
 use crate::gitea_registration::GiteaRegistration;
@@ -147,7 +150,7 @@ fn the_token_is_in_the_environment_for_its_server_only() {
     let value = |name: &str| EnvNames::HOST.get(&env, name);
     assert_eq!(value("KEPT").as_deref(), Some("x"));
     assert_eq!(value("GIT_CONFIG_PARAMETERS"), None);
-    assert_eq!(value("GIT_CONFIG_COUNT").as_deref(), Some("3"));
+    assert_eq!(value("GIT_CONFIG_COUNT").as_deref(), Some("4"));
     let key = "http.https://git.example.com:3000/.extraHeader";
     assert_eq!(value("GIT_CONFIG_KEY_2").as_deref(), Some(key));
     // "token:t0k" in Base64.
@@ -156,6 +159,34 @@ fn the_token_is_in_the_environment_for_its_server_only() {
 
     let env = environment(&old, remote(None));
     assert!(env.iter().all(|(_, value)| !value.contains("Basic")));
+}
+
+/// Git asks the server of a redirect again, this time with the header.
+#[tokio::test(flavor = "current_thread")]
+async fn a_redirect_leads_the_token_to_no_other_server() {
+    let fixture = fixture();
+    let (own, other) = (TlsMock::start().await, TlsMock::start().await);
+    let place = other.url("/a/b/info/refs?service=git-upload-pack");
+    let moved = ResponseTemplate::new(302).insert_header("location", place);
+    Mock::given(any())
+        .respond_with(moved)
+        .mount(own.server())
+        .await;
+    let mut settings = fixture.settings.clone();
+    let unchecked = ("GIT_SSL_NO_VERIFY".to_owned(), "1".to_owned());
+    settings.env.push(unchecked);
+    let server = Url::parse(&own.url("")).unwrap();
+    let token = Secret::new("t0k".to_owned());
+    let remote = Remote {
+        server: &server,
+        name: "a/b",
+        token: Some(&token),
+    };
+    let (repository, archive) = (fixture.root.path().join("r"), fixture.root.path().join("a"));
+    let exported = export(&settings, remote, "v1", &repository, &archive).await;
+    assert!(matches!(exported, Err(GitError::Failed(_))), "{exported:?}");
+    assert_eq!(own.server().received_requests().await.unwrap().len(), 1);
+    assert_eq!(other.server().received_requests().await.unwrap().len(), 0);
 }
 
 /// Git itself tells which file it takes for an address.

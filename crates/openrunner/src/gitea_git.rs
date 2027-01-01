@@ -201,6 +201,8 @@ fn environment(settings: &JobSettings, remote: Remote<'_>) -> Vec<(String, Strin
         let origin = remote.server.origin().ascii_serialization();
         let header = format!("Authorization: Basic {}", credentials(token));
         config.push((format!("http.{origin}/.extraHeader"), header));
+        // Git sends the header also to the server of a redirect.
+        config.push(("http.followRedirects".to_owned(), "false".to_owned()));
     }
     if let Some(own) = &settings.own_server {
         config.extend(own.git_settings(&settings.externals));

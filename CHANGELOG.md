@@ -65,6 +65,7 @@
 - An action can be as large as `cache_max_size`, and at least 512 MiB. Before, 512 MiB was the limit for every action, and the error did not name the setting.
 - macOS gives the service 90 seconds to end its jobs at a stop. Before, the system killed it after 5 seconds. Run the install script or the Homebrew upgrade once to get the new setting.
 - The macOS install script writes a path with `&`, `<` or a quote correctly with every version of bash.
+- Git follows no redirect while it has the token of a Gitea or Forgejo job, so the token goes to no other server.
 
 ## [2.0.0] - 2027-01-01
 
