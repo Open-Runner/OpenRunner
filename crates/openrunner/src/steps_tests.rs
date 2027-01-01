@@ -733,10 +733,15 @@ if [ "$1" = "build" ] || [ "$1" = "rmi" ] || { [ "$1" = "run" ] && [ "$2" = "--n
   printf '%s\n' "$*" >> "$dir/docker_action_calls"
   printf '%s|HOME=%s|WS=%s|IN=%s|EXTRA=%s\n' "$1" "${HOME:-}" "${GITHUB_WORKSPACE:-}" "${INPUT_WHO:-}" "${CUSTOM_VAR:-}" >> "$dir/docker_action_env"
   if [ -f "$dir/docker_action.sh" ]; then . "$dir/docker_action.sh"; fi
+  if [ "$1" = "build" ] && [ -f "$dir/image_fails" ]; then exit 1; fi
   exit 0
 fi
 if [ "$1" = "pull" ] && [ "$2" != "ubuntu:24.04" ]; then
   printf '%s\n' "$*" >> "$dir/docker_action_calls"
+  if [ -f "$dir/image_fails" ]; then
+    read fails < "$dir/image_fails"
+    if [ "$fails" -gt 0 ]; then printf '%s\n' $((fails - 1)) > "$dir/image_fails"; exit 1; fi
+  fi
   exit 0
 fi
 read n < "$dir/count"

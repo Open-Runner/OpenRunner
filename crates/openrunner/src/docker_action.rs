@@ -1,9 +1,12 @@
 //! Executes `using: docker` and `docker://` container action stages via the Docker CLI.
 
 use std::fs;
+use std::ops::Range;
 use std::path::Path;
+use std::time::Duration;
 
 use openrunner_protocol::job_message::{Step, StepReference};
+use openrunner_protocol::retry::random_millis;
 use openrunner_template::{DockerRuns, Functions, Templates};
 use openrunner_worker::container::JobContainer;
 use openrunner_worker::containers::{
@@ -20,6 +23,10 @@ use crate::script::{
     DockerProcessSpec, Host as ScriptHost, Job as ScriptJob, Outcome, Sink as ScriptSink, error,
     github_text, run_docker_output_process, set,
 };
+
+/// How often the image of an action is pulled or built, and the wait between.
+const IMAGE_TRIES: u32 = 3;
+const BACKOFF_MS: Range<u64> = 1_000..10_000;
 
 /// Executes a `Pre`, `Main`, or `Post` stage of a Docker container action.
 #[expect(clippy::too_many_arguments, reason = "docker container action runner")]
@@ -157,11 +164,38 @@ async fn pull_image(
     log: &mut dyn ScriptSink,
 ) -> Result<(), Outcome> {
     let args = format!("pull {image}");
-    match run_docker_cli(host, &args, cancel, log).await? {
-        0 => Ok(()),
-        code => Err(Outcome::Error(format!(
-            "Docker pull failed with exit code {code}"
-        ))),
+    run_with_tries(host, ("pull", &args), IMAGE_TRIES, cancel, log).await
+}
+
+/// Runs `docker` with the arguments of `command` up to `tries` times, since
+/// a registry can fail for a moment. The name of the command comes first.
+async fn run_with_tries(
+    host: &ActionHost<'_>,
+    (name, arguments): (&str, &str),
+    tries: u32,
+    cancel: &mut Cancel<'_>,
+    log: &mut dyn ScriptSink,
+) -> Result<(), Outcome> {
+    let mut left = tries;
+    loop {
+        let code = run_docker_cli(host, arguments, cancel, log).await?;
+        if code == 0 {
+            return Ok(());
+        }
+        let failure = format!("Docker {name} failed with exit code {code}");
+        left = left.saturating_sub(1);
+        if left == 0 {
+            return Err(Outcome::Error(failure));
+        }
+        let wait = Duration::from_millis(random_millis(BACKOFF_MS));
+        log.warning(&format!(
+            "{failure}, back off {} seconds before retry.",
+            wait.as_secs_f64()
+        ));
+        tokio::select! {
+            () = cancel.wait() => return Err(Outcome::Canceled),
+            () = tokio::time::sleep((host.pause)(wait)) => {}
+        }
     }
 }
 
@@ -185,14 +219,11 @@ async fn build_dockerfile_image(
         "Dockerfile for action: '{}'.",
         dockerfile.display()
     ));
-    let ended = run_docker_cli(host, &build_args, cancel, log).await;
+    // The build of an action in the workspace is work of the job itself.
+    let tries = if loaded.is_local { 1 } else { IMAGE_TRIES };
+    let built = run_with_tries(host, ("build", &build_args), tries, cancel, log).await;
     log.output("##[endgroup]");
-    match ended? {
-        0 => Ok(tag),
-        code => Err(Outcome::Error(format!(
-            "Docker build failed with exit code {code}"
-        ))),
-    }
+    built.map(|()| tag)
 }
 
 async fn run_docker_cli(

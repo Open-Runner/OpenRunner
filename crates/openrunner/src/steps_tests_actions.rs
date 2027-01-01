@@ -406,6 +406,61 @@ async fn docker_container_action_pulls_builds_runs_post_and_cleans_built_image()
     );
 }
 
+/// A registry that fails for a moment does not fail the job.
+#[tokio::test(flavor = "current_thread")]
+async fn the_image_of_an_action_is_pulled_up_to_three_times() {
+    for (fails, pulls, conclusion) in [("2\n", 3, SUCCESS), ("3\n", 3, FAILURE)] {
+        let tls = TlsMock::start().await;
+        let mut body = job_body(&tls);
+        let id = "00000000-0000-0000-0000-000000000021";
+        body["steps"] = json!([docker_registry_step(id, "Reg Step", "alpine:3.20")]);
+        serving(&tls, &body).await;
+        blobs(&tls, 201).await;
+        let root = TempDir::new().unwrap();
+        let (settings, fake_dir) = on_workflow_fake(&root, &[]);
+        fs::write(fake_dir.join("image_fails"), fails).unwrap();
+        run_job(&tls, hosting(settings)).await;
+        let finished = records(&tls).await;
+        let ended = finished.iter().find(|(name, _)| name == "Reg Step");
+        assert_eq!(ended.unwrap().1, json!(conclusion), "{fails}");
+        let calls = logged(&fake_dir, "docker_action_calls");
+        let pulled = calls.iter().filter(|call| *call == "pull alpine:3.20");
+        assert_eq!(pulled.count(), pulls, "{calls:?}");
+        let log = job_log(&tls).await;
+        let waits = log.iter().filter(|line| {
+            line.starts_with("##[warning]Docker pull failed with exit code 1, back off ")
+        });
+        assert_eq!(waits.count(), 2, "{log:#?}");
+    }
+}
+
+/// The official runner builds only the images of downloaded actions again.
+#[tokio::test(flavor = "current_thread")]
+async fn the_image_of_an_action_in_the_workspace_is_not_built_again() {
+    let tls = TlsMock::start().await;
+    let mut body = job_body(&tls);
+    let id = "00000000-0000-0000-0000-000000000022";
+    let registry = docker_registry_step(&id.replace("22", "21"), "Reg Step", "alpine:3.20");
+    body["steps"] = json!([registry, local_repo_step(id, "Dock Step", "./local-docker")]);
+    serving(&tls, &body).await;
+    blobs(&tls, 201).await;
+    let root = TempDir::new().unwrap();
+    let action = prepare_local_dockerfile_action(root.path(), "Dockerfile", false);
+    let (settings, fake_dir) = on_workflow_fake(&root, &[]);
+    made_by(&fake_dir, "docker_action.sh", action.parent().unwrap());
+    fs::write(fake_dir.join("image_fails"), "0\n").unwrap();
+    run_job(&tls, hosting(settings)).await;
+    let calls = logged(&fake_dir, "docker_action_calls");
+    let builds = calls.iter().filter(|call| call.starts_with("build -t "));
+    // The main stage and the post stage each need the image.
+    assert_eq!(builds.count(), 2, "{calls:?}");
+    let log = job_log(&tls).await;
+    assert!(
+        !log.iter().any(|line| line.contains("back off")),
+        "{log:#?}"
+    );
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn docker_container_action_refuses_escaping_dockerfile_path() {
     let tls = TlsMock::start().await;
