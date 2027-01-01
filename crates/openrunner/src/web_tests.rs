@@ -31,6 +31,8 @@ use crate::token::tests::TOKEN as MCP_TOKEN;
 use crate::updates::Updates;
 use crate::updates::tests::{NEW, find, updates};
 
+#[path = "web_tests_access.rs"]
+mod access;
 #[path = "web_tests_mcp.rs"]
 mod mcp;
 #[path = "web_tests_member.rs"]
@@ -73,6 +75,7 @@ struct Server {
     /// Whether a restart of the process was requested.
     requested: watch::Receiver<bool>,
     terminal: Rc<RefCell<Console>>,
+    access: Rc<Access>,
     updates: Rc<Updates>,
     /// The operation that nobody carries out.
     current: Current,
@@ -117,7 +120,9 @@ impl Server {
         let manager = Rc::new(manager);
         // The way to GitHub is looked at, not taken.
         let client = Client::builder().no_proxy().redirect(Policy::none());
+        let access = Rc::new(Access::new(config));
         let server = Self {
+            access: Rc::clone(&access),
             address: listener.local_addr().unwrap(),
             client: client.build().unwrap(),
             current: worker.current(),
@@ -130,7 +135,6 @@ impl Server {
             updates,
             root,
         };
-        let access = Rc::new(Access::new(config));
         let (_stop, shutdown) = watch::channel(false);
         let local = LocalSet::new();
         let done = local

@@ -536,6 +536,25 @@ impl Manager {
         self.settings()
     }
 
+    /// Sets the values of the login of the web interface and of MCP, which
+    /// [`Self::change_settings`] refuses. Only the web interface calls it,
+    /// after the user confirmed the change.
+    ///
+    /// # Errors
+    ///
+    /// Fails as [`Self::change_settings`] does.
+    pub(crate) async fn set_access(
+        &self,
+        values: &[(&'static str, Option<String>)],
+    ) -> Result<(), SettingsError> {
+        self.settings.set_hidden(values).await
+    }
+
+    /// Whether an environment variable sets the setting `key`.
+    pub(crate) fn is_locked(&self, key: &str) -> bool {
+        self.settings.is_locked(key)
+    }
+
     #[must_use]
     pub fn status(&self) -> Status {
         let running = self.history.running();

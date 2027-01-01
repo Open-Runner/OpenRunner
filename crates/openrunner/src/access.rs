@@ -1,10 +1,11 @@
-//! Who may use the process from outside: the one admin of the config file
-//! with each session a login opened, and an MCP client with the token of the
-//! config file. Neither opens what the other does. A session is only in
+//! Who may use the process from outside: the one admin of the config file and
+//! the people of a login provider, with each session a login opened, and an
+//! MCP client with the token of the config file. A session opens no MCP, and
+//! the token opens no session. A session is only in
 //! memory, because a job that runs on the host can read the files of the
 //! process.
 
-use std::cell::RefCell;
+use std::cell::{OnceCell, RefCell};
 use std::sync::Arc;
 use std::time::Duration;
 
@@ -14,13 +15,24 @@ use tokio::time::Instant;
 
 use crate::config::Config;
 use crate::password::{PasswordError, PasswordHash};
+use crate::sso::{Person, Sso};
 use crate::token::{self, TokenHash, id};
 
 /// A session ends this long after its last use.
 pub const SESSION_LIFE: Duration = Duration::from_hours(7 * 24);
 
-/// One more session ends the one that was not used for the longest time.
+/// A session of a person of a login provider ends this long after the login,
+/// so that somebody who left the organization must ask the provider again.
+pub const PERSON_LIFE: Duration = Duration::from_hours(12);
+
+/// A new login at the provider confirms one change within this time.
+pub const CONFIRMED_LIFE: Duration = Duration::from_mins(5);
+
+/// One more session of the admin ends the one that was not used for the
+/// longest time. The people of a provider count apart, so that they end no
+/// session of the admin.
 const MAX_OPEN: usize = 16;
+const MAX_PEOPLE: usize = 500;
 
 /// The answer to a wrong login waits this long.
 const REFUSAL_WAIT: Duration = Duration::from_secs(1);
@@ -32,10 +44,62 @@ pub struct Credentials {
     pub password: PasswordHash,
 }
 
+/// Who opened a session.
+enum Opener {
+    Admin,
+    Person {
+        person: Person,
+        since: Instant,
+        /// When the person signed in again to confirm a change.
+        confirmed: Option<Instant>,
+    },
+}
+
 struct Session {
     /// The digest of its token; the token itself is not kept.
     id: Vec<u8>,
     used: Instant,
+    opener: Opener,
+}
+
+impl Session {
+    const fn is_of_admin(&self) -> bool {
+        matches!(self.opener, Opener::Admin)
+    }
+
+    /// How long it stays open without another use.
+    fn left(&self) -> Duration {
+        match &self.opener {
+            Opener::Admin => SESSION_LIFE.saturating_sub(self.used.elapsed()),
+            Opener::Person { since, .. } => PERSON_LIFE.saturating_sub(since.elapsed()),
+        }
+    }
+
+    fn is_confirmed(&self) -> bool {
+        match &self.opener {
+            Opener::Admin => false,
+            Opener::Person { confirmed, .. } => {
+                confirmed.is_some_and(|at| at.elapsed() < CONFIRMED_LIFE)
+            }
+        }
+    }
+}
+
+/// That a user confirmed one change, and for a person when.
+#[derive(Debug)]
+pub struct Word(Option<Instant>);
+
+/// Who uses an open session.
+#[derive(Clone, Debug, PartialEq, Eq)]
+pub struct User {
+    /// The name of the admin, or the address of a person.
+    pub name: String,
+    /// Whether a login provider named the user.
+    pub is_person: bool,
+    /// Whether a new login at the provider confirms the next change.
+    pub is_confirmed: bool,
+    /// How long the session stays open.
+    pub left: Duration,
 }
 
 /// The access settings in use and each open session.
@@ -44,6 +108,7 @@ pub struct Access {
     credentials: RefCell<Option<Credentials>>,
     mcp_token: RefCell<Option<TokenHash>>,
     open: RefCell<Vec<Session>>,
+    sso: OnceCell<Sso>,
     /// Lets one password be checked at a time, so that logins take one
     /// processor at most.
     checking: Arc<Mutex<()>>,
@@ -57,18 +122,33 @@ impl Access {
             credentials: RefCell::new(config.credentials()),
             mcp_token: RefCell::new(config.mcp_token_hash.clone()),
             open: RefCell::default(),
+            sso: OnceCell::new(),
             checking: Arc::default(),
         }
     }
 
-    /// Puts the settings of `config` in use. Another login ends every
-    /// session.
+    /// Lets the people of a login provider in with `sso`. Only the first call
+    /// counts.
+    pub fn use_sso(&self, sso: Sso) {
+        self.sso.set(sso).ok();
+    }
+
+    /// The login provider; none in a process that has no web interface.
+    #[must_use]
+    pub fn sso(&self) -> Option<&Sso> {
+        self.sso.get()
+    }
+
+    /// Puts the settings of `config` in use. Another login of the admin ends
+    /// every session of the admin.
     pub fn update(&self, config: &Config) {
         self.url.replace(config.web_url.clone());
         self.mcp_token.replace(config.mcp_token_hash.clone());
         let credentials = config.credentials();
         if *self.credentials.borrow() != credentials {
-            self.open.borrow_mut().clear();
+            self.open
+                .borrow_mut()
+                .retain(|session| !session.is_of_admin());
             self.credentials.replace(credentials);
         }
     }
@@ -77,6 +157,13 @@ impl Access {
     #[must_use]
     pub fn has_login(&self) -> bool {
         self.credentials.borrow().is_some()
+    }
+
+    /// The name of the admin.
+    #[must_use]
+    pub fn admin(&self) -> Option<String> {
+        let credentials = self.credentials.borrow();
+        credentials.as_ref().map(|known| known.user.clone())
     }
 
     /// Whether there is a token for MCP, which is off without one.
@@ -119,7 +206,84 @@ impl Access {
             tokio::time::sleep(REFUSAL_WAIT).await;
             return Ok(None);
         }
-        self.open_session().map(Some)
+        self.open_session(Opener::Admin).map(Some)
+    }
+
+    /// The token of a new session of `person`, whom the login provider named.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the system gives no random bytes.
+    pub fn sign_in(&self, person: Person) -> Result<String, PasswordError> {
+        self.open_session(Opener::Person {
+            person,
+            since: Instant::now(),
+            confirmed: None,
+        })
+    }
+
+    /// Takes a new login of `person` as the word of the one who uses the
+    /// session with the digest `id`, and tells whether it is the same person.
+    #[must_use]
+    pub fn confirm(&self, id: &[u8], person: &Person) -> bool {
+        let mut open = self.open.borrow_mut();
+        self.end_unused(&mut open);
+        let opener = open.iter_mut().find(|session| session.id == id);
+        match opener.map(|session| &mut session.opener) {
+            Some(Opener::Person {
+                person: known,
+                confirmed,
+                ..
+            }) if known == person => {
+                *confirmed = Some(Instant::now());
+                true
+            }
+            _ => false,
+        }
+    }
+
+    /// The word of the user of the session of `token` for one change: the
+    /// `password` of the admin, or the new login of a person, which this uses
+    /// up. None when the user does not confirm the change.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the password cannot be checked.
+    pub async fn vouches(
+        &self,
+        token: &str,
+        password: Option<String>,
+    ) -> Result<Option<Word>, PasswordError> {
+        match self.user(token) {
+            Some(user) if user.is_person => {
+                let at = self.set_confirmed(token, None);
+                Ok(at.filter(|_| user.is_confirmed).map(|at| Word(Some(at))))
+            }
+            Some(_) => {
+                let is_right = self.confirms(password.unwrap_or_default()).await?;
+                Ok(is_right.then_some(Word(None)))
+            }
+            None => Ok(None),
+        }
+    }
+
+    /// Gives back the `word` for a change that did not happen, so that the
+    /// user of `token` can correct it. It is good no longer than before.
+    pub fn give_back(&self, token: &str, Word(at): Word) {
+        if at.is_some() {
+            self.set_confirmed(token, at);
+        }
+    }
+
+    /// Replaces when the person of the session of `token` confirmed a change.
+    fn set_confirmed(&self, token: &str, at: Option<Instant>) -> Option<Instant> {
+        let id = id(token);
+        let mut open = self.open.borrow_mut();
+        let session = open.iter_mut().find(|session| session.id == id)?;
+        match &mut session.opener {
+            Opener::Person { confirmed, .. } => std::mem::replace(confirmed, at),
+            Opener::Admin => None,
+        }
     }
 
     /// Whether `password` is the one of the admin. A wrong one waits as a
@@ -160,31 +324,64 @@ impl Access {
         Ok(password_matches && user_matches)
     }
 
-    fn open_session(&self) -> Result<String, PasswordError> {
+    fn open_session(&self, opener: Opener) -> Result<String, PasswordError> {
         let token = token::random()?;
-        let mut open = self.open.borrow_mut();
-        end_unused(&mut open);
-        if open.len() >= MAX_OPEN {
-            open.sort_by_key(|session| session.used);
-            open.remove(0);
-        }
-        open.push(Session {
+        let session = Session {
             id: id(&token),
             used: Instant::now(),
-        });
+            opener,
+        };
+        let mut open = self.open.borrow_mut();
+        self.end_unused(&mut open);
+        let is_same = |other: &Session| other.is_of_admin() == session.is_of_admin();
+        let limit = if session.is_of_admin() {
+            MAX_OPEN
+        } else {
+            MAX_PEOPLE
+        };
+        if open.iter().filter(|other| is_same(other)).count() >= limit {
+            open.sort_by_key(|session| session.used);
+            if let Some(oldest) = open.iter().position(is_same) {
+                open.remove(oldest);
+            }
+        }
+        open.push(session);
         Ok(token)
     }
 
-    /// The user of the open session of `token`, which this use keeps open.
+    /// The user of the open session of `token`. This use keeps a session of
+    /// the admin open, and none of a person.
     #[must_use]
-    pub fn user(&self, token: &str) -> Option<String> {
+    pub fn user(&self, token: &str) -> Option<User> {
         let mut open = self.open.borrow_mut();
-        end_unused(&mut open);
+        self.end_unused(&mut open);
         let id = id(token);
         let session = open.iter_mut().find(|session| session.id == id)?;
         session.used = Instant::now();
-        let credentials = self.credentials.borrow();
-        credentials.as_ref().map(|known| known.user.clone())
+        let name = match &session.opener {
+            Opener::Admin => self.credentials.borrow().as_ref()?.user.clone(),
+            Opener::Person { person, .. } => person.email.clone(),
+        };
+        Some(User {
+            name,
+            is_person: !session.is_of_admin(),
+            is_confirmed: session.is_confirmed(),
+            left: session.left(),
+        })
+    }
+
+    /// Ends each session whose time is over, and the one of a person whom the
+    /// settings let in no more.
+    fn end_unused(&self, open: &mut Vec<Session>) {
+        open.retain(|session| {
+            let may_stay = match &session.opener {
+                Opener::Admin => true,
+                Opener::Person { person, .. } => {
+                    self.sso.get().is_some_and(|sso| sso.allows(person))
+                }
+            };
+            may_stay && !session.left().is_zero()
+        });
     }
 
     /// Ends the session of `token`.
@@ -192,10 +389,6 @@ impl Access {
         let id = id(token);
         self.open.borrow_mut().retain(|session| session.id != id);
     }
-}
-
-fn end_unused(open: &mut Vec<Session>) {
-    open.retain(|session| session.used.elapsed() < SESSION_LIFE);
 }
 
 #[cfg(test)]

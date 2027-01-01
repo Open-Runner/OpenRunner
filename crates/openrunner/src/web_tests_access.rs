@@ -1,0 +1,354 @@
+//! The login of the web interface as the page and a stranger reach it.
+
+use super::*;
+use crate::sso::tests::{Idp, PERSON, SECRET};
+
+const ACCESS: &str = "/api/access";
+const SET_PASSWORD: &str = "/api/access/password";
+const SET_MCP: &str = "/api/access/mcp-token";
+const REMOVE_MCP: &str = "/api/access/mcp-token/remove";
+const SET_SSO: &str = "/api/access/sso";
+const REMOVE_SSO: &str = "/api/access/sso/remove";
+const CONFIRM: &str = "/api/access/confirm";
+const START: &str = "/api/sso/start";
+const STATE: &str = "/api/sso";
+const HOST: &str = "runner.example.com";
+const NEW_PASSWORD: &str = "another long password";
+
+/// The cookies that an answer sets, without an ended one, as `name=value`.
+fn cookies(headers: &HeaderMap) -> Vec<String> {
+    let set = headers.get_all(header::SET_COOKIE).iter();
+    set.map(|cookie| cookie.to_str().unwrap().split(';').next().unwrap())
+        .filter(|cookie| !cookie.ends_with('='))
+        .map(str::to_owned)
+        .collect()
+}
+
+/// What the browser has after it came back from the provider: where the page
+/// leads on to, and the cookies.
+type Back = (String, Vec<String>);
+
+impl Server {
+    async fn with_sso(&self, allowed: &[&str]) -> Idp {
+        let idp = Idp::start().await;
+        let sso = idp.sso(self.root.path(), allowed).await;
+        self.access.use_sso(sso);
+        idp
+    }
+
+    fn outside(&self, path: &str, body: &Value, cookie: &str) -> RequestBuilder {
+        let asked = self.request(Method::POST, path);
+        asked
+            .header(header::HOST, HOST)
+            .header(header::ORIGIN, URL)
+            .header(header::COOKIE, cookie)
+            .header(header::CONTENT_TYPE, "application/json")
+            .body(body.to_string())
+    }
+
+    async fn back(&self, query: &str, cookie: &str) -> Back {
+        let path = format!("/sso/callback?{query}");
+        let asked = self.request(Method::GET, &path).header(header::HOST, HOST);
+        let answer = asked.header(header::COOKIE, cookie).send().await.unwrap();
+        assert_eq!(answer.status(), 200);
+        let set = cookies(answer.headers());
+        let page = answer.text().await.unwrap();
+        let onward = page.split_once("content=\"0;url=").unwrap().1;
+        (onward.split_once('"').unwrap().0.to_owned(), set)
+    }
+
+    /// Starts a login with `path`, signs `email` in and comes back.
+    async fn through(&self, idp: &Idp, path: &str, email: &str, cookie: &str) -> Back {
+        let asked = self.outside(path, &json!({ "place": "settings" }), cookie);
+        let (status, headers, body) = send(asked).await;
+        assert_eq!(status, 200, "{body}");
+        let address = body["address"].as_str().unwrap();
+        let query = idp.sign_in(address, email, &json!({})).await;
+        let set = cookies(&headers);
+        let ticket = set.iter().find(|one| one.contains("-sso="));
+        self.back(&query, ticket.unwrap()).await
+    }
+
+    /// The cookie of a session of [`PERSON`].
+    async fn person(&self, idp: &Idp) -> String {
+        let (page, mut set) = self.through(idp, START, PERSON, "").await;
+        assert_eq!((page.as_str(), set.len()), ("/", 1));
+        set.remove(0)
+    }
+
+    /// Takes the lines that the web server wrote as warnings.
+    fn warnings(&self) -> String {
+        std::mem::take(&mut self.terminal.borrow_mut().errors).concat()
+    }
+
+    /// The files that hold the login.
+    fn stored(&self) -> [Option<Vec<u8>>; 2] {
+        [CONFIG, "sso.json"].map(|file| fs::read(self.root.path().join(file)).ok())
+    }
+
+    /// Takes the config file in use, as the process does after a change.
+    fn reload(&self) -> String {
+        let text = fs::read_to_string(self.root.path().join(CONFIG)).unwrap();
+        let config = Config::parse(&text, Path::new(CONFIG), &|_| None).unwrap();
+        self.access.update(&config);
+        text
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_person_of_the_list_signs_in_for_twelve_hours() {
+    Server::run(async |server| {
+        let idp = server.with_sso(&["example.com"]).await;
+        let state = server
+            .request(Method::GET, STATE)
+            .header(header::HOST, HOST);
+        assert_eq!(send(state).await.2, json!({ "is_on": true }));
+        let asked = server.outside(START, &json!({}), "");
+        let (_, headers, _) = send(asked).await;
+        let ticket = headers[header::SET_COOKIE].to_str().unwrap();
+        // A strict cookie would not come back from another site.
+        assert!(
+            ticket.contains("; HttpOnly; Secure; SameSite=Lax"),
+            "{ticket}"
+        );
+        assert!(ticket.contains("Max-Age=600;"), "{ticket}");
+
+        let cookie = server.person(&idp).await;
+        let look = server.request(Method::GET, SESSION);
+        let (status, headers, body) = send(look.header(header::COOKIE, &cookie)).await;
+        assert_eq!((status, body), (200, json!({ "user": PERSON })));
+        let renewed = headers[header::SET_COOKIE].to_str().unwrap();
+        let life = renewed.split("Max-Age=").nth(1).unwrap();
+        let life: u64 = life.split(';').next().unwrap().parse().unwrap();
+        assert!((43_000..=43_200).contains(&life), "{renewed}");
+        assert!(renewed.ends_with("SameSite=Strict"), "{renewed}");
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_login_that_fails_opens_no_session_and_tells_the_page_why() {
+    Server::run(async |server| {
+        let idp = server.with_sso(&["example.com"]).await;
+        let (page, set) = server.through(&idp, START, "person@evil.test", "").await;
+        assert_eq!((page.as_str(), set), ("/?sso=not_allowed", Vec::new()));
+        assert!(server.warnings().contains("person@evil.test"));
+        for query in ["", "code=a&state=b", "error=access_denied&state=b"] {
+            let (page, set) = server.back(query, "__Host-openrunner-sso=guess").await;
+            assert_eq!((page.as_str(), set), ("/?sso=expired", Vec::new()));
+        }
+        server.warnings();
+    })
+    .await;
+}
+
+/// The provider sends the browser to the address of the settings, and never
+/// to one that the request names.
+#[tokio::test(flavor = "current_thread")]
+async fn a_login_starts_only_under_the_address_of_the_server_and_with_settings() {
+    Server::run(async |server| {
+        let off = refused_with(409, "sso_off");
+        assert_eq!(refusal(server.outside(START, &json!({}), "")).await, off);
+        let _idp = server.with_sso(&["example.com"]).await;
+        assert_eq!(refusal(server.ask(START, &json!({}))).await, off);
+        let state = send(server.request(Method::GET, STATE)).await.2;
+        assert_eq!(state, json!({ "is_on": false }));
+        let foreign = server.request(Method::POST, START);
+        let foreign = foreign.header(header::HOST, HOST).body("{}");
+        let foreign = foreign.header(header::ORIGIN, "https://evil.test");
+        assert_eq!(refusal(foreign).await, refused_with(403, "wrong_origin"));
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn no_change_of_the_login_goes_without_the_word_of_the_user() {
+    Server::run(async |server| {
+        let idp = server.with_sso(&["example.com"]).await;
+        let (admin, person) = (server.cookie().await, server.person(&idp).await);
+        let before = server.stored();
+        let bodies = [
+            (SET_PASSWORD, json!({ "user": "new", "new": NEW_PASSWORD })),
+            (SET_MCP, json!({})),
+            (REMOVE_MCP, json!({})),
+            (SET_SSO, json!({ "sso": idp.change(&["evil.test"]) })),
+            (REMOVE_SSO, json!({})),
+            ("/api/servers/code", json!({})),
+        ];
+        for (path, body) in bodies {
+            let mut wrong = body.clone();
+            wrong["password"] = json!("not the password");
+            for body in [&body, &wrong] {
+                let asked = server.ask(path, body).header(header::COOKIE, &admin);
+                let refused = refusal(asked).await;
+                assert_eq!(refused, refused_with(403, "wrong_password"), "{path}");
+            }
+            // The password is not the word of a person.
+            let mut right = body.clone();
+            right["password"] = json!(PASSWORD);
+            let asked = server.ask(path, &right).header(header::COOKIE, &person);
+            let refused = refusal(asked).await;
+            assert_eq!(refused, refused_with(403, "not_confirmed"), "{path}");
+            for asked in [
+                server.ask(path, &right),
+                server.ask(path, &right).bearer_auth(MCP_TOKEN),
+            ] {
+                assert_eq!(
+                    refusal(asked).await,
+                    refused_with(401, "signed_out"),
+                    "{path}"
+                );
+            }
+        }
+        assert_eq!(server.stored(), before);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn the_admin_changes_the_password_and_the_token_with_the_password() {
+    Server::run(async |server| {
+        let start = config();
+        let text = format!(
+            "web_admin_user = \"{USER}\"\nweb_admin_password_hash = \"{}\"\nmcp_token_hash = \"{}\"\n",
+            start.web_admin_password_hash.unwrap(),
+            start.mcp_token_hash.unwrap(),
+        );
+        fs::write(server.root.path().join(CONFIG), &text).unwrap();
+        let cookie = server.cookie().await;
+        let ask = |path: &str, body: &Value| {
+            let mut body = body.clone();
+            body["password"] = json!(PASSWORD);
+            server.ask(path, &body).header(header::COOKIE, &cookie)
+        };
+        let short = json!({ "user": USER, "new": "a".repeat(14) });
+        let short = refusal(ask(SET_PASSWORD, &short)).await;
+        assert_eq!(short, refused_with(422, "short_password"));
+        for name in ["", "a\nb", &"a".repeat(129)] {
+            let (status, _, body) = send(ask(
+                SET_PASSWORD,
+                &json!({ "user": name, "new": NEW_PASSWORD }),
+            ))
+            .await;
+            let expected = json!({ "error": "invalid_setting", "key": "web_admin_user" });
+            assert_eq!((status, body), (422, expected));
+        }
+        assert_eq!(server.stored()[0], Some(text.into_bytes()));
+
+        let (status, _, body) = send(ask(SET_MCP, &json!({}))).await;
+        assert_eq!(status, 200);
+        let made = body["token"].as_str().unwrap();
+        let text = server.reload();
+        assert!(!text.contains(made), "{text}");
+        assert!(server.access.is_mcp_token(made));
+        assert!(!server.access.is_mcp_token(MCP_TOKEN));
+        assert_eq!(send(ask(REMOVE_MCP, &json!({}))).await.0, 200);
+        assert!(!server.reload().contains("mcp_token_hash"));
+        assert!(!server.access.has_mcp_token());
+
+        let change = json!({ "user": "new-admin", "new": NEW_PASSWORD });
+        assert_eq!(send(ask(SET_PASSWORD, &change)).await.0, 200);
+        assert!(!server.reload().contains(NEW_PASSWORD));
+        // The old session and the old password are over.
+        assert_eq!(server.session(&cookie).await.0, 401);
+        let old = refusal(server.login(PASSWORD)).await;
+        assert_eq!(old, refused_with(401, "wrong_login"));
+        let new = server.access.login("new-admin", NEW_PASSWORD.to_owned());
+        assert!(new.await.unwrap().is_some());
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_person_confirms_one_change_with_a_new_login() {
+    Server::run(async |server| {
+        let idp = server.with_sso(&["example.com"]).await;
+        let cookie = server.person(&idp).await;
+        let ask = || {
+            server
+                .ask(SET_MCP, &json!({}))
+                .header(header::COOKIE, &cookie)
+        };
+        // Somebody else at the provider confirms nothing.
+        let (page, _) = server
+            .through(&idp, CONFIRM, "other@example.com", &cookie)
+            .await;
+        assert_eq!(page, "/?sso=expired");
+        server.warnings();
+        assert_eq!(refusal(ask()).await, refused_with(403, "not_confirmed"));
+
+        let (page, set) = server.through(&idp, CONFIRM, PERSON, &cookie).await;
+        assert_eq!(
+            (page.as_str(), set),
+            ("/#/settings?group=access", Vec::new())
+        );
+        let (_, shown) = server.get(ACCESS, &cookie).await;
+        assert_eq!(shown["is_confirmed"], true);
+        // A wrong address of the provider costs no new login.
+        let mut wrong = idp.change(&["example.com"]);
+        wrong["issuer"] = json!("http://sso.example.com");
+        let wrong = server.ask(SET_SSO, &json!({ "sso": wrong }));
+        let wrong = send(wrong.header(header::COOKIE, &cookie)).await;
+        assert_eq!((wrong.0, &wrong.2["error"]), (502, &json!("sso_provider")));
+        server.warnings();
+        assert_eq!(send(ask()).await.0, 200);
+        assert_eq!(refusal(ask()).await, refused_with(403, "not_confirmed"));
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_person_who_leaves_the_list_is_signed_out_at_once() {
+    Server::run(async |server| {
+        let idp = server.with_sso(&["example.com"]).await;
+        let (admin, person) = (server.cookie().await, server.person(&idp).await);
+        let change = json!({ "password": PASSWORD, "sso": idp.change(&["example.org"]) });
+        let asked = server.ask(SET_SSO, &change).header(header::COOKIE, &admin);
+        assert_eq!(send(asked).await.0, 200);
+        assert_eq!(server.session(&person).await.0, 401);
+        assert_eq!(server.session(&admin).await.0, 200);
+
+        let remove = server.ask(REMOVE_SSO, &json!({ "password": PASSWORD }));
+        assert_eq!(send(remove.header(header::COOKIE, &admin)).await.0, 200);
+        assert_eq!(server.stored()[1], None);
+        assert_eq!(server.get(ACCESS, &admin).await.1["sso"], Value::Null);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn the_page_sees_the_settings_but_no_secret() {
+    Server::run(async |server| {
+        let idp = server.with_sso(&["example.com"]).await;
+        let (status, shown) = server.get(ACCESS, &server.cookie().await).await;
+        assert_eq!(status, 200);
+        let expected = json!({
+            "issuer": idp.issuer(),
+            "client_id": "openrunner-panel",
+            "has_secret": true,
+            "allowed": ["example.com"],
+        });
+        assert_eq!(shown["sso"], expected);
+        assert_eq!(shown["redirect"], "https://runner.example.com/sso/callback");
+        assert_eq!(shown["admin"], USER);
+        assert!(!shown.to_string().contains(SECRET), "{shown}");
+        assert!(!shown.to_string().contains("pbkdf2"), "{shown}");
+    })
+    .await;
+}
+
+/// Without an outside address there is no place to come back to.
+#[tokio::test(flavor = "current_thread")]
+async fn without_an_outside_address_no_provider_can_be_set() {
+    Server::run_as(&settings(None), true, async |server| {
+        let idp = Idp::start().await;
+        let (sso, _) = crate::sso::Sso::open(server.root.path(), idp.client()).unwrap();
+        server.access.use_sso(sso);
+        let change = json!({ "password": PASSWORD, "sso": idp.change(&["example.com"]) });
+        let asked = server.ask(SET_SSO, &change);
+        let asked = asked.header(header::COOKIE, server.cookie().await);
+        assert_eq!(refusal(asked).await, refused_with(409, "no_web_url"));
+        assert_eq!(server.stored()[1], None);
+    })
+    .await;
+}

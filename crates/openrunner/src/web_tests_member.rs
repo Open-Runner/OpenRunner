@@ -317,6 +317,11 @@ async fn a_center_cannot_change_the_environment_or_the_app_of_a_member() {
                     "github-app/created",
                     "accounts/remove",
                     "servers/code",
+                    "access",
+                    "access/password",
+                    "access/mcp-token",
+                    "access/sso",
+                    "access/confirm",
                     "session",
                 ] {
                     let asked = server.ask(&format!("/api/servers/{id}/{path}"), &json!({}));

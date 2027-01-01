@@ -666,3 +666,39 @@ async fn a_setting_only_a_start_reads_waits_for_the_restart() {
         .unwrap();
     assert_eq!(file.view().needs_restart, Vec::<&str>::new());
 }
+
+const MCP_HASH: &str = "mcp_token_hash";
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_secret_of_the_login_that_the_environment_sets_or_no_file_can_take_is_refused() {
+    let hash = crate::token::TokenHash::of("token-for-tests").to_string();
+    let values = [(MCP_HASH, Some(hash.clone()))];
+    let locked = File::new(Some(COMMENTED), &[("OPENRUNNER_MCP_TOKEN_HASH", &hash)]);
+    let refused = locked.store.set_hidden(&values).await;
+    assert!(
+        matches!(refused, Err(SettingsError::Locked(MCP_HASH))),
+        "{refused:?}"
+    );
+    assert_eq!(locked.text(), COMMENTED);
+
+    let file = File::new(Some(COMMENTED), &[]);
+    set_mode(file.dir.path(), 0o500);
+    let refused = file.store.set_hidden(&values).await;
+    set_mode(file.dir.path(), 0o700);
+    assert!(matches!(refused, Err(SettingsError::ReadOnly)));
+    assert_eq!(file.text(), COMMENTED);
+}
+
+/// A process with a web server needs a password or a token.
+#[tokio::test(flavor = "current_thread")]
+async fn the_last_secret_of_the_login_cannot_be_removed() {
+    let hash = crate::token::TokenHash::of("token-for-tests");
+    let text = format!("# kept\nweb_listen = \"127.0.0.1:0\"\n{MCP_HASH} = \"{hash}\"\n");
+    let file = File::new(Some(&text), &[]);
+    let refused = file.store.set_hidden(&[(MCP_HASH, None)]).await;
+    assert!(
+        matches!(refused, Err(SettingsError::Start(_))),
+        "{refused:?}"
+    );
+    assert_eq!(file.text(), text);
+}

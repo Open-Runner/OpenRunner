@@ -64,6 +64,7 @@ use crate::service_log::ServiceLog;
 use crate::settings::SettingsStore;
 use crate::settings_command::{self, SetError};
 use crate::setup::{CurrentSettings, JobSettings};
+use crate::sso::{Sso, SsoError};
 use crate::updates::{Download, Looks, Updates};
 use crate::{app_listen, jit, job, job_images, mcp, reload, token, update, web};
 
@@ -122,6 +123,8 @@ pub enum AppError {
     Terminal(#[from] io::Error),
     #[error(transparent)]
     Config(#[from] ConfigError),
+    #[error(transparent)]
+    Sso(#[from] SsoError),
     #[error(transparent)]
     Host(#[from] HostError),
     #[error(transparent)]
@@ -650,7 +653,8 @@ fn start_serving<T: Terminal + 'static>(
         }
     };
     let (proxies, client, policy) = client(env, &mut *terminal.borrow_mut())?;
-    let host = runner_host(&config, env, &proxies, policy, &listen)?;
+    let host = use_sso(&listen, &config.data_dir, &client, terminal)
+        .and_then(|()| runner_host(&config, env, &proxies, policy, &listen))?;
     let machine = Rc::new(RefCell::new(host::detect(&config)?));
     let (auto_update, updates_itself) = watch::channel(may_update(jit_config, &config));
     let (github_app_sync, syncs_app) = watch::channel(config.github_app_sync);
@@ -720,6 +724,27 @@ fn start_serving<T: Terminal + 'static>(
     let clients = (&client, connector);
     let exit = serve_until_stopped(served, clients, policy, &host, listen, watched, terminal)?;
     after_serving(installed.as_ref(), exit, terminal)
+}
+
+/// Lets the people of the login provider into the web interface. A file that
+/// cannot be used keeps only them out. A process that does not own the data
+/// directory has no web interface.
+fn use_sso<T: Terminal>(
+    listen: &Listen,
+    data_dir: &Path,
+    client: &reqwest::Client,
+    terminal: &Rc<RefCell<T>>,
+) -> Result<(), AppError> {
+    if !listen.owns_data {
+        return Ok(());
+    }
+    let (sso, failure) = Sso::open(data_dir, client.clone())?;
+    if let Some(failure) = failure {
+        let line = format!("Nobody can sign in through the login provider: {failure}");
+        terminal.borrow_mut().write_error(&line)?;
+    }
+    listen.access.use_sso(sso);
+    Ok(())
 }
 
 /// Whether the process starts with `auto_update` on. The process of a JIT

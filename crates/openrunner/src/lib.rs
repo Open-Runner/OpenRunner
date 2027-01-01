@@ -89,6 +89,7 @@ pub mod set_up;
 pub mod settings;
 pub mod settings_command;
 pub mod setup;
+pub mod sso;
 mod step_cancel;
 pub mod steps;
 #[cfg(test)]

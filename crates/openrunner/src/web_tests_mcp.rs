@@ -136,8 +136,9 @@ fn each_path_of_the_web_interface_has_its_tools() {
             // path that takes the App. The choices are for the lists of the
             // page: get_status and list_jobs give the same names.
             // The code of a new server needs the password of the admin, so no
-            // token gives one out.
+            // token gives one out. The same holds for each change of the login.
             Guarded::Session
+            | Guarded::Access(_)
             | Guarded::Start(Start::App)
             | Guarded::JobChoices
             | Guarded::ServerCode
@@ -165,6 +166,7 @@ fn each_path_of_the_web_interface_has_its_tools() {
     let text = String::new;
     let mut expected: Vec<&str> = [
         Guarded::Session,
+        Guarded::Access(AccessPath::Show),
         Guarded::Status,
         Guarded::Jobs,
         Guarded::JobChoices,

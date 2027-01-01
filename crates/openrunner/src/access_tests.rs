@@ -2,6 +2,7 @@ use std::path::Path;
 use std::sync::OnceLock;
 
 use super::*;
+use crate::sso::tests::{Idp, PERSON, person};
 
 pub(crate) const USER: &str = "admin";
 pub(crate) const PASSWORD: &str = "correct horse battery staple";
@@ -22,6 +23,10 @@ async fn session(access: &Access) -> String {
     token.expect("a right login opens a session")
 }
 
+fn name_of(access: &Access, token: &str) -> Option<String> {
+    access.user(token).map(|user| user.name)
+}
+
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn a_session_ends_seven_days_after_its_last_use() {
     let access = Access::new(&settings(None));
@@ -29,7 +34,7 @@ async fn a_session_ends_seven_days_after_its_last_use() {
     let day = Duration::from_hours(24);
     for _ in 0..3 {
         tokio::time::sleep(day * 6).await;
-        assert_eq!(access.user(&token).as_deref(), Some(USER));
+        assert_eq!(name_of(&access, &token).as_deref(), Some(USER));
     }
     tokio::time::sleep(day * 7).await;
     assert_eq!(access.user(&token), None);
@@ -41,7 +46,7 @@ async fn a_logout_ends_only_its_own_session() {
     let (left, kept) = (session(&access).await, session(&access).await);
     access.logout(&left);
     assert_eq!(access.user(&left), None);
-    assert_eq!(access.user(&kept).as_deref(), Some(USER));
+    assert_eq!(name_of(&access, &kept).as_deref(), Some(USER));
     assert_eq!(access.user(""), None);
 }
 
@@ -104,7 +109,7 @@ async fn another_login_ends_every_session_and_another_address_none() {
     let mut next = settings(Some("https://runner.example.com"));
     access.update(&next);
     assert_eq!(access.url().as_deref(), Some("https://runner.example.com"));
-    assert_eq!(access.user(&token).as_deref(), Some(USER));
+    assert_eq!(name_of(&access, &token).as_deref(), Some(USER));
 
     next.web_admin_user = Some("other".to_owned());
     access.update(&next);
@@ -139,4 +144,85 @@ async fn a_login_that_is_replaced_while_it_is_checked_opens_nothing() {
     let (token, ()) = tokio::join!(access.login(USER, PASSWORD.to_owned()), replace);
     assert_eq!(token.unwrap(), None);
     assert!(access.open.borrow().is_empty());
+}
+
+/// An interface that lets the people of `example.com` in, and its directory.
+async fn with_people() -> (Access, Idp, tempfile::TempDir) {
+    let (idp, dir) = (Idp::start().await, tempfile::TempDir::new().unwrap());
+    let access = Access::new(&settings(None));
+    access.use_sso(idp.sso(dir.path(), &["example.com"]).await);
+    (access, idp, dir)
+}
+
+fn signed_in(access: &Access, email: &str) -> String {
+    access
+        .sign_in(person(access.sso().unwrap(), email))
+        .unwrap()
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_session_of_a_person_ends_twelve_hours_after_the_login_however_used() {
+    let (access, _idp, _dir) = with_people().await;
+    tokio::time::pause();
+    let token = signed_in(&access, PERSON);
+    for hour in 1..12 {
+        tokio::time::advance(Duration::from_hours(1)).await;
+        let user = access.user(&token).unwrap();
+        assert_eq!(user.left, Duration::from_hours(12 - hour));
+        assert_eq!((user.name.as_str(), user.is_person), (PERSON, true));
+    }
+    tokio::time::advance(Duration::from_hours(1)).await;
+    assert_eq!(access.user(&token), None);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn another_password_ends_no_session_of_a_person() {
+    let (access, _idp, _dir) = with_people().await;
+    let (admin, token) = (session(&access).await, signed_in(&access, PERSON));
+    let mut next = settings(None);
+    next.web_admin_user = Some("other".to_owned());
+    access.update(&next);
+    assert_eq!(access.user(&admin), None);
+    assert!(access.user(&token).is_some());
+    access.sso().unwrap().remove().unwrap();
+    assert_eq!(access.user(&token), None);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn many_people_end_no_session_of_the_admin() {
+    let (access, _idp, _dir) = with_people().await;
+    let admin = session(&access).await;
+    let first = signed_in(&access, PERSON);
+    for _ in 0..MAX_PEOPLE {
+        signed_in(&access, PERSON);
+    }
+    assert!(access.user(&admin).is_some());
+    assert_eq!(access.user(&first), None);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_new_login_confirms_one_change_of_the_same_person_for_five_minutes() {
+    let (access, _idp, _dir) = with_people().await;
+    let (admin, token) = (session(&access).await, signed_in(&access, PERSON));
+    let other = signed_in(&access, PERSON);
+    let sso = access.sso().unwrap();
+    let (same, stranger) = (person(sso, PERSON), person(sso, "other@example.com"));
+    assert!(!access.confirm(&id(&token), &stranger));
+    assert!(!access.confirm(&id(&admin), &same));
+    assert!(!access.confirm(b"guess", &same));
+    assert!(access.vouches(&token, None).await.unwrap().is_none());
+
+    tokio::time::pause();
+    assert!(access.confirm(&id(&token), &same));
+    assert!(access.vouches(&other, None).await.unwrap().is_none());
+    let word = access.vouches(&token, None).await.unwrap();
+    assert!(access.vouches(&token, None).await.unwrap().is_none());
+
+    // What did not happen can be tried again, but not for longer.
+    access.give_back(&token, word.unwrap());
+    tokio::time::advance(Duration::from_mins(4)).await;
+    let word = access.vouches(&token, None).await.unwrap();
+    access.give_back(&token, word.unwrap());
+    tokio::time::advance(Duration::from_mins(1)).await;
+    assert!(access.vouches(&token, None).await.unwrap().is_none());
 }

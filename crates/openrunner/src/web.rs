@@ -37,7 +37,7 @@ use tokio::sync::{mpsc, watch};
 use tokio::task::JoinSet;
 use tokio::time::Instant;
 
-use crate::access::{Access, SESSION_LIFE};
+use crate::access::{Access, SESSION_LIFE, User};
 use crate::app_connect::{self, Created};
 use crate::app_page::{self, Told};
 use crate::center::{self, Center, CenterError, Join, Known};
@@ -53,9 +53,15 @@ use crate::operation::{Operation, OperationError};
 use crate::restart::RestartError;
 use crate::serve::turned;
 use crate::settings::{EXTRA_ENV, SettingsError};
+use crate::sso;
 use crate::web_page::{
     self, Asset, LANGUAGE_COOKIE, Language, Preferences, THEME_COOKIE, Theme, asset,
 };
+
+#[path = "web_access.rs"]
+mod paths;
+
+use paths::AccessPath;
 
 const LOGIN: &str = "/api/login";
 const LOGOUT: &str = "/api/logout";
@@ -304,7 +310,8 @@ struct Site {
     manager: Rc<Manager>,
     /// The `host:port` names of the listener.
     names: [String; 2],
-    failures: mpsc::UnboundedSender<String>,
+    /// Lines for the log of the service.
+    log_lines: mpsc::UnboundedSender<(LogLevel, String)>,
     links: mpsc::UnboundedSender<MemberLink>,
 }
 
@@ -315,6 +322,16 @@ struct MemberLink {
 }
 
 impl Site {
+    fn log(&self, level: LogLevel, line: String) {
+        // The receiver is gone only when the server ends.
+        self.log_lines.send((level, line)).ok();
+    }
+
+    /// Tells that the server had an error.
+    fn fail(&self, failure: &str) {
+        self.log(LogLevel::Error, told_as_error(failure));
+    }
+
     fn is_host(&self, host: &str) -> bool {
         let url = self.access.url();
         let outside = url.as_deref().and_then(|url| url.strip_prefix("https://"));
@@ -347,6 +364,10 @@ impl Site {
     }
 }
 
+fn told_as_error(failure: &str) -> String {
+    format!("The web server had an error: {failure}")
+}
+
 /// The names a browser on this host has for the server at `address`; it
 /// leaves the default port out.
 pub(crate) fn local_names(address: SocketAddr) -> [String; 2] {
@@ -375,7 +396,7 @@ pub async fn serve<T: Terminal>(
     mut shutdown: watch::Receiver<bool>,
     terminal: &Rc<RefCell<T>>,
 ) -> io::Result<()> {
-    let (failures, mut failed) = mpsc::unbounded_channel();
+    let (log_lines, mut told) = mpsc::unbounded_channel();
     let (links, mut linked) = mpsc::unbounded_channel();
     let center = Rc::clone(manager.center());
     // They count apart from the connections of browsers. There are at most
@@ -386,7 +407,7 @@ pub async fn serve<T: Terminal>(
         access,
         manager,
         names: local_names(listener.local_addr()?),
-        failures,
+        log_lines,
     });
     let mut connections = JoinSet::new();
     let mut accept_from = Instant::now();
@@ -394,7 +415,10 @@ pub async fn serve<T: Terminal>(
         let failure = tokio::select! {
             () = turned(&mut shutdown) => return Ok(()),
             Some(ended) = connections.join_next() => ended.err().map(|error| error.to_string()),
-            Some(failure) = failed.recv() => Some(failure),
+            Some((level, line)) = told.recv() => {
+                terminal.borrow_mut().log(level, &line)?;
+                None
+            }
             Some(link) = linked.recv() => {
                 members.spawn_local(keep_member(link, Rc::clone(&center)));
                 None
@@ -424,7 +448,7 @@ pub async fn serve<T: Terminal>(
         if let Some(failure) = failure {
             terminal
                 .borrow_mut()
-                .write_error(&format!("The web server had an error: {failure}"))?;
+                .write_error(&told_as_error(&failure))?;
         }
     }
 }
@@ -471,8 +495,7 @@ async fn answer(request: Request<Incoming>, site: &Site) -> Answer {
         Err(refusal) => {
             let answer = refused(&refusal);
             if let Some(failure) = refusal.failure {
-                // The receiver is gone only when the server ends.
-                site.failures.send(failure).ok();
+                site.fail(&failure);
             }
             answer
         }
@@ -554,10 +577,16 @@ enum Open {
     Login,
     Logout,
     Preferences,
+    /// Whether the login page offers the way through a provider.
+    Sso,
+    SsoStart,
+    SsoCallback,
 }
 
 enum Guarded {
     Session,
+    /// The login of the web interface itself.
+    Access(AccessPath),
     Status,
     Jobs,
     JobChoices,
@@ -601,6 +630,9 @@ impl Target {
             LOGIN => Some(Open::Login),
             LOGOUT => Some(Open::Logout),
             PREFERENCES => Some(Open::Preferences),
+            "/api/sso" => Some(Open::Sso),
+            "/api/sso/start" => Some(Open::SsoStart),
+            sso::CALLBACK => Some(Open::SsoCallback),
             _ => asset(path).map(Open::Asset),
         };
         open.map(Self::Open)
@@ -611,8 +643,8 @@ impl Target {
     fn methods(&self) -> &'static str {
         match self {
             Self::Guarded(guarded) => guarded.methods(),
-            Self::Open(Open::Login | Open::Logout | Open::Preferences) => "POST",
-            Self::Open(Open::Page | Open::Asset(_)) => "GET",
+            Self::Open(Open::Login | Open::Logout | Open::Preferences | Open::SsoStart) => "POST",
+            Self::Open(Open::Page | Open::Asset(_) | Open::Sso | Open::SsoCallback) => "GET",
         }
     }
 }
@@ -622,6 +654,7 @@ impl Guarded {
         let parts: Vec<&str> = path.strip_prefix("/api/")?.split('/').collect();
         match parts[..] {
             ["session"] => Some(Self::Session),
+            ["access", ref rest @ ..] => AccessPath::of(rest).map(Self::Access),
             ["status"] => Some(Self::Status),
             ["restart"] => Some(Self::Restart),
             ["settings"] => Some(Self::Settings),
@@ -670,6 +703,7 @@ impl Guarded {
             }
             // A member has no user, no App and no members of its own there.
             Self::Session
+            | Self::Access(_)
             | Self::Start(Start::App)
             | Self::ConnectApp
             | Self::RemoveAccount
@@ -686,6 +720,7 @@ impl Guarded {
     fn methods(&self) -> &'static str {
         match self {
             Self::OfServer(_, asked) => asked.methods(),
+            Self::Access(path) => path.methods(),
             Self::Settings => "GET, PUT",
             Self::Cancel(_)
             | Self::Restart
@@ -746,8 +781,7 @@ async fn answer_mcp(request: Request<Incoming>, site: &Site) -> Result<Answer, R
     let body = read_json(request).await?;
     let reply = mcp::answer(&headers, &body, &site.manager, &origin).await;
     if let Some(failure) = reply.failure {
-        // The receiver is gone only when the server ends.
-        site.failures.send(failure).ok();
+        site.fail(&failure);
     }
     let mut answer = match reply.body {
         Some(body) => json_answer(&body),
@@ -835,7 +869,7 @@ async fn route(request: Request<Incoming>, site: &Site) -> Result<Answer, Refusa
     let target = Target::of(request.uri().path()).ok_or(NOT_FOUND)?;
     check_method(&request, target.methods())?;
     match target {
-        Target::Open(open) => answer_open(open, request, &site.access).await,
+        Target::Open(open) => answer_open(open, request, site).await,
         Target::Guarded(guarded) => answer_guarded(guarded, request, site).await,
     }
 }
@@ -886,8 +920,7 @@ async fn taken(created: Created, site: &Site) -> (StatusCode, Told) {
         Err(OperationError::Busy) => (StatusCode::SERVICE_UNAVAILABLE, Told::Busy),
         Err(error) => {
             let failure = format!("the GitHub App was not connected: {error}");
-            // The receiver is gone only when the server ends.
-            site.failures.send(failure).ok();
+            site.fail(&failure);
             (StatusCode::CONFLICT, Told::Failed)
         }
     }
@@ -896,8 +929,9 @@ async fn taken(created: Created, site: &Site) -> (StatusCode, Told) {
 async fn answer_open(
     open: Open,
     request: Request<Incoming>,
-    access: &Access,
+    site: &Site,
 ) -> Result<Answer, Refusal> {
+    let access = &site.access;
     match open {
         Open::Page => Ok(text_answer(
             "text/html; charset=utf-8",
@@ -907,6 +941,9 @@ async fn answer_open(
         Open::Login => login(request, access).await,
         Open::Logout => logout(request.headers(), access),
         Open::Preferences => preferences(request).await,
+        Open::Sso => Ok(paths::state(&request, access)),
+        Open::SsoStart => paths::start(request, access).await,
+        Open::SsoCallback => paths::finish(&request, site).await,
     }
 }
 
@@ -925,10 +962,11 @@ async fn answer_guarded(
         | Guarded::ServerCode
         | Guarded::RemoveServer
         | Guarded::ServerRule
-        | Guarded::OfServer(..) => of_servers(guarded, request, site).await?,
-        guarded => carry_out(guarded, request, &user, &site.manager).await?,
+        | Guarded::OfServer(..) => of_servers(guarded, request, (&token, &user), site).await?,
+        Guarded::Access(path) => paths::answer(path, request, (&token, &user), site).await?,
+        guarded => carry_out(guarded, request, &user.name, &site.manager).await?,
     };
-    set_cookie(&mut answer, COOKIE, &token, SESSION_LIFE)?;
+    set_cookie(&mut answer, COOKIE, &token, user.left)?;
     Ok(answer)
 }
 
@@ -957,7 +995,8 @@ async fn carry_out<B: Sent>(
             of_accounts(guarded, request, manager).await
         }
         // They need more than the manager and are answered before.
-        Guarded::Servers
+        Guarded::Access(_)
+        | Guarded::Servers
         | Guarded::ServerCode
         | Guarded::RemoveServer
         | Guarded::ServerRule
@@ -1013,7 +1052,8 @@ struct Connected {
 
 #[derive(Deserialize)]
 struct Password {
-    password: String,
+    /// None from a person of the login provider.
+    password: Option<String>,
 }
 
 #[derive(Deserialize)]
@@ -1031,11 +1071,12 @@ struct Removed {
 async fn of_servers(
     guarded: Guarded,
     request: Request<Incoming>,
+    session: (&str, &User),
     site: &Site,
 ) -> Result<Answer, Refusal> {
     let center = site.manager.center();
     match guarded {
-        Guarded::ServerCode => server_code(request, site).await,
+        Guarded::ServerCode => server_code(request, session, site).await,
         Guarded::RemoveServer => {
             let Removed { id } = read_as(request).await?;
             changed(center.remove(&id)?)
@@ -1053,12 +1094,13 @@ async fn of_servers(
 
 /// The code with which another server joins. An open session alone gives out
 /// none.
-async fn server_code(request: Request<Incoming>, site: &Site) -> Result<Answer, Refusal> {
+async fn server_code(
+    request: Request<Incoming>,
+    (token, user): (&str, &User),
+    site: &Site,
+) -> Result<Answer, Refusal> {
     let Password { password } = read_as(request).await?;
-    let confirmed = site.access.confirms(password).await;
-    if !confirmed.map_err(|error| Refusal::internal(&error))? {
-        return Err(WRONG_PASSWORD);
-    }
+    paths::check_word(&site.access, token, user, password).await?;
     let code = site.manager.center().make_code()?;
     Ok(json_answer(
         &json!({ "code": code, "url": site.access.url() }),
@@ -1326,9 +1368,22 @@ async fn preferences(request: Request<Incoming>) -> Result<Answer, Refusal> {
 }
 
 fn set_cookie(answer: &mut Answer, name: &str, value: &str, life: Duration) -> Result<(), Refusal> {
+    set_cookie_for(answer, name, value, life, "Strict")
+}
+
+/// Sets a cookie that the browser sends as `same_site` tells when another
+/// site leads it here.
+fn set_cookie_for(
+    answer: &mut Answer,
+    name: &str,
+    value: &str,
+    life: Duration,
+    same_site: &str,
+) -> Result<(), Refusal> {
     let cookie = format!(
-        "{name}={value}; Path=/; Max-Age={}; HttpOnly; Secure; SameSite=Strict",
-        life.as_secs()
+        "{name}={value}; Path=/; Max-Age={}; HttpOnly; Secure; SameSite={same_site}",
+        // A started second counts, so that a full life is written as such.
+        life.as_millis().div_ceil(1000)
     );
     let cookie = HeaderValue::from_str(&cookie).map_err(|error| Refusal::internal(&error))?;
     answer.headers_mut().append(header::SET_COOKIE, cookie);

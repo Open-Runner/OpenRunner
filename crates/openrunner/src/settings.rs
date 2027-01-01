@@ -642,6 +642,36 @@ impl SettingsStore {
         Ok(true)
     }
 
+    /// Sets the texts of settings that [`Self::change`] refuses, and puts
+    /// them in use; none removes a setting. The caller has checked that the
+    /// admin wants it.
+    ///
+    /// # Errors
+    ///
+    /// Fails as [`Self::change`] does.
+    pub async fn set_hidden(
+        &self,
+        values: &[(&'static str, Option<String>)],
+    ) -> Result<(), SettingsError> {
+        if let Some((key, _)) = values.iter().find(|(key, _)| self.is_locked(key)) {
+            return Err(SettingsError::Locked(key));
+        }
+        let path = self.file();
+        let text = self.read(&path)?;
+        let mut document = document(&text)?;
+        for (key, value) in values {
+            match value {
+                Some(value) => put(document.as_table_mut(), key, Value::from(value)),
+                None => {
+                    document.remove(key);
+                }
+            }
+        }
+        self.store(&path, &document.to_string())?;
+        self.reload().await;
+        Ok(())
+    }
+
     /// Has no point where another change could come between the read and the
     /// write.
     fn write(&self, change: &SettingsChange) -> Result<(), SettingsError> {
@@ -653,13 +683,21 @@ impl SettingsStore {
         if !is_writable(&path) {
             return Err(SettingsError::ReadOnly);
         }
-        let next = self.edited(&text, change)?;
+        self.store(&path, &self.edited(&text, change)?)
+    }
+
+    /// Writes `next` to the file at `path` when the service could start with
+    /// it.
+    fn store(&self, path: &Path, next: &str) -> Result<(), SettingsError> {
+        if !is_writable(path) {
+            return Err(SettingsError::ReadOnly);
+        }
         if next.len() as u64 > MAX_FILE_BYTES {
             return Err(SettingsError::TooLarge);
         }
-        let config = self.parse(&next).map_err(SettingsError::Invalid)?;
+        let config = self.parse(next).map_err(SettingsError::Invalid)?;
         self.check.settings(&config)?;
-        Ok((self.save)(&path, next.as_bytes())?)
+        Ok((self.save)(path, next.as_bytes())?)
     }
 
     /// The file itself, so that a write does not replace a link to it. A
@@ -676,7 +714,10 @@ impl SettingsStore {
         Config::parse(text, &self.path, &|name| lookup(&self.env, name))
     }
 
-    fn is_locked(&self, setting: &str) -> bool {
+    /// Whether an environment variable sets `setting`, so that the file does
+    /// not.
+    #[must_use]
+    pub fn is_locked(&self, setting: &str) -> bool {
         lookup(&self.env, &env_name(setting)).is_some()
     }
 
