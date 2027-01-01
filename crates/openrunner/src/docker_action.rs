@@ -7,7 +7,7 @@ use openrunner_protocol::job_message::{Step, StepReference};
 use openrunner_template::{DockerRuns, Functions, Templates};
 use openrunner_worker::container::JobContainer;
 use openrunner_worker::containers::{
-    ActionRunArgs, action_build_arguments, action_run_arguments, is_dockerfile,
+    ActionRunArgs, action_build_arguments, action_run_arguments, is_dockerfile, registry_image,
 };
 use openrunner_worker::process::{self, Cancel, Command, Ended};
 use openrunner_worker::which;
@@ -118,8 +118,8 @@ async fn ensure_docker_image(
         return Ok(cached.clone());
     }
     let raw = &docker_runs.image;
-    let image = if raw.len() >= 9 && raw[..9].eq_ignore_ascii_case("docker://") {
-        let valid = validate_image_ref(&raw[9..])?;
+    let image = if let Some(named) = registry_image(raw) {
+        let valid = validate_image_ref(named)?;
         pull_image(host, valid, cancel, log).await?;
         valid.to_owned()
     } else if is_dockerfile(raw) {

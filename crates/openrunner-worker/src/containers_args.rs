@@ -312,14 +312,28 @@ pub struct ActionRunArgs<'a> {
 /// Returns `true` when `image` identifies a local Dockerfile path rather than a registry image.
 #[must_use]
 pub fn is_dockerfile(image: &str) -> bool {
-    if image.len() >= 9 && image[..9].eq_ignore_ascii_case("docker://") {
+    if registry_image(image).is_some() {
         return false;
     }
     let normalized = image.replace('\\', "/");
     let file_name = normalized.rsplit('/').next().unwrap_or(&normalized);
-    file_name.len() >= 11 && file_name[..11].eq_ignore_ascii_case("dockerfile.")
-        || file_name.len() >= 10
-            && file_name[file_name.len() - 10..].eq_ignore_ascii_case("dockerfile")
+    let end = file_name.len().checked_sub("dockerfile".len());
+    let end = end.and_then(|start| file_name.get(start..));
+    without_start(file_name, "dockerfile.").is_some()
+        || end.is_some_and(|end| end.eq_ignore_ascii_case("dockerfile"))
+}
+
+/// What follows `docker://` in `image`, in any case of its letters; none for
+/// another text.
+#[must_use]
+pub fn registry_image(image: &str) -> Option<&str> {
+    without_start(image, "docker://")
+}
+
+/// `text` without the ASCII text `start`, in any case of its letters.
+fn without_start<'a>(text: &'a str, start: &str) -> Option<&'a str> {
+    let (found, rest) = text.split_at_checked(start.len())?;
+    found.eq_ignore_ascii_case(start).then_some(rest)
 }
 
 /// Formats `docker build` arguments for a container action image.

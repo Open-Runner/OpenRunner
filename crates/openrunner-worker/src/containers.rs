@@ -27,6 +27,7 @@ mod services;
 pub use args::{
     ActionRunArgs, action_build_arguments, action_run_arguments, create_arguments, escape,
     healthcheck_inspect_arguments, is_dockerfile, login_arguments, port_arguments, pull_arguments,
+    registry_image,
 };
 use args::{Ps, VersionPart};
 pub use cleanup::{CleanupReport, StaleCleanup, ToolsRepair, cleanup_stale, repair_tools_owner};

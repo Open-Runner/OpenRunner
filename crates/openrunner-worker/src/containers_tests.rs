@@ -1577,6 +1577,12 @@ fn container_action_helpers_format_dockerfile_build_and_run_args() {
     assert!(is_dockerfile("docker/dockerfile.prod"));
     assert!(is_dockerfile("sub/CustomDockerfile"));
     assert!(!is_dockerfile("ubuntu:24.04"));
+    // A letter of two bytes stands where the fixed parts end.
+    assert!(is_dockerfile("actions/\u{f6}zel/Dockerfile"));
+    assert!(is_dockerfile("g\u{f6}r\u{fc}nt\u{fc}ler/Dockerfile"));
+    assert!(!is_dockerfile("docker:/\u{f6}"));
+    assert!(!is_dockerfile("dockerfile\u{f6}x"));
+    assert!(!is_dockerfile("\u{f6}ockerfile"));
 
     let build_cmd = action_build_arguments(
         "lbl123:abc",

@@ -56,6 +56,7 @@
 - `fromJSON` refuses a number or a word with more characters after it, such as `1.2.3` or `truely`, and reads a number with a zero before it as the official runner does.
 - A change that an SSO login confirms needs the time of that login when the provider can tell it. At Microsoft Entra ID, add the optional claim `auth_time` to the ID token, or the service refuses the confirmation. Without this check, the new login could be skipped.
 - A login with SSO after the end of a session opens a new tab, so the page keeps what you typed.
+- An action whose `image` holds letters outside ASCII no longer ends the runner.
 
 ## [2.0.0] - 2027-01-01
 
