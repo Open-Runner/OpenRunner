@@ -152,4 +152,4 @@ sudo journalctl _SYSTEMD_UNIT=openrunner.service -o cat -f
 
 ### Runner Tanılama Yüklemeleri
 
-Bir workflow veya repository değişkeninde `ACTIONS_RUNNER_DEBUG` (`true`) açıldığında OpenRunner worker hata ayıklama günlüklerini toplar ve `Complete runner` adımında `Uploading runner diagnostic logs` ile `Completed runner diagnostic log upload` çıktıları eşliğinde bir zip arşivi yükler.
+Bir workflow veya repository değişkeninde `ACTIONS_RUNNER_DEBUG` (`true`) açıldığında OpenRunner worker hata ayıklama günlüklerini toplar ve `Complete job` adımında `Uploading runner diagnostic logs` ile `Completed runner diagnostic log upload` çıktıları eşliğinde bir zip arşivi yükler.

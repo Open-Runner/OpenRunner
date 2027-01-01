@@ -107,7 +107,7 @@ Ayrıntılar: [Web Arayüzü ve MCP](web-interface.tr.md). Bir yapay zekâ istem
 
 ## Job Yaşam Döngüsü Hook'ları
 
-Runner ortamında ilgili environment variable'lar tanımlandığında OpenRunner her job'ın başında ve sonunda özel host script'leri çalıştırır.
+Servisin ortamında ilgili environment variable'lar tanımlandığında OpenRunner her job'ın başında ve sonunda özel host script'leri çalıştırır. Değişkenleri `systemd` unit'inin bir drop-in dosyasında `Environment=` ile, `LaunchAgent` plist'inde `EnvironmentVariables` altında veya Windows'ta servisin `Environment` değerinde tanımlayın.
 
 | Environment Variable                | Adım Adı          | Ne Zaman Çalışır                                          |
 |-------------------------------------|-------------------|-----------------------------------------------------------|

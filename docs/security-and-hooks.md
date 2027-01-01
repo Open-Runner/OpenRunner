@@ -107,7 +107,7 @@ See [Web Interface and MCP](web-interface.md), and read [Before You Give an AI C
 
 ## Job Lifecycle Hooks
 
-OpenRunner runs custom host scripts before and after every job when configured via environment variables in the runner environment (such as in the `systemd` unit override, `LaunchAgent` plist, or an `/etc/openrunner` env file).
+OpenRunner runs custom host scripts before and after every job when configured via environment variables in the runner environment of the service: with `Environment=` in a drop-in of the `systemd` unit, in `EnvironmentVariables` of the `LaunchAgent` plist, or in the value `Environment` of the service on Windows.
 
 | Environment Variable                | Stage Name        | When It Runs                                    |
 |-------------------------------------|-------------------|-------------------------------------------------|

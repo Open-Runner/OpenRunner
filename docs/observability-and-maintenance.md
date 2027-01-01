@@ -152,4 +152,4 @@ sudo journalctl _SYSTEMD_UNIT=openrunner.service -o cat -f
 
 ### Runner Diagnostic Uploads
 
-When `ACTIONS_RUNNER_DEBUG` is enabled in a workflow or repository variables (`true`), OpenRunner writes worker debug diagnostics and uploads a diagnostic log zip archive in the `Complete runner` step, outputting `Uploading runner diagnostic logs` and `Completed runner diagnostic log upload`.
+When `ACTIONS_RUNNER_DEBUG` is enabled in a workflow or repository variables (`true`), OpenRunner writes worker debug diagnostics and uploads a diagnostic log zip archive in the `Complete job` step, outputting `Uploading runner diagnostic logs` and `Completed runner diagnostic log upload`.
