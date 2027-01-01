@@ -702,3 +702,19 @@ async fn the_last_secret_of_the_login_cannot_be_removed() {
     );
     assert_eq!(file.text(), text);
 }
+
+/// The page shows the sign-in beside the other settings, and the admin
+/// changes both in one visit.
+#[tokio::test(start_paused = true)]
+async fn a_new_sign_in_leaves_the_open_form_of_the_settings_usable() {
+    for text in [COMMENTED, "", "# only a note"] {
+        let file = File::new(Some(text), &[]);
+        let seen = file.view().revision;
+        let hash = crate::token::TokenHash::of("token-for-tests").to_string();
+        for value in [Some(hash), None] {
+            file.store.set_hidden(&[(MCP_HASH, value)]).await.unwrap();
+            let change = json!({ "revision": seen, "settings": {} });
+            file.change(change).await.unwrap();
+        }
+    }
+}

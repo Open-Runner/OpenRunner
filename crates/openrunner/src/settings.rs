@@ -245,13 +245,13 @@ pub const SETTINGS: [Setting; 29] = [
         |config| json!(config.web_url.as_deref().unwrap_or_default()),
         |old, new| old.web_url != new.web_url,
     ),
-    hidden("web_admin_user", Applies::AtOnce, |old, new| {
+    hidden(SIGN_IN[0], Applies::AtOnce, |old, new| {
         old.web_admin_user != new.web_admin_user
     }),
-    hidden("web_admin_password_hash", Applies::AtOnce, |old, new| {
+    hidden(SIGN_IN[1], Applies::AtOnce, |old, new| {
         old.web_admin_password_hash != new.web_admin_password_hash
     }),
-    hidden("mcp_token_hash", Applies::AtOnce, |old, new| {
+    hidden(SIGN_IN[2], Applies::AtOnce, |old, new| {
         old.mcp_token_hash != new.mcp_token_hash
     }),
     shown(
@@ -327,6 +327,13 @@ const FORK_PULL_REQUESTS: &str = "fork_pull_requests";
 /// The older setting with the names of the registrations that take no job of
 /// a pull request from a fork.
 const REFUSING_FORKS: &str = "fork_pull_requests_disabled";
+
+/// The sign-in of the page, which has a form of its own.
+const SIGN_IN: [&str; 3] = [
+    "web_admin_user",
+    "web_admin_password_hash",
+    "mcp_token_hash",
+];
 
 /// The values a registration can have in the file, each with the setting
 /// whose environment variable replaces it.
@@ -804,8 +811,18 @@ fn document(text: &str) -> Result<DocumentMut, SettingsError> {
     text.parse().map_err(|_| SettingsError::Changed)
 }
 
+/// What tells the settings in `text` from others. The sign-in of the page is
+/// no part of it: [`SettingsStore::set_hidden`] changes it while a form with
+/// the other settings is open.
 fn revision(text: &str) -> String {
-    BASE64_URL_SAFE_NO_PAD.encode(digest(&SHA256, text.as_bytes()))
+    let shown = text.parse::<DocumentMut>().map(|mut document| {
+        for key in SIGN_IN {
+            document.remove(key);
+        }
+        document.to_string()
+    });
+    let shown = shown.as_deref().unwrap_or(text);
+    BASE64_URL_SAFE_NO_PAD.encode(digest(&SHA256, shown.as_bytes()))
 }
 
 /// Whether a new file can take the place of `path`.

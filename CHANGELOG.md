@@ -40,6 +40,7 @@
 - A connection that breaks while GitHub names the download addresses of the actions no longer fails the job at once. The runner asks again.
 - After a crash, the start ends the programs that the jobs on the host left running, before it empties their workspaces.
 - A full disk no longer blocks the name of a registration that could not be written.
+- The settings page saves again after you changed the password or the MCP token on it. Before, it told that the config file was changed in between.
 
 ## [2.0.0] - 2027-01-01
 
