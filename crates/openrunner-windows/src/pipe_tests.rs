@@ -12,7 +12,7 @@ use windows_sys::Win32::Security::{
 };
 use windows_sys::Win32::System::Threading::{GetCurrentProcess, OpenProcessToken};
 
-use super::{ACCESS, Unreached, check_owner, exists, open, open_with, reach};
+use super::{ACCESS, Unreached, check_owner, open, open_with, reach};
 use crate::readers::other_reader;
 use crate::security::{current_user, grants};
 use crate::test_service::TestService;
@@ -122,18 +122,6 @@ async fn a_client_takes_a_pipe_of_the_account_that_runs_the_service() {
     let refused = check_owner("openrunner-test-missing", &client).unwrap_err();
     assert_eq!(refused.kind(), ErrorKind::PermissionDenied);
     assert!(refused.to_string().ends_with("S-1-5-19"), "{refused}");
-}
-
-#[tokio::test]
-async fn a_pipe_is_seen_without_a_client_and_also_while_it_serves_one() {
-    let name = name("seen");
-    assert!(!exists(OsStr::new(&name)).unwrap());
-    let mut server = open(OsStr::new(&name), true).unwrap();
-    assert!(exists(OsStr::new(&name)).unwrap());
-    let _client = ClientOptions::new().open(&name).unwrap();
-    server.connect().await.unwrap();
-    assert!(exists(OsStr::new(&name)).unwrap());
-    server.write_all(b"x").await.unwrap();
 }
 
 #[tokio::test]

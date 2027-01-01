@@ -586,8 +586,6 @@ fn run_registrations<T: Terminal + 'static>(
     // Before the read, so that a change during the start is seen later.
     let config_file = FileState::of(config_path);
     let config = load_config(config_path, env)?;
-    #[cfg(windows)]
-    crate::hosted::check_free(&config.data_dir)?;
     // A second process would clean up what the jobs of the first one use. One
     // with a JIT config leaves that alone.
     let _serving = match jit_config {

@@ -3,12 +3,15 @@
 #![cfg(windows)]
 #![cfg(test)]
 
+use std::ffi::OsStr;
+use std::fmt::Write;
 use std::fs;
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 use std::process::{Child, Command, ExitStatus, Stdio};
 use std::time::{Duration, Instant};
 
+use aws_lc_rs::digest::{SHA256, digest};
 use openrunner::registration::{
     OAuthCredentials, Registration, RegistrationDir, RunnerOptions, RunnerSettings,
 };
@@ -249,4 +252,21 @@ fn a_directory_that_is_served_already_gets_no_second_process() {
     assert!(second.stop().success());
     assert_eq!(first.child(), Some(child));
     assert!(first.stop().success());
+}
+
+/// Every local account can take the name of a pipe first.
+#[tokio::test]
+async fn a_pipe_of_another_program_does_not_keep_the_service_from_serving() {
+    let installation = Installation::new();
+    let dir = fs::canonicalize(installation.root.path()).unwrap();
+    let hash = digest(&SHA256, dir.as_os_str().as_encoded_bytes());
+    let mut name = r"\\.\pipe\openrunner-".to_owned();
+    for byte in &hash.as_ref()[..16] {
+        write!(name, "{byte:02x}").unwrap();
+    }
+    let _pipe = openrunner_windows::pipe::open(OsStr::new(&name), true).unwrap();
+    let mut service = installation.start();
+    installation.wait_until_serving(&service);
+    installation.wait_for_line("belongs to another running program", 1);
+    assert!(service.stop().success());
 }

@@ -38,22 +38,8 @@ fn name(data_dir: &Path) -> io::Result<OsString> {
     fs::canonicalize(data_dir).map(|dir| name_of(&dir).into())
 }
 
-/// Fails when another process serves `data_dir`. A directory that does not
-/// exist yet is served by none.
-pub(crate) fn check_free(data_dir: &Path) -> io::Result<()> {
-    let name = match name(data_dir) {
-        Ok(name) => name,
-        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(()),
-        Err(error) => return Err(error),
-    };
-    if openrunner_windows::pipe::exists(&name)? {
-        return Err(taken(&name));
-    }
-    Ok(())
-}
-
 fn taken(name: &OsStr) -> io::Error {
-    in_use(Path::new(name), "belongs to another running process")
+    in_use(Path::new(name), "belongs to another running program")
 }
 
 /// The pipe a serving process answers on; it goes with the process.

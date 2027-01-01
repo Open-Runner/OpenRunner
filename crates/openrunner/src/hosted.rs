@@ -9,13 +9,11 @@
 use std::fs::File;
 use std::io::{self, Read, Write};
 use std::os::windows::io::AsHandle;
-use std::path::Path;
 use std::sync::OnceLock;
 
 use tokio::sync::watch;
 
 use crate::console::Console;
-use crate::reload;
 
 /// The only argument of the process.
 pub const SERVE: &str = "--service-run";
@@ -64,20 +62,6 @@ pub async fn stopped() {
         return;
     }
     std::future::pending::<()>().await;
-}
-
-/// Refuses to serve `data_dir` while another process serves it: the one of a
-/// service process that died may still end its jobs. The service process
-/// tries again later.
-///
-/// # Errors
-///
-/// Another process serves the directory, or that is not known.
-pub fn check_free(data_dir: &Path) -> io::Result<()> {
-    if is_hosted() {
-        reload::check_free(data_dir)?;
-    }
-    Ok(())
 }
 
 /// The console of the process: what it writes goes to the log of the service.
