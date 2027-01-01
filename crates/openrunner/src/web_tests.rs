@@ -1452,21 +1452,65 @@ async fn every_file_of_the_page_is_served_with_its_kind() {
     .await;
 }
 
-/// Clients that connect and stay silent take every place until their
-/// headers are due; the next client is answered then.
+/// The start of a login whose body does not come.
+async fn slow_login(address: SocketAddr) -> TcpStream {
+    let mut stream = TcpStream::connect(address).await.unwrap();
+    let head = format!(
+        "POST {LOGIN} HTTP/1.1\r\nHost: {address}\r\nOrigin: http://{address}\r\nContent-Type: application/json\r\nContent-Length: 50\r\n\r\n{{"
+    );
+    stream.write_all(head.as_bytes()).await.unwrap();
+    stream
+}
+
+/// Clients without a login that stay silent or send slowly take every place.
+/// The admin still gets in, and who is in stays.
 #[tokio::test(flavor = "current_thread")]
-async fn silent_connections_lose_their_places() {
+async fn strangers_cannot_keep_the_admin_out() {
     Server::run(async |server| {
-        let mut silent = Vec::new();
-        for _ in 0..64 {
-            silent.push(TcpStream::connect(server.address).await.unwrap());
+        let cookie = server.cookie().await;
+        let mut known = TcpStream::connect(server.address).await.unwrap();
+        let session = format!(
+            "GET {SESSION} HTTP/1.1\r\nHost: {}\r\nCookie: {cookie}\r\n\r\n",
+            server.address
+        );
+        let mut asks = async || {
+            known.write_all(session.as_bytes()).await.unwrap();
+            let mut answer = [0; 2048];
+            let read = known.read(&mut answer).await.unwrap();
+            assert!(answer[..read].starts_with(b"HTTP/1.1 200 "), "{read}");
+        };
+        asks().await;
+        let mut strangers = Vec::new();
+        for _ in 0..70 {
+            strangers.push(TcpStream::connect(server.address).await.unwrap());
+            strangers.push(slow_login(server.address).await);
         }
-        let next = refusal(server.request(Method::GET, SESSION));
-        tokio::pin!(next);
-        let early = tokio::time::timeout(Duration::from_secs(2), &mut next).await;
-        assert!(early.is_err(), "{early:?}");
-        let answered = tokio::time::timeout(Duration::from_secs(20), next).await;
-        assert_eq!(answered.unwrap(), refused_with(401, "signed_out"));
+        let limit = Duration::from_secs(2);
+        // Another client, which has no connection yet.
+        let login = server.login(PASSWORD).build().unwrap();
+        let answer = Client::new().execute(login);
+        let answer = tokio::time::timeout(limit, answer).await.unwrap();
+        assert_eq!(answer.unwrap().status(), 200);
+        asks().await;
+        assert_eq!(server.terminal.borrow().errors, [""; 0]);
+    })
+    .await;
+}
+
+/// Each password takes a while to check, one after the other.
+#[tokio::test(flavor = "current_thread")]
+async fn a_login_is_refused_at_once_while_many_wait() {
+    Server::run(async |server| {
+        let logins = (0..20).map(|_| refusal(server.login("a wrong password")));
+        let answers = futures_util::future::join_all(logins).await;
+        let count = |expected: (u16, String)| {
+            let same = answers.iter().filter(|answer| **answer == expected);
+            same.count()
+        };
+        assert_eq!(count(refused_with(401, "wrong_login")), 8);
+        assert_eq!(count(refused_with(408, "timeout")), 12);
+        // The places are free again.
+        server.cookie().await;
     })
     .await;
 }

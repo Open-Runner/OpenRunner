@@ -10,7 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aws_lc_rs::constant_time::verify_slices_are_equal;
-use tokio::sync::Mutex;
+use tokio::sync::{Mutex, Semaphore};
 use tokio::time::Instant;
 
 use crate::config::Config;
@@ -36,6 +36,10 @@ const MAX_PEOPLE: usize = 500;
 
 /// The answer to a wrong login waits this long.
 const REFUSAL_WAIT: Duration = Duration::from_secs(1);
+
+/// The logins that may wait for the check of their passwords. Each one
+/// waits for those before it.
+const MAX_LOGINS: usize = 8;
 
 /// The login of the admin.
 #[derive(Clone, Debug, PartialEq, Eq)]
@@ -114,6 +118,8 @@ pub struct Access {
     /// Lets one password be checked at a time, so that logins take one
     /// processor at most.
     checking: Arc<Mutex<()>>,
+    /// The places of the logins whose password is checked or waits for it.
+    logins: Semaphore,
 }
 
 impl Access {
@@ -127,6 +133,7 @@ impl Access {
             sso: OnceCell::new(),
             changed: OnceCell::new(),
             checking: Arc::default(),
+            logins: Semaphore::new(MAX_LOGINS),
         }
     }
 
@@ -203,18 +210,21 @@ impl Access {
     ///
     /// # Errors
     ///
-    /// Fails when the password cannot be checked or the system gives no
-    /// random bytes.
+    /// Fails when the password cannot be checked, at once when too many
+    /// logins wait for that, and when the system gives no random bytes.
     pub async fn login(
         &self,
         user: &str,
         password: String,
     ) -> Result<Option<String>, PasswordError> {
+        let place = self.logins.try_acquire();
+        let place = place.map_err(|_| PasswordError::Busy)?;
         let known = self.credentials.borrow().clone();
         let valid = match &known {
             Some(known) => self.matches(known, user, password).await?,
             None => false,
         };
+        drop(place);
         // Another login may have been set while the password was checked.
         if !valid || *self.credentials.borrow() != known {
             tokio::time::sleep(REFUSAL_WAIT).await;

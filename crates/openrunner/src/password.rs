@@ -42,6 +42,8 @@ pub enum PasswordError {
     Random,
     #[error("cannot use the terminal: {0}")]
     Io(#[from] io::Error),
+    #[error("too many logins wait for the check of their passwords")]
+    Busy,
     #[error("the password was not checked: {0}")]
     NotChecked(#[from] tokio::task::JoinError),
 }

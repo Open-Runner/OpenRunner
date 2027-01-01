@@ -95,7 +95,7 @@ Both are off by default. While they are on, these rules hold:
 - `web_listen` takes only a loopback address. A reverse proxy on the same machine provides HTTPS for access from outside.
 - `config.toml` holds only a hash of the password (PBKDF2 with SHA-256 and a salt) and of the MCP token (SHA-256 of a random token), because a host job can read this file.
 - The service refuses requests for a host name that it does not know, and requests that another website sends from your browser.
-- The answer to a wrong password comes after one second. Nobody is locked out, so an attacker cannot lock you out either.
+- The answer to a wrong password comes after one second. Nobody is locked out, so an attacker cannot lock you out either. When requests without a login fill every connection, a new one closes the oldest. Sessions, MCP clients and the servers of a center keep their connections.
 - Sessions are only in memory. The session cookie is `HttpOnly`, `Secure`, and `SameSite=Strict`.
 - An open session alone changes neither the password, the MCP token nor the [SSO settings](web-interface.md#signing-in-with-sso). Each of these changes needs the password again, or a new login at the provider. MCP and a center cannot change them at all.
 - The SSO settings with the client secret are in `sso.json` in the data directory, with mode `0600`. No page, command or log shows the secret. A host job runs as the same user, so it can read this file.

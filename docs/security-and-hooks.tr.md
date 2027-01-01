@@ -95,7 +95,7 @@ SELinux enforcing sistemlerde `deploy/install.sh`, SELinux politikasını gevşe
 - `web_listen` yalnızca loopback adresi kabul eder. Dışarıdan erişimde HTTPS'i aynı makinedeki bir reverse proxy sağlar.
 - `config.toml` şifrenin yalnızca hash'ini (salt ile PBKDF2 ve SHA-256) ve MCP token'ının yalnızca hash'ini (rastgele token'ın SHA-256 değeri) tutar, çünkü bir host job'ı bu dosyayı okuyabilir.
 - Servis, tanımadığı bir host adına gelen istekleri ve başka bir sitenin tarayıcınızdan gönderdiği istekleri reddeder.
-- Yanlış şifrenin cevabı bir saniye sonra gelir. Kimsenin girişi kilitlenmez, bu yüzden bir saldırgan sizin girişinizi de kilitleyemez.
+- Yanlış şifrenin cevabı bir saniye sonra gelir. Kimsenin girişi kilitlenmez, bu yüzden bir saldırgan sizin girişinizi de kilitleyemez. Giriş yapılmadan gönderilen çok sayıda istek bütün bağlantıları doldurursa her yeni istek bunların en eskisini kapatır. Açık oturumların, MCP istemcilerinin ve merkeze bağlı sunucuların bağlantıları korunur.
 - Oturumlar yalnızca bellekte durur. Oturum cookie'si `HttpOnly`, `Secure` ve `SameSite=Strict` özelliklidir.
 - Açık bir oturum tek başına şifreyi, MCP token'ını ve [SSO ayarlarını](web-interface.tr.md#sso-ile-giris) değiştiremez. Bu değişikliklerin her biri şifreyi yeniden veya sağlayıcıda yeni bir giriş ister. MCP ve merkez bunları hiç değiştiremez.
 - SSO ayarları ve client secret, veri dizinindeki `sso.json` dosyasında `0600` izniyle durur. Hiçbir sayfa, komut veya log secret'ı göstermez. Host job'ı aynı kullanıcıyla çalıştığı için bu dosyayı okuyabilir.

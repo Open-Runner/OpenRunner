@@ -9,6 +9,7 @@
 //! and MCP only with a token.
 
 use std::cell::RefCell;
+use std::collections::BTreeMap;
 use std::convert::Infallible;
 use std::error::Error;
 use std::fmt;
@@ -34,7 +35,7 @@ use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use tokio::net::{TcpListener, TcpStream};
 use tokio::sync::{mpsc, watch};
-use tokio::task::JoinSet;
+use tokio::task::{AbortHandle, JoinError, JoinSet};
 use tokio::time::Instant;
 
 use crate::access::{Access, SESSION_LIFE, User};
@@ -50,6 +51,7 @@ use crate::manage::Manager;
 use crate::mcp;
 use crate::member;
 use crate::operation::{Operation, OperationError};
+use crate::password::PasswordError;
 use crate::restart::RestartError;
 use crate::serve::turned;
 use crate::settings::{EXTRA_ENV, SettingsChange, SettingsError};
@@ -73,6 +75,8 @@ const COOKIE: &str = "__Host-openrunner";
 /// How long the browser keeps the theme and the language.
 const PREFERENCE_LIFE: Duration = Duration::from_hours(365 * 24);
 
+/// The connections at once. When all places are taken, a new one gets the place
+/// of the oldest one that has shown no session and no token.
 const MAX_CONNECTIONS: usize = 64;
 const MAX_BODY: usize = 64 * 1024;
 /// The most a connection keeps of a request that is read, headers included.
@@ -313,7 +317,12 @@ struct Site {
     /// Lines for the log of the service.
     log_lines: mpsc::UnboundedSender<(LogLevel, String)>,
     links: mpsc::UnboundedSender<MemberLink>,
+    strangers: RefCell<BTreeMap<Place, AbortHandle>>,
 }
+
+/// The number of a connection, a later one for a newer connection.
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+struct Place(u64);
 
 /// The connection of a member that is about to change to a websocket.
 struct MemberLink {
@@ -325,6 +334,21 @@ impl Site {
     fn log(&self, level: LogLevel, line: String) {
         // The receiver is gone only when the server ends.
         self.log_lines.send((level, line)).ok();
+    }
+
+    /// Keeps the connection of `request`, which has shown a session or a
+    /// token, until it ends.
+    fn keep<B>(&self, request: &Request<B>) {
+        if let Some(place) = request.extensions().get::<Place>() {
+            self.strangers.borrow_mut().remove(place);
+        }
+    }
+
+    /// Ends the oldest connection that has shown neither.
+    fn end_stranger(&self) {
+        if let Some((_, stranger)) = self.strangers.borrow_mut().pop_first() {
+            stranger.abort();
+        }
     }
 
     /// Tells that the server had an error.
@@ -407,13 +431,16 @@ pub async fn serve<T: Terminal>(
         manager,
         names: local_names(listener.local_addr()?),
         log_lines,
+        strangers: RefCell::default(),
     });
     let mut connections = JoinSet::new();
     let mut accept_from = Instant::now();
+    let mut next = Place(0);
     loop {
+        let can_accept = can_accept(&connections, &site);
         let failure = tokio::select! {
             () = turned(&mut shutdown) => return Ok(()),
-            Some(ended) = connections.join_next() => ended.err().map(|error| error.to_string()),
+            Some(ended) = connections.join_next() => broken(ended),
             Some((level, line)) = told.recv() => {
                 terminal.borrow_mut().log(level, &line)?;
                 None
@@ -431,10 +458,11 @@ pub async fn serve<T: Terminal>(
                 Ok(None) => None,
                 Err(error) => Some(error.to_string()),
             },
-            stream = accept(&listener, accept_from), if connections.len() < MAX_CONNECTIONS => {
+            stream = accept(&listener, accept_from), if can_accept => {
                 match stream {
                     Ok(stream) => {
-                        connections.spawn_local(serve_connection(stream, Rc::clone(&site)));
+                        take(stream, next, &mut connections, &site);
+                        next = Place(next.0 + 1);
                         None
                     }
                     Err(error) => {
@@ -450,6 +478,26 @@ pub async fn serve<T: Terminal>(
                 .write_error(&told_as_error(&failure))?;
         }
     }
+}
+
+/// Whether a new connection finds a place, its own or the one of a stranger.
+fn can_accept(connections: &JoinSet<()>, site: &Site) -> bool {
+    connections.len() < MAX_CONNECTIONS || !site.strangers.borrow().is_empty()
+}
+
+/// Serves `stream` as a stranger.
+fn take(stream: TcpStream, place: Place, connections: &mut JoinSet<()>, site: &Rc<Site>) {
+    if connections.len() >= MAX_CONNECTIONS {
+        site.end_stranger();
+    }
+    let task = connections.spawn_local(serve_connection(stream, Rc::clone(site), place));
+    site.strangers.borrow_mut().insert(place, task);
+}
+
+/// Why a connection broke; none for one that ended or lost its place.
+fn broken(ended: Result<(), JoinError>) -> Option<String> {
+    let failure = ended.err().filter(|error| !error.is_cancelled());
+    failure.map(|error| error.to_string())
 }
 
 async fn accept(listener: &TcpListener, from: Instant) -> io::Result<TcpStream> {
@@ -471,8 +519,9 @@ async fn keep_member(link: MemberLink, center: Rc<Center>) -> Option<String> {
     Some(format!("The connection of another server ended: {failure}"))
 }
 
-async fn serve_connection(stream: TcpStream, site: Rc<Site>) {
-    let service = service_fn(|request| {
+async fn serve_connection(stream: TcpStream, site: Rc<Site>, place: Place) {
+    let service = service_fn(|mut request: Request<Incoming>| {
+        request.extensions_mut().insert(place);
         let site = Rc::clone(&site);
         async move { Ok::<_, Infallible>(answer(request, &site).await) }
     });
@@ -485,6 +534,7 @@ async fn serve_connection(stream: TcpStream, site: Rc<Site>) {
     // It fails when the client goes away or sends no request, and then
     // nobody is left to answer.
     connection.await.ok();
+    site.strangers.borrow_mut().remove(&place);
 }
 
 async fn answer(request: Request<Incoming>, site: &Site) -> Answer {
@@ -776,6 +826,7 @@ fn bearer(headers: &HeaderMap) -> Option<&str> {
 /// Answers an MCP client.
 async fn answer_mcp(request: Request<Incoming>, site: &Site) -> Result<Answer, Refusal> {
     check_client(&request, site)?;
+    site.keep(&request);
     let headers = request.headers().clone();
     // The client reaches the server under this name, which was checked.
     let host = only_value(&headers, &header::HOST).unwrap_or_default();
@@ -959,6 +1010,7 @@ async fn answer_guarded(
     let token = cookie(request.headers(), COOKIE).ok_or(SIGNED_OUT)?;
     let token = token.to_owned();
     let user = site.access.user(&token).ok_or(SIGNED_OUT)?;
+    site.keep(&request);
     let mut answer = match guarded {
         Guarded::Servers
         | Guarded::ServerCode
@@ -1334,7 +1386,10 @@ async fn login(request: Request<Incoming>, access: &Access) -> Result<Answer, Re
     let token = access
         .login(&login.user, login.password)
         .await
-        .map_err(|error| Refusal::internal(&error))?
+        .map_err(|error| match error {
+            PasswordError::Busy => TIMEOUT,
+            error => Refusal::internal(&error),
+        })?
         .ok_or(WRONG_LOGIN)?;
     let mut answer = json_answer(&json!({ "user": login.user }));
     set_cookie(&mut answer, COOKIE, &token, SESSION_LIFE)?;

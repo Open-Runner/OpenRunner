@@ -25,6 +25,7 @@
 - `hashFiles` no longer holds up the other jobs, the web interface and the connections to GitHub while it reads files. It ends after 120 seconds, and a named pipe in the workspace fails the step and no longer stops the service.
 - A server that changes from its own GitHub App to a center, or back, adds its registrations for the same repositories again. It took its own rows on GitHub for those of another server before.
 - A repository that was renamed on GitHub keeps its registration with its own settings, such as `execution_mode` and `fork_pull_requests`. It got a new registration without them before. On a server of a center, this needs the new version on both.
+- Slow requests and many wrong passwords from people without a login can no longer keep you out of the web interface, MCP and the center.
 
 ## [2.0.0] - 2027-01-01
 
