@@ -1022,7 +1022,7 @@ fn clean_workspace_arguments_preserve_shell_positional_arg_and_selinux() {
             ID,
             "sh",
             "-c",
-            "find \"$1\" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +",
+            "rm -rf -- \"$1\"/* \"$1\"/.[!.]* \"$1\"/..?*",
             "_",
             "/__w/repo/repo"
         ]
@@ -1035,32 +1035,66 @@ fn clean_workspace_arguments_preserve_shell_positional_arg_and_selinux() {
     );
     assert_eq!(run_parts.last().map(String::as_str), Some("/__w/repo/repo"));
     assert!(
-        run_parts.contains(&"find \"$1\" -mindepth 1 -maxdepth 1 -exec rm -rf -- {} +".to_owned()),
+        run_parts.contains(&"rm -rf -- \"$1\"/* \"$1\"/.[!.]* \"$1\"/..?*".to_owned()),
         "{run_parts:?}"
     );
 }
 
-#[tokio::test]
-async fn real_sh_cleanup_command_removes_regular_and_dot_files() {
-    let Ok(dir) = tempfile::tempdir() else {
-        panic!("create temp dir");
-    };
-    let ws = dir.path();
-    assert!(std::fs::write(ws.join("plain.txt"), b"x").is_ok());
-    assert!(std::fs::write(ws.join(".hidden"), b"y").is_ok());
-    assert!(std::fs::create_dir_all(ws.join("sub/.nested")).is_ok());
-    let cmd_str = args::clean_workspace_exec_arguments(ID, &ws.to_string_lossy());
-    let parts = process::split_arguments(&cmd_str);
-    let sh_script = &parts[6];
-    let target = &parts[8];
-    let status = std::process::Command::new("sh")
-        .args(["-c", sh_script, "_", target])
-        .status();
-    let Ok(status) = status else {
-        panic!("run sh");
-    };
-    assert!(status.success());
-    assert_eq!(crate::prepare::is_dir_empty(ws).ok(), Some(true));
+/// Runs the script of the argument text `text` in a shell whose `PATH` has
+/// only `programs`, as in a small image.
+fn run_script(text: &str, programs: &[&str]) -> std::process::ExitStatus {
+    let bin = tempfile::tempdir().unwrap();
+    for name in programs {
+        let program = ["/bin", "/usr/bin", "/usr/sbin"]
+            .map(|dir| Path::new(dir).join(name))
+            .into_iter()
+            .find(|path| path.exists());
+        std::os::unix::fs::symlink(program.unwrap(), bin.path().join(name)).unwrap();
+    }
+    let parts = process::split_arguments(text);
+    std::process::Command::new("/bin/sh")
+        .args(&parts[5..])
+        .env("PATH", bin.path())
+        .status()
+        .unwrap()
+}
+
+/// `amazonlinux:2023` has `rm` and no `find`.
+#[test]
+fn the_workspace_is_emptied_in_an_image_without_find() {
+    let dir = tempfile::tempdir().unwrap();
+    let outside = dir.path().join("outside");
+    std::fs::create_dir(&outside).unwrap();
+    std::fs::write(outside.join("kept"), b"x").unwrap();
+    let ws = dir.path().join("a \"b\" $c");
+    std::fs::create_dir_all(ws.join("sub/.nested")).unwrap();
+    for name in [
+        "plain.txt",
+        ".hidden",
+        "..two-dots",
+        "-rf",
+        "with space",
+        "*",
+    ] {
+        std::fs::write(ws.join(name), b"y").unwrap();
+    }
+    std::os::unix::fs::symlink(&outside, ws.join("link")).unwrap();
+    let text = args::clean_workspace_exec_arguments(ID, &ws.to_string_lossy());
+    assert!(run_script(&text, &["rm"]).success());
+    assert_eq!(crate::prepare::is_dir_empty(&ws).ok(), Some(true));
+    assert!(outside.join("kept").exists());
+    // An empty one is no failure.
+    assert!(run_script(&text, &["rm"]).success());
+}
+
+#[test]
+fn the_owner_is_restored_in_an_image_without_find() {
+    let dir = tempfile::tempdir().unwrap();
+    std::fs::write(dir.path().join("tool"), b"x").unwrap();
+    let (uid, gid) = (own_uid(), rustix::process::getegid().as_raw());
+    let text = args::own_dir_exec_arguments(ID, &dir.path().to_string_lossy(), uid, gid);
+    assert!(run_script(&text, &["chown"]).success());
+    assert!(!run_script(&text, &[]).success());
 }
 
 #[tokio::test]
@@ -1147,7 +1181,7 @@ fn own_uid() -> u32 {
 /// The argument text of the owner restore of [`ID`]'s `/__t` for `uid`.
 fn own_text(uid: u32) -> String {
     format!(
-        "exec --user 0 {ID} sh -c \"find \\\"$1\\\" ! -user \\\"$2\\\" -exec chown -h \\\"$2:$3\\\" {{}} +\" _ \"/__t\" {uid} {TOOLS_GID}"
+        "exec --user 0 {ID} sh -c \"find \\\"$1\\\" ! -user \\\"$2\\\" -exec chown -h \\\"$2:$3\\\" {{}} + || chown -hR \\\"$2:$3\\\" \\\"$1\\\"\" _ \"/__t\" {uid} {TOOLS_GID}"
     )
 }
 
@@ -1306,7 +1340,8 @@ async fn a_canceled_owner_restore_ends_the_stop() {
 /// as its positional parameters, so a directory text is never shell code.
 #[test]
 fn the_owner_restore_passes_the_script_and_its_parameters_apart() {
-    let script = "find \"$1\" ! -user \"$2\" -exec chown -h \"$2:$3\" {} +";
+    let script =
+        "find \"$1\" ! -user \"$2\" -exec chown -h \"$2:$3\" {} + || chown -hR \"$2:$3\" \"$1\"";
     for dir in ["/__t", "/t \"$(id)\" \\"] {
         let text = args::own_dir_exec_arguments(ID, dir, 1001, 1002);
         assert_eq!(
@@ -1322,7 +1357,8 @@ fn the_owner_restore_passes_the_script_and_its_parameters_apart() {
 /// the ids reach the shell apart from it.
 #[test]
 fn the_repair_container_mounts_the_host_path_as_one_argument() {
-    let script = "find \"$1\" ! -user \"$2\" -exec chown -h \"$2:$3\" {} +";
+    let script =
+        "find \"$1\" ! -user \"$2\" -exec chown -h \"$2:$3\" {} + || chown -hR \"$2:$3\" \"$1\"";
     let host = "/srv/a b\"c";
     let text = args::own_dir_run_arguments("ubuntu:24.04", host, (1001, 1002), true);
     assert_eq!(
@@ -1454,7 +1490,7 @@ async fn the_repair_container_gives_the_tool_cache_back_without_a_warning() {
         script.calls(),
         [(
             format!(
-                "run --rm --user 0 -v \"{}\":\"/__t\" --entrypoint sh ubuntu:24.04 -c \"find \\\"$1\\\" ! -user \\\"$2\\\" -exec chown -h \\\"$2:$3\\\" {{}} +\" _ \"/__t\" {uid} {TOOLS_GID}",
+                "run --rm --user 0 -v \"{}\":\"/__t\" --entrypoint sh ubuntu:24.04 -c \"find \\\"$1\\\" ! -user \\\"$2\\\" -exec chown -h \\\"$2:$3\\\" {{}} + || chown -hR \\\"$2:$3\\\" \\\"$1\\\"\" _ \"/__t\" {uid} {TOOLS_GID}",
                 tools.path().display()
             ),
             false

@@ -158,18 +158,23 @@ pub fn escape(value: &str) -> String {
     format!("\"{}\"", double_end_run(&out))
 }
 
+/// The shell script, quoted for the argument text, that removes every entry
+/// under `$1`. Some images have no `find`. A pattern without a match stays as
+/// it is and names nothing.
+const EMPTY_SCRIPT: &str = "rm -rf -- \\\"$1\\\"/* \\\"$1\\\"/.[!.]* \\\"$1\\\"/..?*";
+
 /// Removes every entry under the container working directory as root.
 pub(super) fn clean_workspace_exec_arguments(container_id: &str, workdir: &str) -> String {
     format!(
-        "exec --user 0 {container_id} sh -c \"find \\\"$1\\\" -mindepth 1 -maxdepth 1 -exec rm -rf -- {{}} +\" _ {}",
+        "exec --user 0 {container_id} sh -c \"{EMPTY_SCRIPT}\" _ {}",
         escape(workdir)
     )
 }
 
 /// The shell script, quoted for the argument text, that gives every entry
 /// under `$1` that user `$2` does not own to `$2:$3`, without following
-/// symlinks.
-const OWN_SCRIPT: &str = "find \\\"$1\\\" ! -user \\\"$2\\\" -exec chown -h \\\"$2:$3\\\" {} +";
+/// symlinks. An image without `find` gives every entry to them.
+const OWN_SCRIPT: &str = "find \\\"$1\\\" ! -user \\\"$2\\\" -exec chown -h \\\"$2:$3\\\" {} + || chown -hR \\\"$2:$3\\\" \\\"$1\\\"";
 
 /// The tool cache directory inside the containers that mount it.
 const TOOLS_TARGET: &str = "/__t";
@@ -209,7 +214,7 @@ pub(super) fn clean_dir_run_arguments(
 ) -> String {
     let suffix = if selinux { ":z" } else { "" };
     format!(
-        "run --rm --user 0 --label {} -v \"{}\":\"{}\"{suffix} --entrypoint sh {} -c \"find \\\"$1\\\" -mindepth 1 -maxdepth 1 -exec rm -rf -- {{}} +\" _ {}",
+        "run --rm --user 0 --label {} -v \"{}\":\"{}\"{suffix} --entrypoint sh {} -c \"{EMPTY_SCRIPT}\" _ {}",
         label,
         host_dir.replace('"', "\\\""),
         workdir.replace('"', "\\\""),
