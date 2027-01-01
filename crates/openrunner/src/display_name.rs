@@ -15,7 +15,7 @@ use openrunner_worker::mask::SecretMasker;
 use openrunner_worker::queue::Sender;
 use openrunner_worker::timeline::{StepRun, Timeline};
 
-use crate::expression_log::traced;
+use crate::expression_log::traced_step;
 
 /// Prefix added when the display name comes from a script, repository or
 /// container step reference.
@@ -167,7 +167,7 @@ impl StepDisplayName {
     /// # Errors
     ///
     /// [`LogError`] when a debug line cannot be written.
-    pub fn try_update<S: Sender>(
+    pub async fn try_update<S: Sender>(
         &mut self,
         step: &Step,
         files: &[String],
@@ -175,11 +175,12 @@ impl StepDisplayName {
         timeline: &mut Timeline<'_, S>,
         run: &mut StepRun,
     ) -> Result<bool, LogError> {
-        let updated = traced(timeline, run, |log| {
+        let updated = traced_step(timeline, run, contexts, |log| {
             let templates =
                 Templates::new(files, contexts, Functions::Step).with_trace(log.trace());
             self.evaluate_with(step, &templates, |name| log.mask(name))
-        })?;
+        })
+        .await?;
         if let Some(line) = self.take_debug() {
             timeline.debug(run, &line)?;
         }
@@ -597,19 +598,16 @@ mod tests {
                 timeline.set_debug(true);
                 let mut run = timeline.step(STEP_ID, "Node ${{ matrix.node }}")?;
                 timeline.start(&mut run);
-                assert!(state.try_update(&step, &[], &contexts, &mut timeline, &mut run)?);
+                let updated = state.try_update(&step, &[], &contexts, &mut timeline, &mut run);
+                assert!(updated.await?);
                 assert!(
                     broken_state
                         .evaluate(&broken, &templates, timeline.masker())
                         .is_err()
                 );
-                assert!(broken_state.try_update(
-                    &broken,
-                    &[],
-                    &contexts,
-                    &mut timeline,
-                    &mut run
-                )?);
+                let updated =
+                    broken_state.try_update(&broken, &[], &contexts, &mut timeline, &mut run);
+                assert!(updated.await?);
                 let record = timeline.complete(run, TaskResult::Succeeded)?;
                 assert_eq!(record.name, "Node 20");
                 timeline.end()

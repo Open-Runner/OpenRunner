@@ -15,7 +15,7 @@ use openrunner_protocol::job_message::{
     ContextData, JobBody, Step, StepReference, Token, TokenValue,
 };
 use openrunner_protocol::run_service::{OutputValue, Telemetry};
-use openrunner_template::{Functions, Templates, Trace};
+use openrunner_template::{Contexts, Functions, Templates, Trace};
 use openrunner_worker::containers::{self, Cli, ContainerError, Start, State, StopOptions};
 use openrunner_worker::log::LogError;
 use openrunner_worker::mask;
@@ -39,11 +39,11 @@ use crate::actions::{self, ActionStore, LoadedAction, PreStepSpec};
 
 use crate::contexts::{self, JobContexts, StepResult};
 use crate::display_name::StepDisplayName;
-use crate::expression_log::traced;
+use crate::expression_log::{ExpressionLog, searched, traced, traced_step};
 use crate::job::{SHUTDOWN_SIGNAL, Stop, signalled};
 use crate::script::{
     self, HookHost, HookSpec, HookStage, Host as ScriptHost, Job as ScriptJob,
-    Outcome as ScriptOutcome, Ran as ScriptRan,
+    Outcome as ScriptOutcome, Ran as ScriptRan, Sink,
 };
 use crate::set_up::{ExecutionMode, Prepared};
 use crate::setup::{HookStep, JobSettings, PreparedJob, Reached};
@@ -974,7 +974,7 @@ async fn run_lifecycle_step<S: Sender>(
     state: &mut LoopState<'_>,
 ) -> Result<(), LogError> {
     timeline.start(&mut record);
-    if let Err(error) = open_step_context(timeline, &mut record, step, env.body, state)? {
+    if let Err(error) = open_step_context(timeline, &mut record, step, env.body, state).await? {
         timeline.error(&mut record, &error)?;
         return complete_lifecycle_status(timeline, record, step, state, TaskResult::Failed);
     }
@@ -1001,9 +1001,17 @@ async fn dispatch_lifecycle_condition<S: Sender>(
     current_stop: Stop,
     state: &mut LoopState<'_>,
 ) -> Result<(), LogError> {
-    let evaluated = traced(timeline, &mut record, |log| {
-        eval_condition_expr(env.body, spec.condition, state, log.trace())
-    })?;
+    let values = state.contexts.contexts();
+    let evaluated = traced_step(timeline, &mut record, &values, |log| {
+        eval_condition_expr(
+            env.body,
+            spec.condition,
+            &values,
+            state.job_result,
+            log.trace(),
+        )
+    })
+    .await?;
     match evaluated {
         Ok(true) => {
             timeline.debug(&mut record, &format!("Starting: {}", spec.display_name))?;
@@ -1035,6 +1043,7 @@ async fn dispatch_lifecycle_condition<S: Sender>(
                 state,
                 false,
             )
+            .await
         }
         Ok(false) => complete_lifecycle_status(timeline, record, step, state, TaskResult::Skipped),
         Err(error) => {
@@ -1066,14 +1075,14 @@ fn complete_lifecycle_status<S: Sender>(
 fn eval_condition_expr(
     body: &JobBody,
     condition: &str,
-    state: &LoopState<'_>,
+    values: &Contexts<'_>,
+    job_result: Option<TaskResult>,
     trace: Option<&dyn Trace>,
 ) -> Result<bool, String> {
-    let values = state.contexts.contexts();
-    let templates = Templates::new(&body.file_table, &values, Functions::Step).with_trace(trace);
+    let templates = Templates::new(&body.file_table, values, Functions::Step).with_trace(trace);
     let token = Token::new(TokenValue::Expression(condition.to_owned()));
     templates
-        .step_if(Some(&token), to_job_status(state.job_result))
+        .step_if(Some(&token), to_job_status(job_result))
         .map_err(|error| error.to_string())
 }
 
@@ -1105,7 +1114,7 @@ async fn run_one_step<S: Sender>(
     state: &mut LoopState<'_>,
 ) -> Result<(), LogError> {
     timeline.start(&mut record);
-    if let Err(error) = open_step_context(timeline, &mut record, step, env.body, state)? {
+    if let Err(error) = open_step_context(timeline, &mut record, step, env.body, state).await? {
         timeline.error(&mut record, &error)?;
         return finish_step(
             timeline,
@@ -1147,7 +1156,8 @@ async fn dispatch_step<S: Sender>(
             true,
         );
     }
-    match evaluate_condition(timeline, &mut record, step, env.body, &mut display, state)? {
+    let runs = evaluate_condition(timeline, &mut record, step, env.body, &mut display, state);
+    match runs.await? {
         Ok(true) => {
             execute_and_complete_step(timeline, env, step, record, &display, current_stop, state)
                 .await
@@ -1179,27 +1189,27 @@ async fn dispatch_step<S: Sender>(
 }
 
 /// [`prepare_step_context`] with the log of the step `record`.
-fn open_step_context<S: Sender>(
+async fn open_step_context<S: Sender>(
     timeline: &mut Timeline<'_, S>,
     record: &mut StepRun,
     step: &Step,
     body: &JobBody,
     state: &mut LoopState<'_>,
 ) -> Result<Result<(), String>, LogError> {
-    traced(timeline, record, |log| {
-        let contexts = &mut state.contexts;
-        prepare_step_context(step, body, &state.job_env, contexts, log.trace())
-    })
+    let mut sink = ScriptSink::new(timeline, record);
+    let contexts = &mut state.contexts;
+    let opened = prepare_step_context(step, body, &state.job_env, contexts, &mut sink).await;
+    sink.finish().map(|()| opened)
 }
 
 /// Opens the contexts of `step`: the environment of the job, its name, and
 /// its own `env`.
-pub(crate) fn prepare_step_context(
+pub(crate) async fn prepare_step_context(
     step: &Step,
     body: &JobBody,
     job_env: &[(String, String)],
     contexts: &mut JobContexts,
-    trace: Option<&dyn Trace>,
+    log: &mut dyn Sink,
 ) -> Result<(), String> {
     contexts.open_steps();
     contexts.clear_env();
@@ -1208,17 +1218,20 @@ pub(crate) fn prepare_step_context(
     }
     contexts.set_github("action", step.name.clone().map(ContextData::String));
     let values = contexts.contexts();
-    let pairs = Templates::new(&body.file_table, &values, Functions::Step)
-        .with_trace(trace)
-        .step_env(step.environment.as_ref())
-        .map_err(|error| error.to_string())?;
-    for (key, value) in pairs {
+    let pairs = {
+        let log = ExpressionLog::new(log);
+        let templates =
+            Templates::new(&body.file_table, &values, Functions::Step).with_trace(log.trace());
+        let env = || templates.step_env(step.environment.as_ref());
+        searched(&values, Some(&log), env).await
+    };
+    for (key, value) in pairs.map_err(|error| error.to_string())? {
         contexts.set_step_env(&key, &value);
     }
     Ok(())
 }
 
-fn evaluate_condition<S: Sender>(
+async fn evaluate_condition<S: Sender>(
     timeline: &mut Timeline<'_, S>,
     record: &mut StepRun,
     step: &Step,
@@ -1227,10 +1240,18 @@ fn evaluate_condition<S: Sender>(
     state: &LoopState<'_>,
 ) -> Result<Result<bool, String>, LogError> {
     let values = state.contexts.contexts();
-    let _ = display.try_update(step, &body.file_table, &values, timeline, record)?;
-    traced(timeline, record, |log| {
-        eval_condition_expr(body, &step.condition, state, log.trace())
+    let updated = display.try_update(step, &body.file_table, &values, timeline, record);
+    let _ = updated.await?;
+    traced_step(timeline, record, &values, |log| {
+        eval_condition_expr(
+            body,
+            &step.condition,
+            &values,
+            state.job_result,
+            log.trace(),
+        )
     })
+    .await
 }
 
 async fn execute_and_complete_step<S: Sender>(
@@ -1243,7 +1264,8 @@ async fn execute_and_complete_step<S: Sender>(
     state: &mut LoopState<'_>,
 ) -> Result<(), LogError> {
     timeline.debug(&mut record, &format!("Starting: {}", display.name()))?;
-    let step_timeout = evaluate_step_timeout(timeline, &mut record, step, env, &state.contexts)?;
+    let step_timeout = evaluate_step_timeout(timeline, &mut record, step, env, &state.contexts);
+    let step_timeout = step_timeout.await?;
     let ran = match &step.reference {
         StepReference::Script => {
             let ran = run_script_step(
@@ -1293,10 +1315,11 @@ async fn execute_and_complete_step<S: Sender>(
         state,
         true,
     )
+    .await
 }
 
 #[expect(clippy::too_many_arguments, reason = "step completion helper")]
-fn complete_ran_step<S: Sender>(
+async fn complete_ran_step<S: Sender>(
     timeline: &mut Timeline<'_, S>,
     mut record: StepRun,
     step: &Step,
@@ -1317,7 +1340,8 @@ fn complete_ran_step<S: Sender>(
         body,
         &state.contexts,
         raw_result,
-    )?;
+    )
+    .await?;
     timeline.debug(&mut record, &format!("Finishing: {display_name}"))?;
     finish_step(
         timeline,
@@ -1621,7 +1645,7 @@ impl<'t, 'q, S: Sender> ScriptSink<'t, 'q, S> {
     }
 }
 
-impl<S: Sender> script::Sink for ScriptSink<'_, '_, S> {
+impl<S: Sender> Sink for ScriptSink<'_, '_, S> {
     fn command(&mut self, text: &str) {
         self.keep(|timeline, step| timeline.command(step, text));
     }
@@ -1663,7 +1687,7 @@ impl<S: Sender> script::Sink for ScriptSink<'_, '_, S> {
     }
 }
 
-fn evaluate_step_timeout<S: Sender>(
+async fn evaluate_step_timeout<S: Sender>(
     timeline: &mut Timeline<'_, S>,
     record: &mut StepRun,
     step: &Step,
@@ -1673,12 +1697,13 @@ fn evaluate_step_timeout<S: Sender>(
     let Some(token) = step.timeout_in_minutes.as_ref() else {
         return Ok(None);
     };
-    let evaluated = traced(timeline, record, |log| {
-        let values = contexts.contexts();
+    let values = contexts.contexts();
+    let evaluated = traced_step(timeline, record, &values, |log| {
         Templates::new(&env.body.file_table, &values, Functions::Step)
             .with_trace(log.trace())
             .step_timeout(Some(token))
-    })?;
+    })
+    .await?;
     match evaluated {
         Ok(minutes) if minutes <= 0 => Ok(None),
         Ok(minutes) => {
@@ -1799,7 +1824,7 @@ fn record_script_outcome<S: Sender>(
     })
 }
 
-fn apply_continue_on_error<S: Sender>(
+async fn apply_continue_on_error<S: Sender>(
     timeline: &mut Timeline<'_, S>,
     record: &mut StepRun,
     step: &Step,
@@ -1810,12 +1835,13 @@ fn apply_continue_on_error<S: Sender>(
     if raw != TaskResult::Failed || step.continue_on_error.is_none() {
         return Ok((raw, raw));
     }
-    let evaluated = traced(timeline, record, |log| {
-        let values = contexts.contexts();
+    let values = contexts.contexts();
+    let evaluated = traced_step(timeline, record, &values, |log| {
         Templates::new(&body.file_table, &values, Functions::Step)
             .with_trace(log.trace())
             .step_continue_on_error(step.continue_on_error.as_ref())
-    })?;
+    })
+    .await?;
     match evaluated {
         Ok(true) => Ok((TaskResult::Failed, TaskResult::Succeeded)),
         Ok(false) => Ok((TaskResult::Failed, TaskResult::Failed)),

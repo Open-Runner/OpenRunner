@@ -331,7 +331,7 @@ async fn the_condition_of_a_job_reads_the_jobs_that_it_needs() {
         let github = [("event_name".to_owned(), event)].into_iter().collect();
         let github = ContextData::Dictionary(github);
         let contexts = Contexts::new([("github", Some(&github))].into_iter());
-        let checked = check(&job, &needs, &contexts, Duration::from_secs(60));
+        let checked = check(&job, &needs, &contexts, Duration::from_secs(60)).await;
         let conclusion = checked.err().map(|refusal| refusal.conclusion);
         let expected = (!is_wanted).then_some(Conclusion::Skipped);
         assert_eq!(conclusion, expected, "{condition:?} {needs:?}");

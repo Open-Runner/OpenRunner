@@ -4,7 +4,9 @@ use std::cell::RefCell;
 use std::collections::{HashMap, HashSet};
 use std::ptr;
 
-use openrunner_expr::{Data, DataKind, EvalError, eq_ignore_case, fold};
+use openrunner_expr::{
+    Data, DataKind, EvalError, HashFound, HashSearch, Searches, eq_ignore_case, fold,
+};
 use openrunner_protocol::job_message::ContextData;
 
 /// For each dictionary looked up so far, by address: how many of its pairs
@@ -17,6 +19,10 @@ type Indexed = RefCell<HashMap<usize, usize>>;
 pub struct Contexts<'d> {
     values: Vec<(&'d str, Option<&'d ContextData>)>,
     indexed: Indexed,
+    searches: Searches,
+    /// While the evaluations leave their searches to the caller: the key
+    /// indexes from before the first of them.
+    deferred: RefCell<Option<HashMap<usize, usize>>>,
 }
 
 impl<'d> Contexts<'d> {
@@ -39,7 +45,43 @@ impl<'d> Contexts<'d> {
         Self {
             values,
             indexed: RefCell::new(HashMap::new()),
+            searches: Searches::default(),
+            deferred: RefCell::default(),
         }
+    }
+
+    /// From now on an evaluation that needs the files of a `hashFiles` fails
+    /// and leaves the search to [`Self::wanted_searches`]. Without this call
+    /// it searches them itself, which holds up everything on its thread.
+    pub fn defer_searches(&self) {
+        let mut deferred = self.deferred.borrow_mut();
+        deferred.get_or_insert_with(|| self.indexed.borrow().clone());
+    }
+
+    /// The searches that the last evaluation had no result for. With each of
+    /// them given, the evaluation has to run again. When there is none, the
+    /// results of this evaluation are forgotten.
+    #[must_use]
+    pub fn wanted_searches(&self) -> Vec<HashSearch> {
+        let wanted = self.searches.take_wanted();
+        if wanted.is_empty() {
+            self.searches.clear();
+            self.deferred.take();
+        } else if let Some(before) = &*self.deferred.borrow() {
+            // The next evaluation meets a key that is there twice as the
+            // first one did.
+            self.indexed.replace(before.clone());
+        }
+        wanted
+    }
+
+    /// Keeps the result of `search` for the next evaluation.
+    pub fn give_search(&self, search: HashSearch, found: HashFound) {
+        self.searches.give(search, found);
+    }
+
+    pub(crate) fn searches(&self) -> Option<&Searches> {
+        self.deferred.borrow().is_some().then_some(&self.searches)
     }
 
     /// The contexts as expression data.

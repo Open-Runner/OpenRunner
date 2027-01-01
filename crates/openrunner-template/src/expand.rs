@@ -4,7 +4,7 @@
 use std::rc::Rc;
 
 use openrunner_expr::{
-    Data, DataKind, Function, Item, Owned, StepStatus, Value, eq_ignore_case, parse,
+    Data, DataKind, Function, Item, Owned, Searches, StepStatus, Value, eq_ignore_case, parse,
 };
 use openrunner_protocol::job_message::Position;
 
@@ -65,6 +65,7 @@ pub(crate) struct Expressions<'c> {
     names: Vec<&'c str>,
     functions: &'static [Function],
     status: Option<StepStatus>,
+    searches: Option<&'c Searches>,
 }
 
 impl<'c> Expressions<'c> {
@@ -73,6 +74,7 @@ impl<'c> Expressions<'c> {
         functions: Functions,
         status: Option<StepStatus>,
     ) -> Self {
+        let searches = contexts.searches();
         let contexts = contexts.data();
         let mut names: Vec<&'c str> = contexts.iter().map(|&(name, _)| name).collect();
         for &name in CONTEXT_NAMES {
@@ -89,6 +91,7 @@ impl<'c> Expressions<'c> {
             names,
             functions,
             status,
+            searches,
         }
     }
 
@@ -104,7 +107,7 @@ impl<'c> Expressions<'c> {
             .ok_or_else(|| Failure::Expression(EMPTY_EXPRESSION.to_owned()))?;
         let max = usize::try_from(ctx.memory.max_bytes()).unwrap_or(usize::MAX);
         let value = tree
-            .evaluate_traced(&self.contexts, self.status, max, ctx.trace)
+            .evaluate_searching(&self.contexts, self.status, max, ctx.trace, self.searches)
             .map_err(|error| Failure::Expression(error.to_string()))?;
         let made = match want {
             Want::Any => convert(ctx, &value, position)?,

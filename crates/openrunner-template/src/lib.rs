@@ -22,7 +22,7 @@ use std::fmt::{self, Display, Formatter};
 use openrunner_expr::StepStatus;
 use openrunner_protocol::job_message::{Token, TokenValue};
 
-pub use openrunner_expr::Trace;
+pub use openrunner_expr::{HashFound, HashSearch, Trace};
 
 pub use container::{ContainerCredentials, JobContainerSpec};
 pub use data::Contexts;

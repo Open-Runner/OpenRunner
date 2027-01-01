@@ -131,7 +131,7 @@ impl<'a> Cancel<'a> {
     }
 
     /// Waits until the signal fires.
-    pub(crate) async fn wait(&mut self) {
+    pub async fn wait(&mut self) {
         if !self.fired {
             self.signal.as_mut().await;
             self.fired = true;

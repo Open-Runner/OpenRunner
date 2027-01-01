@@ -14,7 +14,7 @@ use crate::actions::{self, ActionStore, LoadedAction};
 use crate::composite_markers::{self, Started};
 use crate::contexts::{self, EnvScope, JobContexts, StepResult};
 use crate::display_name::FALLBACK;
-use crate::expression_log::ExpressionLog;
+use crate::expression_log::{ExpressionLog, searched};
 use crate::job::Stop;
 use crate::script::{self, Host as ScriptHost, Job as ScriptJob, Outcome, Sink as ScriptSink};
 use crate::self_repository;
@@ -187,7 +187,7 @@ pub(crate) async fn run_composite_stage(
     set_action_reference(contexts, &step.reference);
     contexts.restore_github(saved.github);
     contexts.restore_env(saved.env);
-    let outputs = evaluate_outputs(job, contexts, loaded, inputs, log, &mut progress);
+    let outputs = evaluate_outputs(job, contexts, loaded, inputs, log, &mut progress).await;
     leave_composite_scope(contexts, saved.steps, saved.inputs);
     if let Some(parent_ctx) = step.context_name.as_deref() {
         for (key, value) in outputs {
@@ -334,23 +334,18 @@ async fn run_composite_child(
     contexts.set_inputs(family.inputs);
     set_child_github(contexts, family, state.status);
     // A child whose `env` cannot be read runs without it and fails.
-    let env = rebuild_child_env(job, contexts, &family.step_env, cstep.env.as_ref(), log);
+    let env = rebuild_child_env(job, contexts, &family.step_env, cstep.env.as_ref(), log).await;
     if let Err(err) = &env {
         log.error(err);
     }
-    let mut name = Cow::Borrowed(FALLBACK);
-    let started = family.nesting.scope.map(|scope| {
-        let shown =
-            composite_markers::child_name(job.body, contexts, actions, family.loaded, cstep, log);
-        let started = Started::write(scope, &cstep.id, &shown, log);
-        name = Cow::Owned(shown);
-        started
-    });
+    let (started, name) = start_child(job, contexts, actions, family, cstep, log).await;
     let stop = see_stop_before_child(host, contexts);
     let status = state.for_condition(family.stage, contexts.job_status());
     log.debug(&format!("Evaluating condition for step: '{name}'"));
     let runs = match stop {
-        Stop::Run | Stop::Cancel => eval_child_if(job, contexts, &child.condition, status, log),
+        Stop::Run | Stop::Cancel => {
+            eval_child_if(job, contexts, &child.condition, status, log).await
+        }
         Stop::Shutdown => {
             log.debug("Skip evaluate condition on runner shutdown.");
             Ok(false)
@@ -375,7 +370,7 @@ async fn run_composite_child(
             if env.is_err() && outcome == Outcome::Succeeded {
                 outcome = Outcome::Reported;
             }
-            let results = finish_composite_child(job, contexts, cstep, &outcome, log);
+            let results = finish_composite_child(job, contexts, cstep, &outcome, log).await;
             log.debug(&format!("Finished: {name}"));
             results
         }
@@ -395,6 +390,26 @@ async fn run_composite_child(
     if let Some(started) = started {
         started.end(raw, conclusion, log);
     }
+}
+
+/// Writes the line before a child when the action has such lines, and gives
+/// the name of the child.
+async fn start_child(
+    job: &ScriptJob<'_>,
+    contexts: &JobContexts,
+    actions: &ActionStore,
+    family: &Family<'_>,
+    cstep: &CompositeStep,
+    log: &mut dyn ScriptSink,
+) -> (Option<Started>, Cow<'static, str>) {
+    let Some(scope) = family.nesting.scope else {
+        return (None, Cow::Borrowed(FALLBACK));
+    };
+    let name =
+        composite_markers::child_name(job.body, contexts, actions, family.loaded, cstep, log);
+    let name = name.await;
+    let started = Started::write(scope, &cstep.id, &name, log);
+    (Some(started), Cow::Owned(name))
 }
 
 /// The stop of the job now. The contexts of a cancelled job say so.
@@ -510,7 +525,7 @@ async fn execute_child(
     }
 }
 
-fn rebuild_child_env(
+async fn rebuild_child_env(
     job: &ScriptJob<'_>,
     contexts: &mut JobContexts,
     parent_env: &[(String, String)],
@@ -526,17 +541,16 @@ fn rebuild_child_env(
     }
     let values = contexts.contexts();
     let log = ExpressionLog::new(log);
-    let pairs = Templates::new(&job.body.file_table, &values, Functions::Step)
-        .with_trace(log.trace())
-        .step_env(step_env)
-        .map_err(|err| err.to_string())?;
-    for (k, v) in pairs {
+    let templates =
+        Templates::new(&job.body.file_table, &values, Functions::Step).with_trace(log.trace());
+    let pairs = searched(&values, Some(&log), || templates.step_env(step_env)).await;
+    for (k, v) in pairs.map_err(|err| err.to_string())? {
         contexts.set_step_env(&k, &v);
     }
     Ok(())
 }
 
-fn eval_child_if(
+async fn eval_child_if(
     job: &ScriptJob<'_>,
     contexts: &JobContexts,
     condition: &Token,
@@ -545,10 +559,13 @@ fn eval_child_if(
 ) -> Result<bool, String> {
     let values = contexts.contexts();
     let log = ExpressionLog::new(log);
-    Templates::new(&job.body.file_table, &values, Functions::Step)
-        .with_trace(log.trace())
-        .step_if(Some(condition), status)
-        .map_err(|err| err.to_string())
+    let templates =
+        Templates::new(&job.body.file_table, &values, Functions::Step).with_trace(log.trace());
+    let runs = searched(&values, Some(&log), || {
+        templates.step_if(Some(condition), status)
+    })
+    .await;
+    runs.map_err(|err| err.to_string())
 }
 
 #[expect(clippy::too_many_arguments, reason = "composite script step runner")]
@@ -670,7 +687,7 @@ async fn run_composite_uses(
 }
 
 /// The result of a child that ran, before and after its `continue-on-error`.
-fn finish_composite_child(
+async fn finish_composite_child(
     job: &ScriptJob<'_>,
     contexts: &JobContexts,
     cstep: &CompositeStep,
@@ -685,9 +702,10 @@ fn finish_composite_child(
         let values = contexts.contexts();
         let evaluated = {
             let log = ExpressionLog::new(log);
-            Templates::new(&job.body.file_table, &values, Functions::Step)
-                .with_trace(log.trace())
-                .step_continue_on_error(Some(token))
+            let templates = Templates::new(&job.body.file_table, &values, Functions::Step)
+                .with_trace(log.trace());
+            let evaluate = || templates.step_continue_on_error(Some(token));
+            searched(&values, Some(&log), evaluate).await
         };
         match evaluated {
             Ok(true) => conclusion = StepResult::Success,
@@ -713,7 +731,7 @@ fn report_child(outcome: &Outcome, log: &mut dyn ScriptSink) -> StepResult {
     }
 }
 
-fn evaluate_outputs(
+async fn evaluate_outputs(
     job: &ScriptJob<'_>,
     contexts: &mut JobContexts,
     loaded: &LoadedAction,
@@ -728,9 +746,10 @@ fn evaluate_outputs(
     let values = contexts.contexts();
     let evaluated = {
         let log = ExpressionLog::new(log);
-        Templates::new(&job.body.file_table, &values, Functions::Step)
-            .with_trace(log.trace())
-            .composite_outputs(Some(token))
+        let templates =
+            Templates::new(&job.body.file_table, &values, Functions::Step).with_trace(log.trace());
+        let evaluate = || templates.composite_outputs(Some(token));
+        searched(&values, Some(&log), evaluate).await
     };
     match evaluated {
         Ok(pairs) => pairs,

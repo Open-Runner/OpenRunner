@@ -13,7 +13,7 @@ use crate::action_exec::{Nesting, Stage};
 use crate::actions::{ActionStore, LoadedAction};
 use crate::contexts::{self, JobContexts, StepResult};
 use crate::display_name::{DisplayError, StepDisplayName};
-use crate::expression_log::ExpressionLog;
+use crate::expression_log::{ExpressionLog, searched};
 use crate::script::Sink;
 use crate::setup::{JobSettings, to_boolean};
 
@@ -51,7 +51,7 @@ pub(crate) fn scope(
 }
 
 /// The name of a child as its contexts give it now.
-pub(crate) fn child_name(
+pub(crate) async fn child_name(
     body: &JobBody,
     contexts: &JobContexts,
     actions: &ActionStore,
@@ -91,7 +91,8 @@ pub(crate) fn child_name(
         let log = ExpressionLog::new(log);
         let templates =
             Templates::new(&body.file_table, &values, Functions::Step).with_trace(log.trace());
-        name.evaluate_with(&step, &templates, |text| log.mask(text))
+        let evaluate = || name.evaluate_with(&step, &templates, |text| log.mask(text));
+        searched(&values, Some(&log), evaluate).await
     };
     if let Err(error @ DisplayError::Template { .. }) = evaluated {
         log.warning(&error.to_string());

@@ -23,6 +23,7 @@ pub use casing::{
 };
 pub use error::{EvalError, ParseError, ParseErrorKind};
 pub use eval::{JobStatus, StepStatus};
+pub use hash_files::{HashFound, HashSearch, Searches};
 pub use number::format_number;
 pub use parser::{
     Expression, Function, MAX_DEPTH, MAX_LENGTH, is_well_known_function, parse, parse_syntax,

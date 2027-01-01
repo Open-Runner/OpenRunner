@@ -919,10 +919,13 @@ fn format_display_simplifies_single_parenthesized_container_parameters() {
 mod hash_files_tests {
     use std::fs;
     use std::path::MAIN_SEPARATOR as SEP;
+    use std::sync::atomic::AtomicBool;
+    use std::time::{Duration, Instant};
 
     use tempfile::TempDir;
 
     use super::{JsonData, Lines, TestJson};
+    use crate::hash_files::{HashFound, HashSearch, Searches};
     use crate::{Function, JobStatus, Trace, parse};
 
     fn make_tree() -> TempDir {
@@ -953,6 +956,16 @@ mod hash_files_tests {
         expr: &str,
         trace: Option<&dyn Trace>,
     ) -> Result<String, String> {
+        eval_hash_with(workspace, host_workspace, expr, trace, None)
+    }
+
+    fn eval_hash_with(
+        workspace: &str,
+        host_workspace: Option<&str>,
+        expr: &str,
+        trace: Option<&dyn Trace>,
+        searches: Option<&Searches>,
+    ) -> Result<String, String> {
         let mut github_entries = vec![(
             "workspace".to_owned(),
             TestJson::String(workspace.to_owned()),
@@ -977,7 +990,8 @@ mod hash_files_tests {
         let Ok(Some(tree)) = parse(expr, &["github"], &[Function::HashFiles]) else {
             panic!("parse {expr}");
         };
-        tree.evaluate_traced(&contexts, Some(JobStatus::Success.into()), 0, trace)
+        let status = Some(JobStatus::Success.into());
+        tree.evaluate_searching(&contexts, status, 0, trace, searches)
             .map(|v| v.to_text().into_owned())
             .map_err(|e| e.to_string())
     }
@@ -1116,6 +1130,76 @@ mod hash_files_tests {
             Ok(String::new())
         );
         assert!(eval_hash(&ws, None, "hashFiles('broken.txt')").is_err());
+    }
+
+    /// To open a pipe waits for a program that writes to it, and nothing ends
+    /// that wait.
+    #[cfg(unix)]
+    #[test]
+    fn a_named_pipe_is_a_failure_and_is_not_opened() {
+        let dir = make_tree();
+        let pipe = dir.path().join("sub/pipe");
+        let made = std::process::Command::new("mkfifo").arg(pipe).status();
+        assert!(made.is_ok_and(|status| status.success()));
+        let ws = dir.path().to_string_lossy();
+        let expected = format!("hashFiles('**') failed. Fail to hash files under directory '{ws}'");
+        assert_eq!(eval_hash(&ws, None, "hashFiles('**')"), Err(expected));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_without_an_end_ends_with_the_time_and_with_the_stop() {
+        let dir = make_tree();
+        let zero = dir.path().join("zero");
+        assert!(std::os::unix::fs::symlink("/dev/zero", zero).is_ok());
+        let search = HashSearch {
+            workspace: dir.path().to_string_lossy().into_owned(),
+            follow_symlinks: false,
+            patterns: vec!["zero".to_owned()],
+            keeps_lines: false,
+        };
+        let text = |found: HashFound| found.digest.map_err(|error| error.to_string());
+        let over = "hashFiles('zero') couldn't finish within 120 seconds.";
+        let started = Instant::now();
+        let found = search.run_within(Duration::from_millis(50), &AtomicBool::new(false));
+        assert_eq!(text(found), Err(over.to_owned()));
+        assert!(search.run(&AtomicBool::new(true)).digest.is_err());
+        assert!(started.elapsed() < Duration::from_secs(10));
+    }
+
+    /// The caller runs the search where it wants, and the second evaluation
+    /// tells the same as one that searches itself.
+    #[test]
+    fn an_evaluation_leaves_its_searches_to_the_caller() {
+        let dir = make_tree();
+        let ws = dir.path().to_string_lossy();
+        let expr = "format('{0}{1}', hashFiles('a.txt'), hashFiles('sub'))";
+        let searches = Searches::default();
+        let run = |trace: &Lines| eval_hash_with(&ws, None, expr, Some(trace), Some(&searches));
+        let mut wanted = 0;
+        let (result, lines) = loop {
+            let trace = Lines::new(None);
+            let result = run(&trace);
+            let missing = searches.take_wanted();
+            if missing.is_empty() {
+                break (result, trace.lines.into_inner());
+            }
+            assert!(result.is_err());
+            wanted += missing.len();
+            for search in missing {
+                let found = search.run(&AtomicBool::new(false));
+                searches.give(search, found);
+            }
+        };
+        assert_eq!(wanted, 2);
+        let own = Lines::new(None);
+        assert_eq!(result, eval_hash_traced(&ws, None, expr, Some(&own)));
+        assert!(result.is_ok_and(|text| text.len() == 128));
+        assert_eq!(lines, own.lines.into_inner());
+        // The files can be others the next time.
+        searches.clear();
+        assert!(run(&Lines::new(None)).is_err());
+        assert_eq!(searches.take_wanted().len(), 1);
     }
 
     #[test]

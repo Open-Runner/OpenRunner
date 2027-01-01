@@ -117,7 +117,12 @@ fn a_search_on_windows_gives_the_recorded_lines_and_hash() {
         let root = root.to_str().unwrap();
         let trace = Lines::default();
         let patterns = texts(&case["patterns"], root);
-        let hash = crate::hash_files::hash_workspace(&options(case, root), &patterns, Some(&trace));
+        let limit = Limit {
+            deadline: std::time::Instant::now() + std::time::Duration::from_secs(60),
+            stopped: &std::sync::atomic::AtomicBool::new(false),
+            patterns: &patterns,
+        };
+        let hash = crate::hash_files::hash_workspace(&options(case, root), &limit, Some(&trace));
         if case["exit"] != 0 {
             assert!(hash.is_err(), "{case}: {hash:?}");
             continue;

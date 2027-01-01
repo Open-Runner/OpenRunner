@@ -6,6 +6,7 @@ use std::cmp::Ordering;
 use crate::casing::eq_ignore_case;
 use crate::error::EvalError;
 use crate::functions::TextMatch;
+use crate::hash_files::Searches;
 use crate::lexer::Op;
 use crate::node::{Call, Literal, Node};
 use crate::parser::Expression;
@@ -93,6 +94,25 @@ impl Expression {
         max_memory: usize,
         trace: Option<&dyn Trace>,
     ) -> Result<Value<'v, D>, EvalError> {
+        self.evaluate_searching(contexts, status, max_memory, trace, None)
+    }
+
+    /// Evaluates the expression as `evaluate_traced` does, but takes the
+    /// results of `hashFiles` from `searches`. Without `searches` the files
+    /// are searched at once on this thread.
+    ///
+    /// # Errors
+    ///
+    /// An `EvalError` when the expression cannot be evaluated, also when
+    /// `searches` has no result for it yet.
+    pub fn evaluate_searching<'v, 'd: 'v, D: Data<'d>>(
+        &'v self,
+        contexts: &[(&str, D)],
+        status: Option<StepStatus>,
+        max_memory: usize,
+        trace: Option<&dyn Trace>,
+        searches: Option<&Searches>,
+    ) -> Result<Value<'v, D>, EvalError> {
         let max = if max_memory == 0 {
             DEFAULT_MAX_MEMORY
         } else {
@@ -106,6 +126,7 @@ impl Expression {
             levels: Vec::new(),
             total: 0,
             tracer: trace.map(|out| Tracer::new(out, max)),
+            searches,
         };
         if let Some(tracer) = &evaluator.tracer {
             tracer.start(&self.root);
@@ -163,6 +184,7 @@ pub(crate) struct Evaluator<'v, 'c, D> {
     levels: Vec<usize>,
     total: usize,
     pub(crate) tracer: Option<Tracer<'c>>,
+    pub(crate) searches: Option<&'c Searches>,
 }
 
 impl<'v, 'd: 'v, D: Data<'d>> Evaluator<'v, '_, D> {

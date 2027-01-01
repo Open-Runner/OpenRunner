@@ -15,7 +15,7 @@ use openrunner_worker::which;
 use crate::action_exec::{ActionHost, Stage, StepIds, resolve_action_file_path};
 use crate::actions::{ActionStore, LoadedAction};
 use crate::contexts::JobContexts;
-use crate::expression_log::ExpressionLog;
+use crate::expression_log::{ExpressionLog, searched_until};
 use crate::script::{
     DockerProcessSpec, Host as ScriptHost, Job as ScriptJob, Outcome, Sink as ScriptSink, error,
     github_text, run_docker_output_process, set,
@@ -70,8 +70,9 @@ pub(crate) async fn run_docker_stage(
         Err(outcome) => return outcome,
     };
 
-    let (args_text, env_eval_outcome) =
-        evaluate_docker_args_and_env(job, contexts, docker_runs, inputs, action_env, log);
+    let evaluated =
+        evaluate_docker_args_and_env(job, contexts, docker_runs, inputs, action_env, cancel, log);
+    let (args_text, env_eval_outcome) = evaluated.await;
     if let Err(outcome) = env_eval_outcome {
         return outcome;
     }
@@ -217,16 +218,19 @@ async fn run_docker_cli(
     }
 }
 
-fn evaluate_docker_args_and_env(
+async fn evaluate_docker_args_and_env(
     job: &ScriptJob<'_>,
     contexts: &mut JobContexts,
     docker_runs: &DockerRuns,
     inputs: &[(String, String)],
     action_env: &mut Vec<(String, String)>,
+    cancel: &mut Cancel<'_>,
     log: &mut dyn ScriptSink,
 ) -> (Option<String>, Result<(), Outcome>) {
     let saved_inputs = contexts.set_inputs(inputs);
-    let res = evaluate_docker_templates(job, contexts, docker_runs, inputs, action_env, log);
+    let res =
+        evaluate_docker_templates(job, contexts, docker_runs, inputs, action_env, cancel, log);
+    let res = res.await;
     contexts.swap_context("inputs", saved_inputs);
     match res {
         Ok(args) => (args, Ok(())),
@@ -234,12 +238,13 @@ fn evaluate_docker_args_and_env(
     }
 }
 
-fn evaluate_docker_templates(
+async fn evaluate_docker_templates(
     job: &ScriptJob<'_>,
     contexts: &JobContexts,
     docker_runs: &DockerRuns,
     inputs: &[(String, String)],
     action_env: &mut Vec<(String, String)>,
+    cancel: &mut Cancel<'_>,
     log: &mut dyn ScriptSink,
 ) -> Result<Option<String>, Outcome> {
     let values = contexts.contexts();
@@ -247,9 +252,8 @@ fn evaluate_docker_templates(
     let templates =
         Templates::new(&job.body.file_table, &values, Functions::Step).with_trace(log.trace());
     let args = if let Some(token) = &docker_runs.args {
-        let items = templates
-            .container_args(Some(token))
-            .map_err(|e| error(&e))?;
+        let evaluate = || templates.container_args(Some(token));
+        let items = searched_until(cancel, &values, &log, evaluate).await?;
         let formatted: Vec<String> = items
             .into_iter()
             .map(|a| format!("\"{}\"", a.replace('"', "\\\"")))
@@ -261,9 +265,8 @@ fn evaluate_docker_templates(
             .map(str::to_owned)
     };
     if let Some(env_token) = &docker_runs.env {
-        let pairs = templates
-            .container_env(Some(env_token))
-            .map_err(|e| error(&e))?;
+        let evaluate = || templates.container_env(Some(env_token));
+        let pairs = searched_until(cancel, &values, &log, evaluate).await?;
         for (k, v) in pairs {
             if !action_env.iter().any(|(existing, _)| existing == &k) {
                 action_env.push((k, v));

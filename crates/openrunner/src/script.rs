@@ -42,7 +42,7 @@ use openrunner_worker::workflow_commands::{
 
 use crate::action_exec::apply_node_extra_lib_env;
 use crate::contexts::{self, JobContexts};
-use crate::expression_log::ExpressionLog;
+use crate::expression_log::{ExpressionLog, searched_until};
 use crate::steps::CANCELED;
 
 /// The directory of the file command files, under `_temp`.
@@ -587,7 +587,7 @@ impl Run<'_, '_, '_, '_> {
         initialize_files(self.host.directories, self.contexts)
             .map_err(|failure| error(&failure))?;
         self.log.debug("Loading inputs");
-        let inputs = self.inputs(step)?;
+        let inputs = self.inputs(step).await?;
         *entered_handler = true;
         self.log.debug("Loading env");
         let env = env_context(self.contexts);
@@ -657,7 +657,7 @@ impl Run<'_, '_, '_, '_> {
     /// The step inputs, evaluated against the contexts, translating `github`
     /// and `runner` paths when `DistributedTask.UseContainerPathForTemplate`
     /// is enabled.
-    fn inputs(&mut self, step: &Step) -> Result<Vec<(String, String)>, Outcome> {
+    async fn inputs(&mut self, step: &Step) -> Result<Vec<(String, String)>, Outcome> {
         let use_container =
             contexts::variable(self.job.body, contexts::USE_CONTAINER_PATH_FOR_TEMPLATE)
                 .is_some_and(contexts::is_true);
@@ -670,10 +670,10 @@ impl Run<'_, '_, '_, '_> {
         let contexts = translated.as_ref().unwrap_or(&*self.contexts);
         let values = contexts.contexts();
         let log = ExpressionLog::new(&mut *self.log);
-        Templates::new(&self.job.body.file_table, &values, Functions::Step)
-            .with_trace(log.trace())
-            .step_inputs(step.inputs.as_ref())
-            .map_err(|failure| error(&failure))
+        let files = &self.job.body.file_table;
+        let templates = Templates::new(files, &values, Functions::Step).with_trace(log.trace());
+        let evaluate = || templates.step_inputs(step.inputs.as_ref());
+        searched_until(self.cancel, &values, &log, evaluate).await
     }
 
     /// The step's shell: the `shell` input, else the job's default shell,

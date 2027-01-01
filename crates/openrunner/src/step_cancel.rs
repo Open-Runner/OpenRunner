@@ -10,6 +10,7 @@ use tokio::sync::watch;
 use tokio::time::Instant;
 
 use crate::contexts::JobContexts;
+use crate::expression_log::searched;
 use crate::job::{Stop, signalled};
 
 /// The lines that a stop adds to the log of the step.
@@ -70,7 +71,7 @@ impl<'a> StepCancel<'a> {
             if let Some(contexts) = &self.contexts {
                 signalled(&mut self.stop.clone()).await;
                 let stop = *self.stop.borrow();
-                if !self.goes_on(stop, contexts) {
+                if !self.goes_on(stop, contexts).await {
                     return;
                 }
             }
@@ -92,26 +93,26 @@ impl<'a> StepCancel<'a> {
     }
 
     /// Whether the step still runs after `stop`.
-    fn goes_on(&self, stop: Stop, contexts: &JobContexts) -> bool {
+    async fn goes_on(&self, stop: Stop, contexts: &JobContexts) -> bool {
         if stop == Stop::CancelTimeout {
             return false;
         }
-        let mut notes = self.notes.borrow_mut();
-        notes.debug.push(format!(
+        let note = |line: String| self.notes.borrow_mut().debug.push(line);
+        note(format!(
             "Re-evaluate condition on job cancellation for step: '{}'.",
             self.name
         ));
         if stop == Stop::Shutdown {
-            let line = "Skip Re-evaluate condition on runner shutdown.";
-            notes.debug.push(line.to_owned());
+            note("Skip Re-evaluate condition on runner shutdown.".to_owned());
             return false;
         }
         let values = contexts.contexts();
         let templates = Templates::new(self.file_table, &values, Functions::Step);
-        match templates.step_if(Some(self.condition), JobStatus::Cancelled) {
+        let evaluate = || templates.step_if(Some(self.condition), JobStatus::Cancelled);
+        match searched(&values, None, evaluate).await {
             Ok(holds) => holds,
             Err(error) => {
-                notes.errors.push(error.to_string());
+                self.notes.borrow_mut().errors.push(error.to_string());
                 false
             }
         }

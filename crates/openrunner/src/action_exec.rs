@@ -19,7 +19,7 @@ use tokio::time::Instant;
 use crate::actions::{ActionStore, LoadedAction, MAX_COMPOSITE_DEPTH, too_deep};
 use crate::composite;
 use crate::contexts::{self, JobContexts};
-use crate::expression_log::ExpressionLog;
+use crate::expression_log::{ExpressionLog, searched_until};
 use crate::go_action;
 use crate::job::Stop;
 use crate::own_server::trust_own_server;
@@ -397,9 +397,8 @@ async fn execute_non_composite_stage(
         command_failed,
     };
 
-    if let Err(outcome) = write_event(host.directories, contexts) {
-        return Err(err_ran(outcome, false, false));
-    }
+    let refused = |outcome: Outcome| err_ran(outcome, false, false);
+    write_event(host.directories, contexts).map_err(refused)?;
     set_action_reference(contexts, &step.reference);
     job.command_state.set_echo(contexts.step_debug());
     if let Err(io_err) = initialize_files(host.directories, contexts) {
@@ -407,8 +406,8 @@ async fn execute_non_composite_stage(
     }
 
     log.debug("Loading inputs");
-    let inputs = resolve_inputs(host, job.body, contexts, step, loaded, log)
-        .map_err(|outcome| err_ran(outcome, false, false))?;
+    let inputs = resolve_inputs(host, job.body, contexts, step, loaded, cancel, log);
+    let inputs = inputs.await.map_err(refused)?;
     log.debug("Loading env");
     let context_env = env_context(contexts);
     print_action_details(step, stage, &inputs, &context_env, log);
@@ -523,7 +522,8 @@ async fn execute_composite_stage(
     *telemetry_type = Some("composite".to_owned());
     set_action_reference(contexts, &step.reference);
     log.debug("Loading inputs");
-    let inputs = resolve_inputs(host, job.body, contexts, step, loaded, log).map_err(err_ran)?;
+    let inputs = resolve_inputs(host, job.body, contexts, step, loaded, cancel, log);
+    let inputs = inputs.await.map_err(err_ran)?;
     log.debug("Loading env");
     let context_env = env_context(contexts);
     print_action_details(step, stage, &inputs, &context_env, log);
@@ -842,12 +842,13 @@ pub(crate) fn set_action_reference(contexts: &mut JobContexts, reference: &StepR
     }
 }
 
-fn resolve_inputs(
+async fn resolve_inputs(
     host: &ActionHost<'_>,
     body: &JobBody,
     contexts: &JobContexts,
     step: &Step,
     loaded: &LoadedAction,
+    cancel: &mut Cancel<'_>,
     log: &mut dyn ScriptSink,
 ) -> Result<Vec<(String, String)>, Outcome> {
     let use_container = contexts::variable(body, contexts::USE_CONTAINER_PATH_FOR_TEMPLATE)
@@ -858,15 +859,17 @@ fn resolve_inputs(
     let active = translated.as_ref().unwrap_or(contexts);
     let values = active.contexts();
     let templates = Templates::new(&body.file_table, &values, Functions::Step);
-    let given = ExpressionLog::new(log);
-    let templates = templates.with_trace(given.trace());
-    let mut inputs = templates
-        .step_inputs(step.inputs.as_ref())
-        .map_err(|e| error(&e))?;
+    let mut inputs = {
+        let log = ExpressionLog::new(log);
+        let templates = templates.with_trace(log.trace());
+        let evaluate = || templates.step_inputs(step.inputs.as_ref());
+        searched_until(cancel, &values, &log, evaluate).await?
+    };
 
     let user_keys: Vec<String> = inputs.iter().map(|(k, _)| k.clone()).collect();
     warn_deprecated_inputs(&user_keys, loaded, log);
-    let valid_keys = merge_default_inputs(body, &values, loaded, &mut inputs, log)?;
+    let valid_keys = merge_default_inputs(body, &values, loaded, &mut inputs, cancel, log);
+    let valid_keys = valid_keys.await?;
     warn_unexpected_inputs(&user_keys, &valid_keys, step, log);
     Ok(inputs)
 }
@@ -887,11 +890,12 @@ fn warn_deprecated_inputs(user_keys: &[String], loaded: &LoadedAction, log: &mut
     }
 }
 
-fn merge_default_inputs(
+async fn merge_default_inputs(
     body: &JobBody,
     values: &Contexts<'_>,
     loaded: &LoadedAction,
     inputs: &mut Vec<(String, String)>,
+    cancel: &mut Cancel<'_>,
     log: &mut dyn ScriptSink,
 ) -> Result<Vec<String>, Outcome> {
     let log = ExpressionLog::new(log);
@@ -907,9 +911,8 @@ fn merge_default_inputs(
             valid_keys.push(key.clone());
         }
         if !inputs.iter().any(|(k, _)| k.eq_ignore_ascii_case(key)) {
-            let val = templates
-                .default_input(def.default.as_ref())
-                .map_err(|e| error(&e))?;
+            let evaluate = || templates.default_input(def.default.as_ref());
+            let val = searched_until(cancel, values, &log, evaluate).await?;
             inputs.push((key.clone(), val));
         }
     }

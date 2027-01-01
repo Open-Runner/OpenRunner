@@ -7,6 +7,7 @@ use std::path::PathBuf;
 
 use crate::error::EvalError;
 use crate::glob_path::{HOST, Paths};
+use crate::hash_files::Limit;
 
 pub(crate) struct GlobOptions {
     pub follow_symlinks: bool,
@@ -17,7 +18,11 @@ pub(crate) struct GlobOptions {
 
 /// Finds files and directories under `options.root` matching the newline-separated
 /// `patterns`.
-pub(crate) fn glob_paths(patterns: &str, options: &GlobOptions) -> Result<Vec<String>, EvalError> {
+pub(crate) fn glob_paths(
+    patterns: &str,
+    options: &GlobOptions,
+    limit: &Limit<'_>,
+) -> Result<Vec<String>, EvalError> {
     let base_patterns = parse_patterns(patterns, options)?;
     if base_patterns.is_empty() {
         return Ok(Vec::new());
@@ -28,6 +33,7 @@ pub(crate) fn glob_paths(patterns: &str, options: &GlobOptions) -> Result<Vec<St
     let mut chain: Vec<PathBuf> = Vec::new();
     let mut results = Vec::new();
     while let Some((path, level)) = stack.pop() {
+        limit.check()?;
         visit_entry(
             &path,
             level,

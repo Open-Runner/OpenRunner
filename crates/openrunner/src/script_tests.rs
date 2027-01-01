@@ -1022,6 +1022,73 @@ async fn a_cancel_stops_the_script_and_cancels_the_step() {
     assert!(started.elapsed() < Duration::from_secs(4));
 }
 
+/// The cancel here is a timer of the same thread, as the lock renewal of the
+/// other jobs is. The runtime of the test ends only with the search.
+#[tokio::test]
+#[cfg(unix)]
+async fn a_search_of_hash_files_leaves_the_thread_free_and_ends_with_the_cancel() {
+    let fixture = fixture();
+    let zero = std::path::Path::new(&fixture.workspace).join("zero");
+    std::os::unix::fs::symlink("/dev/zero", zero).unwrap();
+    let body = with_script_expression("hashFiles('zero')");
+    let mut contexts = fixture.contexts(&body);
+    let fired = pin!(tokio::time::sleep(Duration::from_millis(100)));
+    let mut cancel = Cancel::new(fired);
+    let started = Instant::now();
+    let mut lines = Lines::default();
+    let (host, step) = (fixture.host(), &body.steps[0]);
+    let mut job = job(&body);
+    let ran = run(
+        &host,
+        &mut job,
+        step,
+        &mut contexts,
+        &mut cancel,
+        &mut lines,
+    )
+    .await;
+    assert_eq!(ran.outcome, Outcome::Canceled);
+    assert!(started.elapsed() < Duration::from_secs(5));
+}
+
+/// The lines of an evaluation that has to wait for a search are written once,
+/// and a later one reads the files again.
+#[tokio::test]
+#[cfg(unix)]
+async fn an_expression_with_hash_files_is_logged_once_and_reads_the_files_each_time() {
+    let fixture = fixture();
+    let file = std::path::Path::new(&fixture.workspace).join("a.txt");
+    let body = with_script_expression("format('echo {0}', hashFiles('a.txt'))");
+    let mut scripts = Vec::new();
+    for text in ["hello", "other"] {
+        fs::write(&file, text).unwrap();
+        let mut contexts = fixture.contexts(&body);
+        let mut log = DebugLines::default();
+        let ran = run_with_log(&fixture, &mut job(&body), &mut contexts, &mut log).await;
+        assert_eq!(ran.outcome, Outcome::Succeeded);
+        let starts = log
+            .lines
+            .iter()
+            .filter(|line| line.contains("Evaluating: "));
+        assert_eq!(starts.count(), 1, "{:?}", log.lines);
+        let found = log
+            .lines
+            .iter()
+            .position(|line| line.contains("Found 1 files"));
+        let result = log.lines.iter().position(|line| line.contains("Result: "));
+        assert!(found.is_some() && found < result, "{:?}", log.lines);
+        scripts.extend(
+            log.lines
+                .into_iter()
+                .filter(|line| line.contains("36;1mecho")),
+        );
+    }
+    // The recorded hash of a file with the text `hello`.
+    let hello = "9595c9df90075148eb06860365df33584b75bff782a510c6cd4883a419833d50";
+    assert!(scripts[0].contains(hello), "{scripts:?}");
+    assert_ne!(scripts[0], scripts[1]);
+}
+
 /// The step variables of a run of the step of `body`.
 async fn variables_of(body: &JobBody) -> (Outcome, Vec<(String, String)>) {
     let fixture = fixture();

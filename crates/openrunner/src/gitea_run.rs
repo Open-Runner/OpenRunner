@@ -25,6 +25,7 @@ use openrunner_worker::timeline::Timeline;
 use tokio::sync::watch;
 
 use crate::config::LogLevel;
+use crate::expression_log::searched;
 use crate::gitea_cache::CacheUse;
 use crate::gitea_contexts::{self, job_of};
 use crate::gitea_job::GiteaJob;
@@ -182,7 +183,7 @@ async fn prepare<O>(
     let name = name.filter(|name| !name.trim().is_empty());
     let name = name.unwrap_or_else(|| job.id.clone());
     let unit = inputs.settings.step_timeout_unit;
-    let limit = check(&job, &given.task.needs, &contexts, unit);
+    let limit = check(&job, &given.task.needs, &contexts, unit).await;
     let ready = async {
         let limit = limit?;
         let place = (inputs.work_name.as_str(), given.labels.as_slice());
@@ -230,7 +231,7 @@ async fn begin_cache_use<O>(
 }
 
 /// Whether `job` runs, and how long it may take.
-fn check(
+async fn check(
     job: &GiteaJob,
     needs: &BTreeMap<String, Need>,
     contexts: &Contexts<'_>,
@@ -238,15 +239,16 @@ fn check(
 ) -> Result<Option<Limit>, Refusal> {
     let files = &job.body.file_table;
     let condition = Token::new(TokenValue::Expression(job.condition.clone()));
-    let is_wanted = Templates::new(files, contexts, Functions::Step)
-        .step_if(Some(&condition), status_of(needs))
-        .map_err(|error| Refusal {
-            conclusion: Conclusion::Skipped,
-            reason: Some(format!(
-                "Error when evaluating 'if' for job '{}'. {error}",
-                job.id
-            )),
-        })?;
+    let templates = Templates::new(files, contexts, Functions::Step);
+    let evaluate = || templates.step_if(Some(&condition), status_of(needs));
+    let is_wanted = searched(contexts, None, evaluate).await;
+    let is_wanted = is_wanted.map_err(|error| Refusal {
+        conclusion: Conclusion::Skipped,
+        reason: Some(format!(
+            "Error when evaluating 'if' for job '{}'. {error}",
+            job.id
+        )),
+    })?;
     if !is_wanted {
         return Err(Refusal {
             conclusion: Conclusion::Skipped,
