@@ -573,6 +573,82 @@ async fn prepare_actions_reuses_same_sha_marker_and_refreshes_on_new_sha() {
     );
 }
 
+/// Prepares the actions of the job in `dirs`.
+async fn prepare_in(h: &TestHarness, timeline: &mut Timeline<'_, NoopSender>, dirs: &Directories) {
+    let id = new_guid().unwrap();
+    let mut step = timeline.step(&id, SET_UP_JOB).unwrap();
+    let names = vec![crate::display_name::StepDisplayName::new(&h.body.steps[0])];
+    let (job, body) = (&h.job, &h.body);
+    let prepared = prepare_actions(
+        timeline,
+        &mut step,
+        &h.client,
+        &h.settings,
+        job,
+        body,
+        dirs,
+        &body.steps,
+        &names,
+    );
+    assert!(prepared.await.is_ok());
+    timeline.complete(step, TaskResult::Succeeded).unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_job_gets_the_files_of_the_commit_whatever_the_job_before_it_did() {
+    let root = TempDir::new().unwrap();
+    let tls = TlsMock::start().await;
+    mount_hello_mocks(&tls, root.path()).await;
+    let h = new_harness(root.path(), &tls, "org/hello", "v1");
+    let mut timeline = new_timeline(&h);
+    let dirs = work_dirs(&h, root.path(), "runner1");
+    prepare_in(&h, &mut timeline, &dirs).await;
+    let actions = dirs.work.join(ACTIONS_DIR);
+    let used = actions.join("org/hello/v1");
+    fs::write(used.join("main.js"), "changed").unwrap();
+    fs::write(used.join("added.js"), "").unwrap();
+    fs::remove_file(used.join("post.js")).unwrap();
+    fs::create_dir_all(actions.join("org/other/v1")).unwrap();
+
+    let other = work_dirs(&h, root.path(), "runner2");
+    for dirs in [&dirs, &other] {
+        prepare_in(&h, &mut timeline, dirs).await;
+        let actions = dirs.work.join(ACTIONS_DIR);
+        let used = actions.join("org/hello/v1");
+        let main = fs::read_to_string(used.join("main.js")).unwrap();
+        assert_eq!(main, "console.log('main');\n");
+        assert!(used.join("post.js").is_file());
+        assert!(!used.join("added.js").exists());
+        assert!(!actions.join("org/other").exists());
+    }
+}
+
+/// A job can put a link in the place of the directory of its actions. The
+/// next job must not empty what the link leads to.
+#[tokio::test(flavor = "current_thread")]
+async fn a_link_in_the_place_of_the_actions_does_not_lead_the_removal_outside() {
+    let root = TempDir::new().unwrap();
+    let tls = TlsMock::start().await;
+    mount_hello_mocks(&tls, root.path()).await;
+    let h = new_harness(root.path(), &tls, "org/hello", "v1");
+    let mut timeline = new_timeline(&h);
+    let dirs = work_dirs(&h, root.path(), "runner1");
+    let outside = root.path().join("outside");
+    fs::create_dir(&outside).unwrap();
+    fs::write(outside.join("file"), "text").unwrap();
+    fs::create_dir_all(&dirs.work).unwrap();
+    let actions = dirs.work.join(ACTIONS_DIR);
+    crate::test_files::symlink(&outside, &actions).unwrap();
+
+    prepare_in(&h, &mut timeline, &dirs).await;
+    let left = fs::read_dir(&outside)
+        .unwrap()
+        .map(|it| it.unwrap().file_name());
+    assert_eq!(left.collect::<Vec<_>>(), ["file"]);
+    assert!(fs::symlink_metadata(&actions).unwrap().is_dir());
+    assert!(actions.join("org/hello/v1/main.js").is_file());
+}
+
 #[test]
 fn an_action_in_a_subdirectory_uses_the_files_of_its_repository() {
     use crate::action_exec::{resolve_action_file_path, resolve_node_script_path};

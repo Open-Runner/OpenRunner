@@ -1,6 +1,6 @@
 use std::fs;
 #[cfg(unix)]
-use std::os::unix::fs::{MetadataExt, PermissionsExt};
+use std::os::unix::fs::PermissionsExt;
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::time::{Duration, UNIX_EPOCH};
 
@@ -44,7 +44,7 @@ fn rejects_hostile_cache_keys() {
 
 #[cfg(unix)]
 #[test]
-fn stores_hits_and_materializes_action_with_hardlink_and_completed_marker() {
+fn stores_hits_and_gives_a_job_files_of_its_own_with_a_completed_marker() {
     let Ok(dir) = tempdir() else {
         panic!("tempdir");
     };
@@ -76,13 +76,12 @@ fn stores_hits_and_materializes_action_with_hardlink_and_completed_marker() {
     }
     assert!(PathBuf::from(format!("{}.completed", dest.display())).is_file());
 
-    let Ok(src_meta) = fs::metadata(cached.join("index.js")) else {
-        panic!("src_meta");
-    };
-    let Ok(dst_meta) = fs::metadata(dest.join("index.js")) else {
-        panic!("dst_meta");
-    };
-    assert_eq!(src_meta.ino(), dst_meta.ino());
+    // A job that writes to its file leaves the one of the cache as it is.
+    let file = dest.join("index.js");
+    assert_eq!(fs::read(&file).unwrap(), b"console.log('ok');");
+    fs::write(&file, "changed").unwrap();
+    let kept = fs::read(cached.join("index.js")).unwrap();
+    assert_eq!(kept, b"console.log('ok');");
     assert_eq!(
         fs::read_link(dest.join("main.js")).ok().as_deref(),
         Some(Path::new("index.js"))

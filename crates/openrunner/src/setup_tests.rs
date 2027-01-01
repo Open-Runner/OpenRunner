@@ -911,7 +911,7 @@ async fn macos_job_without_docker_sets_up_and_skips_initialize_containers() {
     };
     let work = root.path().join("work/runner");
     assert!(fs::create_dir_all(work.join("_actions/a")).is_ok());
-    assert!(fs::write(work.join("_actions/a/index.js"), "keep").is_ok());
+    assert!(fs::write(work.join("_actions/a/index.js"), "remove").is_ok());
     assert!(fs::create_dir_all(work.join("_tool/node/20")).is_ok());
     assert!(fs::write(work.join("_tool/node/20/bin"), "keep").is_ok());
     assert!(fs::create_dir_all(work.join("example-4de3a61bce0b/example-4de3a61bce0b")).is_ok());
@@ -966,7 +966,7 @@ async fn macos_job_without_docker_sets_up_and_skips_initialize_containers() {
         !step_names.contains(&"Stop containers".to_owned()),
         "{step_names:?}"
     );
-    assert!(work.join("_actions/a/index.js").is_file());
+    assert!(!work.join("_actions/a").exists());
     assert!(work.join("_tool/node/20/bin").is_file());
     assert_eq!(
         entries(&work.join("example-4de3a61bce0b/example-4de3a61bce0b")),

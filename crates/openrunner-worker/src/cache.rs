@@ -592,7 +592,8 @@ fn remove_tree(path: &Path) {
     let _ = fs::remove_dir(path);
 }
 
-/// Mirrors `cached_dir` into `dest_dir` via hardlinks (copy fallback) and writes `.completed`.
+/// Copies `cached_dir` to `dest_dir` and writes `.completed`. The files are no
+/// links to the cache, because a job can write to its own.
 ///
 /// # Errors
 ///
@@ -640,9 +641,7 @@ fn copy_tree_entry(
         fs::create_dir_all(&dst)?;
         return copy_dir_tree(cache_root, &src, &dst, depth + 1);
     }
-    if fs::hard_link(&src, &dst).is_err() {
-        fs::copy(&src, &dst)?;
-    }
+    fs::copy(&src, &dst)?;
     Ok(())
 }
 

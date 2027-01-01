@@ -2206,7 +2206,7 @@ async fn run_cleanup_case(exec_fail: bool, run_fail: bool) -> (Vec<String>, Vec<
     let tool = root.path().join("work/_tool");
     assert!(fs::create_dir_all(&actions).is_ok());
     assert!(fs::create_dir_all(&tool).is_ok());
-    assert!(fs::write(actions.join("kept"), b"a").is_ok());
+    assert!(fs::write(actions.join("stale"), b"a").is_ok());
     assert!(fs::write(tool.join("kept"), b"t").is_ok());
     if exec_fail {
         assert!(fs::write(dir.join("clean_exec.code"), "1\n").is_ok());
@@ -2215,7 +2215,7 @@ async fn run_cleanup_case(exec_fail: bool, run_fail: bool) -> (Vec<String>, Vec<
         assert!(fs::write(dir.join("clean_run.code"), "1\n").is_ok());
     }
     run_job(&tls, hosting(settings)).await;
-    assert!(actions.join("kept").is_file());
+    assert!(!actions.join("stale").exists());
     assert!(tool.join("kept").is_file());
     assert_eq!(ws.join("artifact.txt").exists(), run_fail);
     let recs = records(&tls)

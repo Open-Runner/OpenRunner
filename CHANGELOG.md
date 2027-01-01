@@ -4,6 +4,7 @@
 
 ### Fixed
 - The protection from fork pull requests also refuses pull requests that were pushed to Gitea or Forgejo without a fork (`refs/for/<branch>`), those from the original repository into your fork, and those whose source repository was deleted. In a repository that is a fork itself, pull requests from its own branches now run.
+- Every job gets its own copy of the actions it uses. A job that changed a file of an action changed it for all later jobs before.
 
 ## [2.0.0] - 2027-01-01
 

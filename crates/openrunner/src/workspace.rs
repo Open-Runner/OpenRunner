@@ -7,7 +7,7 @@
 
 use std::fs;
 use std::io;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 
 use openrunner_worker::log::LogError;
 use openrunner_worker::prepare::{self, MARKER};
@@ -90,15 +90,21 @@ async fn empty<S: Sender>(
             return Ok(false);
         }
     };
+    let names = names(&left, workspace);
+    let text = format!(
+        "The workspace holds files that could not be removed. {finder} can find them: {names}"
+    );
+    timeline.warning(step, &text)?;
+    Ok(false)
+}
+
+/// The first of the paths `left` in `dir`, for a warning.
+pub(crate) fn names(left: &[PathBuf], dir: &Path) -> String {
     let names = left.iter().take(NAMED).map(|path| {
-        let inside = path.strip_prefix(workspace).unwrap_or(path);
+        let inside = path.strip_prefix(dir).unwrap_or(path);
         format!("'{}'", inside.display())
     });
     let names = names.collect::<Vec<_>>().join(", ");
     let more = if left.len() > NAMED { ", ..." } else { "" };
-    let text = format!(
-        "The workspace holds files that could not be removed. {finder} can find them: {names}{more}"
-    );
-    timeline.warning(step, &text)?;
-    Ok(false)
+    format!("{names}{more}")
 }

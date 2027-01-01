@@ -21,6 +21,7 @@ use openrunner_worker::container::Directories;
 use openrunner_worker::log::LogError;
 use openrunner_worker::mask;
 use openrunner_worker::output::file_text;
+use openrunner_worker::prepare;
 use openrunner_worker::queue::Sender;
 use openrunner_worker::timeline::{StepRun, Timeline};
 use reqwest::Client;
@@ -34,6 +35,7 @@ use crate::gitea_uses;
 use crate::script::{self, Sink as ScriptSink};
 use crate::self_repository::{self, SelfRepository};
 use crate::setup::{JobNames, JobSettings};
+use crate::workspace;
 
 /// Subdirectory under a registration's work directory containing materialized actions.
 pub const ACTIONS_DIR: &str = "_actions";
@@ -365,10 +367,9 @@ pub async fn prepare_actions<S: Sender>(
     steps: &[Step],
     display_names: &[StepDisplayName],
 ) -> Result<PreparedActions, PrepareActionError> {
-    let mut store = ActionStore::new(
-        settings.cache.begin_job(),
-        directories.work.join(ACTIONS_DIR),
-    );
+    let actions_dir = directories.work.join(ACTIONS_DIR);
+    remove_old_actions(timeline, step_log, &actions_dir).await?;
+    let mut store = ActionStore::new(settings.cache.begin_job(), actions_dir);
     store.self_repository = SelfRepository::of(body);
     store.needs_image = steps
         .iter()
@@ -403,6 +404,32 @@ pub async fn prepare_actions<S: Sender>(
 
     let pre_steps = pre_steps_of(&top_level, &mut store).map_err(PrepareActionError::Step)?;
     Ok(PreparedActions { pre_steps, store })
+}
+
+/// Empties `dir`, because the job before could change the actions in it. What
+/// cannot be removed is a warning of the step.
+async fn remove_old_actions<S: Sender>(
+    timeline: &mut Timeline<'_, S>,
+    step_log: &mut StepRun,
+    dir: &Path,
+) -> Result<(), PrepareActionError> {
+    let failed = |error: std::io::Error| {
+        let dir = dir.display();
+        PrepareActionError::Step(format!(
+            "The actions of the job before in '{dir}' stay: {error}"
+        ))
+    };
+    let left = prepare::empty(dir).await.map_err(failed)?;
+    // A link in the place of the directory is gone too.
+    fs::create_dir_all(dir).map_err(failed)?;
+    if !left.is_empty() {
+        let names = workspace::names(&left, dir);
+        let text = format!("Files that an earlier job left beside the actions stay: {names}");
+        timeline
+            .warning(step_log, &text)
+            .map_err(PrepareActionError::Log)?;
+    }
+    Ok(())
 }
 
 /// The pre steps of the workflow steps in `items`, whose actions and the
