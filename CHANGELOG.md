@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.9.4] - 2027-01-01
+
+### Added
+- OpenRunner has a logo. The web interface shows it in the top bar, on the login page and in the tab of the browser.
+
+### Changed
+- The web interface loads its files only once. A later visit gets about 14 KB instead of 318 KB, and after an update the browser loads the new files at once.
+- The [documentation site](https://openrunner.keremgok.tr/) has a new design, and its home page shows the steps to the first job.
+
+### Fixed
+- The line of a job with many steps no longer tells "1 steps before".
+- The entries of the menu stay on one line when the window is narrow.
+
 ## [1.9.3] - 2027-01-01
 
 ### Added
