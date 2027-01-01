@@ -372,6 +372,9 @@ input:not([type="checkbox"]) {
 }
 
 .brand {
+  display: flex;
+  gap: 10px;
+  align-items: center;
   margin-right: 24px;
   color: var(--text);
   font-size: 19px;
@@ -393,6 +396,7 @@ input:not([type="checkbox"]) {
   border-radius: 9px;
   color: var(--muted);
   font-weight: 500;
+  white-space: nowrap;
 }
 
 .menu a:hover {
@@ -1893,6 +1897,15 @@ fieldset {
     position: static;
     display: flex;
     flex-wrap: wrap;
+  }
+}
+
+/* The search needs the place of the name, which the logo stands for. */
+@media (min-width: 801px) and (max-width: 1160px) {
+  .brand {
+    gap: 0;
+    margin-right: 12px;
+    font-size: 0;
   }
 }
 

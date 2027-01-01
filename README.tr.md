@@ -1,4 +1,9 @@
-# OpenRunner
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/assets/openrunner-logo-dark.svg">
+    <img src="docs/assets/openrunner-logo-light.svg" alt="OpenRunner" height="56">
+  </picture>
+</h1>
 
 [English](README.md) | [Dokümantasyon](https://openrunner.keremgok.tr/tr/) | [Sürümler](https://github.com/Open-Runner/OpenRunner/releases) | [Değişiklikler](CHANGELOG.md)
 

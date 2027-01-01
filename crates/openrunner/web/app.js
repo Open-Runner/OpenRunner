@@ -153,6 +153,11 @@ function dropSecret() {
   unsaved = () => kept;
 }
 
+/** The logo, which only decorates the text beside it. */
+function logo(size) {
+  return el("img", { src: "/favicon.svg", alt: "", width: size, height: size });
+}
+
 function loginPage() {
   view.abort();
   bar.abort();
@@ -189,6 +194,7 @@ function loginPage() {
   const form = el(
     "form",
     { class: "login", on: { submit } },
+    logo(48),
     el("h1", {}, t("login.title")),
     el("label", {}, t("login.user"), user),
     el("label", {}, t("login.password"), password),
@@ -341,7 +347,7 @@ function frame(user) {
   const top = el(
     "header",
     { class: "top" },
-    el("a", { class: "brand", href: "#/" }, "OpenRunner"),
+    el("a", { class: "brand", href: "#/" }, logo(28), "OpenRunner"),
     el("nav", { class: "menu", "aria-label": t("menu.label") }, ...links),
     searchField(bar.signal),
     switches(),
