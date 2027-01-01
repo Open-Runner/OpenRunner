@@ -222,7 +222,7 @@ pub(crate) async fn run_nested_action(
             }
         };
 
-    let outcome = match Box::pin(execute_stage(
+    let ran = Box::pin(execute_stage(
         host,
         job,
         actions,
@@ -238,18 +238,10 @@ pub(crate) async fn run_nested_action(
         &mut telemetry_type,
     ))
     .await
-    {
-        Ok((ran, ttype)) => {
-            if ttype.is_some() {
-                telemetry_type = ttype;
-            }
-            ran
-        }
-        Err(err_ran) => err_ran,
-    };
+    .unwrap_or_else(|refused| refused);
 
     ActionRan {
-        ran: outcome,
+        ran,
         register_post,
         telemetry_type,
         telemetry_action,
@@ -332,7 +324,7 @@ async fn execute_stage(
     log: &mut dyn ScriptSink,
     nesting: Nesting<'_>,
     telemetry_type: &mut Option<String>,
-) -> Result<(ScriptRan, Option<String>), ScriptRan> {
+) -> Result<ScriptRan, ScriptRan> {
     if let ActionRuns::Composite(comp) = &loaded.manifest.runs {
         return execute_composite_stage(
             host,
@@ -389,7 +381,7 @@ async fn execute_non_composite_stage(
     log: &mut dyn ScriptSink,
     nesting: Nesting<'_>,
     telemetry_type: &mut Option<String>,
-) -> Result<(ScriptRan, Option<String>), ScriptRan> {
+) -> Result<ScriptRan, ScriptRan> {
     let err_ran = |outcome: Outcome, entered_handler: bool, command_failed: bool| ScriptRan {
         outcome,
         shell: None,
@@ -444,7 +436,6 @@ async fn execute_non_composite_stage(
             )
             .await
         }
-        ActionRuns::Composite(_) => Outcome::Succeeded,
         ActionRuns::Docker(docker_runs) => {
             if host.allow_docker_actions {
                 // The container has the name of the workflow step's record.
@@ -475,6 +466,8 @@ async fn execute_non_composite_stage(
             }
         }
         ActionRuns::Plugin(name) => Outcome::Error(format!("Unsupported action plugin '{name}'")),
+        // [`execute_stage`] runs these another way.
+        ActionRuns::Composite(_) => Outcome::Error("Unsupported action type".to_owned()),
     };
 
     let step_name = step.context_name.as_deref().unwrap_or_default();
@@ -485,15 +478,12 @@ async fn execute_non_composite_stage(
         &mut command_failed,
     );
 
-    Ok((
-        ScriptRan {
-            outcome,
-            shell: None,
-            entered_handler: true,
-            command_failed,
-        },
-        None,
-    ))
+    Ok(ScriptRan {
+        outcome,
+        shell: None,
+        entered_handler: true,
+        command_failed,
+    })
 }
 
 #[expect(clippy::too_many_arguments, reason = "composite stage dispatcher")]
@@ -512,7 +502,7 @@ async fn execute_composite_stage(
     log: &mut dyn ScriptSink,
     nesting: Nesting<'_>,
     telemetry_type: &mut Option<String>,
-) -> Result<(ScriptRan, Option<String>), ScriptRan> {
+) -> Result<ScriptRan, ScriptRan> {
     let err_ran = |outcome: Outcome| ScriptRan {
         outcome,
         shell: None,
@@ -544,15 +534,12 @@ async fn execute_composite_stage(
         nesting,
     )
     .await;
-    Ok((
-        ScriptRan {
-            outcome,
-            shell: None,
-            entered_handler: true,
-            command_failed: false,
-        },
-        None,
-    ))
+    Ok(ScriptRan {
+        outcome,
+        shell: None,
+        entered_handler: true,
+        command_failed: false,
+    })
 }
 
 #[expect(clippy::too_many_arguments, reason = "node action execution")]

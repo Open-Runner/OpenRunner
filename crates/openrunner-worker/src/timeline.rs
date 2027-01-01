@@ -307,11 +307,6 @@ impl<'q, S: Sender> Timeline<'q, S> {
         self.masker.mask(text).into_owned()
     }
 
-    /// Appends a timestamped, masked diagnostic trace line to the job's buffer.
-    pub fn record_diag(&mut self, message: &str) {
-        self.append_diag(&self.masker.mask(message), (self.clock)());
-    }
-
     /// Returns and clears the accumulated masked diagnostic trace bytes.
     pub fn take_diag_bytes(&mut self) -> Vec<u8> {
         std::mem::take(&mut self.diag_log)
@@ -709,26 +704,6 @@ pub fn start_setup<S: Sender>(
     }
     timeline.output(&mut step, &format!("Machine name: '{}'", runner.machine))?;
     Ok(step)
-}
-
-/// A job that fails while it is set up: "Set up job" starts as
-/// [`start_setup`] starts it, writes `error`, and completes as failed; then
-/// the job log ends.
-///
-/// # Errors
-///
-/// `RecordId` when `step_id` is not a lower-case GUID, `Io` when a block
-/// file cannot be written.
-pub fn fail_setup<S: Sender>(
-    mut timeline: Timeline<'_, S>,
-    step_id: &str,
-    runner: &RunnerLines<'_>,
-    error: &str,
-) -> Result<(), LogError> {
-    let mut step = start_setup(&mut timeline, step_id, runner)?;
-    timeline.error(&mut step, error)?;
-    timeline.complete(step, TaskResult::Failed)?;
-    timeline.end().map(drop)
 }
 
 fn tag_for(level: AnnotationLevel) -> &'static str {

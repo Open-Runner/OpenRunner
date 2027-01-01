@@ -140,14 +140,22 @@ fn runner(group: Option<&'static str>) -> RunnerLines<'static> {
     }
 }
 
-/// Runs `fail_setup` inside `Queues::serve` and returns what was sent.
+/// A "Set up job" that ends with `error`, run inside `Queues::serve`; returns
+/// what was sent.
 async fn failed_setup(test: &str, group: Option<&'static str>, error: &str) -> Vec<Sent> {
     let dir = Dir::new(test);
     let queues = Queues::new(Fake::default());
-    let timeline = Timeline::new(&queues, masker(), &dir.0, JOB, clock).expect("a GUID job id");
+    let timeline = Timeline::new(&queues, masker(), &dir.0, JOB, clock);
+    let mut timeline = timeline.expect("a GUID job id");
     let runner = runner(group);
+    let setup = async {
+        let mut step = start_setup(&mut timeline, SETUP, &runner)?;
+        timeline.error(&mut step, error)?;
+        timeline.complete(step, TaskResult::Failed)?;
+        timeline.end().map(drop)
+    };
     queues
-        .serve(async { fail_setup(timeline, SETUP, &runner, error) })
+        .serve(setup)
         .await
         .expect("the setup record is written");
     assert!(queues.sender().failures.borrow().is_empty());
@@ -899,7 +907,6 @@ async fn timeline_rich_issue_add_mask_notice_diag_and_summary_uploads() {
     assert!(matches!(timeline.add_mask("top-secret-cmd"), Ok(true)));
     assert!(matches!(timeline.add_mask("   "), Ok(false)));
     assert_eq!(timeline.mask("say top-secret-cmd"), "say ***");
-    timeline.record_diag("trace top-secret-cmd");
 
     let Ok(mut step) = timeline.step(SETUP, "Run") else {
         panic!("step");
@@ -931,7 +938,7 @@ async fn timeline_rich_issue_add_mask_notice_diag_and_summary_uploads() {
     let diag = timeline.take_diag_bytes();
     let diag_text = String::from_utf8_lossy(&diag);
     assert!(!diag_text.contains("top-secret-cmd"), "{diag_text}");
-    assert!(diag_text.contains("trace ***"), "{diag_text}");
+    assert!(diag_text.contains("note ***"), "{diag_text}");
 
     let diag_path = dir.0.join("diag.zip");
     assert!(fs::write(&diag_path, b"zip").is_ok());

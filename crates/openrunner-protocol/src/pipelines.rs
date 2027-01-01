@@ -77,19 +77,6 @@ pub fn choose_pool<'a>(pools: &'a [Pool], group: Option<&str>) -> Result<&'a Poo
         .ok_or_else(|| PoolError::NoGroupNamed(name.to_owned()))
 }
 
-/// The architecture label for a Rust target
-/// architecture (`std::env::consts::ARCH`).
-#[must_use]
-pub fn architecture_label(arch: &str) -> Option<&'static str> {
-    match arch {
-        "x86_64" => Some("X64"),
-        "aarch64" => Some("ARM64"),
-        "arm" => Some("ARM"),
-        "x86" => Some("X86"),
-        _ => None,
-    }
-}
-
 /// A label with its default id.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize)]
 pub struct Label {
@@ -111,11 +98,6 @@ impl Label {
     #[must_use]
     pub fn name(&self) -> &str {
         &self.name
-    }
-
-    #[must_use]
-    pub fn is_system(&self) -> bool {
-        self.kind == "system"
     }
 }
 

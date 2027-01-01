@@ -34,9 +34,6 @@ pub const ACKNOWLEDGE_TIMEOUT: Duration = Duration::from_secs(5);
 /// The session is deleted within thirty seconds, the retries included.
 pub const DELETE_TIMEOUT: Duration = Duration::from_secs(30);
 
-/// A poll is sent at most five times, waiting five to fifteen
-/// seconds between attempts.
-pub const POLL_ATTEMPTS: u32 = retry::REQUEST_ATTEMPTS;
 /// The wait in milliseconds: a random value from the minimum up to, but not
 /// including, the maximum.
 #[cfg(test)]
@@ -317,7 +314,7 @@ impl Broker {
     }
 
     /// Long-polls for the next message with retry: up to
-    /// [`POLL_ATTEMPTS`] attempts while the error is retryable, each with the
+    /// [`retry::REQUEST_ATTEMPTS`] attempts while the error is retryable, each with the
     /// retries of the connection. `pause`
     /// turns each wait into the time actually slept. `None` means the broker
     /// had no message.

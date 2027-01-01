@@ -13,10 +13,6 @@ use openrunner_protocol::proxy::Proxies;
 
 /// The Docker socket every job container gets.
 pub const DOCKER_SOCKET: &str = "/var/run/docker.sock";
-/// The entry point that keeps a job container running.
-pub const ENTRY_POINT: &str = "tail";
-/// The arguments of [`ENTRY_POINT`].
-pub const ENTRY_POINT_ARGS: [&str; 2] = ["-f", "/dev/null"];
 
 /// Lower-case hex digits.
 const HEX: &[u8; 16] = b"0123456789abcdef";

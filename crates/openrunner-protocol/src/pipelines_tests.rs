@@ -220,7 +220,7 @@ fn no_default_labels_keeps_only_the_user_labels() {
         panic!("labels failed");
     };
     assert_eq!(labels.len(), 1);
-    assert_eq!((labels[0].name(), labels[0].is_system()), ("gpu", false));
+    assert_eq!((labels[0].name(), labels[0].kind), ("gpu", "user"));
     assert_eq!(labels_without_user(), Err(NoLabels));
 }
 
@@ -235,15 +235,6 @@ fn macos_arm64_system_labels_use_macos_and_arm64() {
 
 fn labels_without_user() -> Result<Vec<Label>, NoLabels> {
     labels("Linux", "X64", "openrunner", &[], true)
-}
-
-#[test]
-fn rust_architectures_map_to_the_platform_labels() {
-    assert_eq!(architecture_label("x86_64"), Some("X64"));
-    assert_eq!(architecture_label("aarch64"), Some("ARM64"));
-    assert_eq!(architecture_label("arm"), Some("ARM"));
-    assert_eq!(architecture_label("x86"), Some("X86"));
-    assert_eq!(architecture_label("riscv64"), None);
 }
 
 // delete_agent.

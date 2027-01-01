@@ -669,10 +669,16 @@ async fn bad_tags_missing_asset_and_arch_errors_are_reported() {
             Err(UpdateError::InvalidVersion(_))
         ));
     }
-    assert_eq!(asset_name("x86_64").ok(), Some("openrunner-linux-x64"));
-    assert_eq!(asset_name("aarch64").ok(), Some("openrunner-linux-arm64"));
+    assert_eq!(
+        asset_name_for("linux", "x86_64").ok(),
+        Some("openrunner-linux-x64")
+    );
+    assert_eq!(
+        asset_name_for("linux", "aarch64").ok(),
+        Some("openrunner-linux-arm64")
+    );
     assert!(matches!(
-        asset_name("riscv64"),
+        asset_name_for("linux", "riscv64"),
         Err(UpdateError::UnsupportedArch(_))
     ));
 

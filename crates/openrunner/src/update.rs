@@ -621,15 +621,6 @@ fn stays(path: &Path, sha: &str) -> bool {
         && fs::read(path).is_ok_and(|bytes| hex_lower(digest(&SHA256, &bytes).as_ref()) == sha)
 }
 
-/// Maps `arch` to the Linux release binary asset name.
-///
-/// # Errors
-///
-/// Fails for architectures without Linux release binaries.
-pub fn asset_name(arch: &str) -> Result<&'static str, UpdateError> {
-    asset_name_for("linux", arch)
-}
-
 /// Maps `os` and `arch` to the release binary asset name.
 ///
 /// # Errors
