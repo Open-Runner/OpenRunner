@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.9.3] - 2027-01-01
+
+### Added
+- One server can be connected with several GitHub accounts, for example your own account and your organizations. Each account gets a private GitHub App of its own, and you choose its repositories on GitHub.
+- The web interface has a page **Accounts**. It shows each connected account with the number of its repositories, adds an account or an organization, and removes one.
+- When you remove an account, the registrations that the server added for it close after their running jobs. Registrations that you added with a token stay. When you connect the account again, the registrations come back under their old names.
+- `openrunner app connect --organization <name>` connects an organization. The MCP tool `connect_github_app` takes `organization` too, and the new tool `remove_github_account` removes an account.
+- A server can keep 10,000 registrations for its center instead of 1,000.
+
+### Changed
+- The connection with GitHub moved from the page **Registrations** to the page **Accounts**.
+- When the name `<server>-<repository>` is taken already, the registration of a chosen repository gets the name `<server>-<account>-<repository>`. The server did not add it before.
+
 ## [1.9.2] - 2027-01-01
 
 ### Added
