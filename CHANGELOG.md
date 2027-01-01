@@ -1,5 +1,18 @@
 # Changelog
 
+## [1.9.2] - 2027-01-01
+
+### Added
+- One server can manage others. Add a second Linux server, a Windows computer or a Mac with `openrunner join` and a code from the web interface. The pages then show the jobs, the registrations and the settings of all servers, and **Servers** takes the place of **System**. See the new guide "Several Servers with One Center".
+- The repositories that you choose for the GitHub App of the center get a registration on every server. A rule can limit a server to the private repositories or to those of one account.
+- Only the servers with the operating system and the processor of the center get its label (default `openrunner`), so a job with `[self-hosted, openrunner]` does not start on another system.
+- **Update all** installs a newer version on every server that can take it.
+- The MCP tool `list_servers` shows the other servers, and the other tools work on one of them with the argument `server`.
+- `openrunner leave` takes a server away from its center. The registrations that it opened for the center close after their running jobs, and your own registrations stay.
+
+### Fixed
+- The ring of a running job turns also when the system is set to reduce motion.
+
 ## [1.9.1] - 2027-01-01
 
 ### Added
