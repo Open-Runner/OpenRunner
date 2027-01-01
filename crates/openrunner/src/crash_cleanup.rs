@@ -2,7 +2,7 @@
 //! interface already answers.
 
 use std::cell::RefCell;
-use std::fs;
+use std::fs::{self, File, TryLockError};
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
@@ -31,7 +31,7 @@ const CLEANING: &str = "Cleaning up what earlier jobs left and checking the owne
                         No job is taken until this is done.\n";
 
 /// Aggregate counters and warnings emitted by startup crash cleanup.
-#[derive(Debug, Default, PartialEq, Eq)]
+#[derive(Debug, Default)]
 pub struct StartupCleanupReport {
     pub pages_removed: u64,
     pub containers_removed: u64,
@@ -39,6 +39,9 @@ pub struct StartupCleanupReport {
     pub workspaces_removed: u64,
     pub temps_cleaned: u64,
     pub warnings: Vec<String>,
+    /// Tells other processes that the jobs of this one use `pages`, for as
+    /// long as it is open.
+    pub pages_in_use: Option<File>,
 }
 
 impl StartupCleanupReport {
@@ -141,7 +144,7 @@ async fn run_with_mode<T: Terminal>(
     let caches = jobs.cache_server.server.as_ref();
     let caches = caches.map(|server| server.dir().to_path_buf());
     let mut report = tokio::task::spawn_blocking(move || {
-        let mut report = clean_pages(&pages);
+        let mut report = claim_pages(&pages);
         report.warnings.extend(remove_old_runtimes(&externals));
         let kept = caches.as_deref().and_then(remove_uploads);
         report.warnings.extend(kept);
@@ -294,6 +297,45 @@ fn registration_targets(
     targets
 }
 
+/// Removes what is in `pages` unless the jobs of another process use it, and
+/// tells the processes that start later that this one does.
+fn claim_pages(pages: &Path) -> StartupCleanupReport {
+    let path = pages.with_extension("lock");
+    let claimed = open_lock(&path).and_then(|lock| {
+        let report = match lock.try_lock() {
+            Ok(()) => clean_pages(pages),
+            Err(TryLockError::WouldBlock) => StartupCleanupReport::default(),
+            Err(TryLockError::Error(error)) => return Err(error),
+        };
+        // Until here only the clean-up of another start can hold it alone.
+        lock.unlock()?;
+        lock.lock_shared()?;
+        Ok((report, lock))
+    });
+    match claimed {
+        Ok((report, lock)) => StartupCleanupReport {
+            pages_in_use: Some(lock),
+            ..report
+        },
+        Err(error) => StartupCleanupReport {
+            warnings: vec![format!(
+                "The old job logs stay, because '{}' cannot be locked: {error}",
+                path.display()
+            )],
+            ..StartupCleanupReport::default()
+        },
+    }
+}
+
+fn open_lock(path: &Path) -> io::Result<File> {
+    if let Some(dir) = path.parent() {
+        fs::create_dir_all(dir)?;
+    }
+    let mut options = File::options();
+    options.write(true).create(true).truncate(false);
+    options.open(path)
+}
+
 /// Removes what is in `pages`; the report holds nothing else.
 fn clean_pages(pages: &Path) -> StartupCleanupReport {
     let mut report = StartupCleanupReport::default();
@@ -422,6 +464,28 @@ mod tests {
         assert!(fs::write(&docker, script).is_ok());
         assert!(fs::set_permissions(&docker, fs::Permissions::from_mode(0o755)).is_ok());
         log
+    }
+
+    /// Two processes with a JIT config share the data directory of a service.
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_logs_of_jobs_of_another_process_stay_while_it_runs() {
+        let root = tempfile::tempdir().unwrap();
+        let settings = with_docker(root.path());
+        let terminal = Rc::new(RefCell::new(Recorder::default()));
+        let start = async || run(&[], &settings, &terminal).await.unwrap();
+        let first = start().await;
+        let second = start().await;
+        let block = settings.pages.join("running/block.txt");
+        fs::create_dir_all(block.parent().unwrap()).unwrap();
+        fs::write(&block, "log").unwrap();
+        for running in [first, second] {
+            assert_eq!(start().await.pages_removed, 0);
+            assert!(block.exists());
+            drop(running);
+        }
+        // The last one ended and left it.
+        assert_eq!(start().await.pages_removed, 1);
+        assert!(!block.exists());
     }
 
     #[tokio::test(flavor = "current_thread")]
@@ -685,7 +749,8 @@ mod tests {
         else {
             panic!("cleanup run failed");
         };
-        assert_eq!(broken_report, StartupCleanupReport::default());
+        assert_eq!(broken_report.cleaned_items(), 0);
+        assert_eq!(broken_report.warnings, [""; 0]);
         assert_eq!(terminal_broken.borrow().errors(), [] as [String; 0]);
     }
 

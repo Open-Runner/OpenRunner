@@ -1204,9 +1204,12 @@ fn serve_until_stopped<T: Terminal + 'static>(
             pause: |wait| wait,
             retry: roster::RETRY,
         };
+        // It stays open until the last job ended.
+        let pages_in_use = RefCell::new(None);
         let clean_up = async |served: &[Served]| {
             let cleanup = Box::pin(crash_cleanup::run(served, &jobs, terminal)).await?;
             jobs.metrics.add_crash_cleanups(cleanup.cleaned_items());
+            pages_in_use.replace(cleanup.pages_in_use);
             Ok(())
         };
         let serving = Box::pin(serve_all(service, served, watched.changes, clean_up));
