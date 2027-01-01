@@ -262,9 +262,12 @@ pub struct StopOptions<'a> {
     pub selinux: bool,
     /// The tool cache whose entries go back to this process's ids.
     pub tools: Option<ToolsOwner<'a>>,
+    /// The directory of the actions, whose entries go back in the same way,
+    /// so that they can be removed after the job.
+    pub actions: Option<ToolsOwner<'a>>,
 }
 
-/// A host tool cache directory and the ids its entries belong to.
+/// A host directory and the ids its entries belong to.
 #[derive(Clone, Copy, Debug, PartialEq, Eq)]
 pub struct ToolsOwner<'a> {
     pub dir: &'a Path,
@@ -272,7 +275,7 @@ pub struct ToolsOwner<'a> {
     pub gid: u32,
 }
 
-/// The tool cache `dir` with this process's effective ids, or `None` when
+/// The directory `dir` with this process's effective ids, or `None` when
 /// the process runs as root or not on Linux.
 #[cfg(target_os = "linux")]
 #[must_use]
@@ -285,7 +288,7 @@ pub fn tools_owner(dir: &Path) -> Option<ToolsOwner<'_>> {
     })
 }
 
-/// No tool cache gets another owner on a system that is not Linux.
+/// No directory gets another owner on a system that is not Linux.
 #[cfg(not(target_os = "linux"))]
 #[must_use]
 pub fn tools_owner(_dir: &Path) -> Option<ToolsOwner<'_>> {
@@ -604,7 +607,7 @@ pub(crate) async fn run_stop<R: Run>(
 ) -> Result<(), ContainerError> {
     let mut docker = Docker { runner, path, log };
     clean_workspace(&mut docker, container, state, options).await?;
-    restore_tools_owner(&mut docker, container, state, options.tools).await?;
+    restore_owners(&mut docker, container, state, options).await?;
     if let Some(id) = &state.id {
         docker
             .log
@@ -678,29 +681,44 @@ async fn clean_workspace<R: Run>(
     Ok(())
 }
 
-/// Gives the tool cache entries another user owns back to `tools`' ids
-/// through the job container, when any exist on the host.
-async fn restore_tools_owner<R: Run>(
+async fn restore_owners<R: Run>(
     docker: &mut Docker<'_, R>,
     container: &JobContainer,
     state: &State,
-    tools: Option<ToolsOwner<'_>>,
+    options: StopOptions<'_>,
 ) -> Result<(), ContainerError> {
-    let (Some(id), Some(tools)) = (&state.id, tools) else {
+    for (names, owner) in [
+        (("tool cache", "Tool cache"), options.tools),
+        (("action", "Action"), options.actions),
+    ] {
+        restore_owner(docker, container, state, names, owner).await?;
+    }
+    Ok(())
+}
+
+/// Gives the entries another user owns back to the ids of `owner` through the
+/// job container, when any exist on the host. `names` is what the directory
+/// holds, inside a line and at its start.
+async fn restore_owner<R: Run>(
+    docker: &mut Docker<'_, R>,
+    container: &JobContainer,
+    state: &State,
+    (name, title): (&str, &str),
+    owner: Option<ToolsOwner<'_>>,
+) -> Result<(), ContainerError> {
+    let (Some(id), Some(owner)) = (&state.id, owner) else {
         return Ok(());
     };
-    if !has_foreign_entry(tools.dir, tools.uid).await {
+    if !has_foreign_entry(owner.dir, owner.uid).await {
         return Ok(());
     }
-    let dir = container.translate(&tools.dir.to_string_lossy());
-    docker
-        .log
-        .output(&format!("Restore tool cache owner: {dir}"));
-    let arguments = args::own_dir_exec_arguments(id, &dir, tools.uid, tools.gid);
+    let dir = container.translate(&owner.dir.to_string_lossy());
+    docker.log.output(&format!("Restore {name} owner: {dir}"));
+    let arguments = args::own_dir_exec_arguments(id, &dir, owner.uid, owner.gid);
     let code = docker.code(&arguments).await?;
     if code != 0 {
         docker.log.warning(&format!(
-            "Tool cache owner restore failed with exit code {code}"
+            "{title} owner restore failed with exit code {code}"
         ));
     }
     Ok(())

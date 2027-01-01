@@ -79,7 +79,7 @@ macOS does not show the environment of its own programs, such as `/bin/bash` and
 
 ## Tool Cache Owner
 
-Container jobs mount the shared tool cache at `/__t`. Images such as `ubuntu:24.04` run as `root`, so actions such as `actions/setup-go` write `root`-owned entries into the cache. On Linux, when the service does not run as `root`, `Stop containers` gives these entries back to the service user before it removes the job container. It prints `Restore tool cache owner: /__t` and runs `find "$1" ! -user "$2" -exec chown -h "$2:$3" {} +` as `root` in the job container. A non-zero exit code is a warning and does not fail the job. Startup crash cleanup repairs entries that a stopped service left behind (see [Startup Crash Cleanup](observability-and-maintenance.md#startup-crash-cleanup)).
+Container jobs mount the shared tool cache at `/__t`. Images such as `ubuntu:24.04` run as `root`, so actions such as `actions/setup-go` write `root`-owned entries into the cache. On Linux, when the service does not run as `root`, `Stop containers` gives these entries back to the service user before it removes the job container. It prints `Restore tool cache owner: /__t` and runs `find "$1" ! -user "$2" -exec chown -h "$2:$3" {} +` as `root` in the job container. A non-zero exit code is a warning and does not fail the job. The files that a job wrote as `root` beside its actions go back in the same way (`Restore action owner: /__w/_actions`), so that they can be removed after the job. Startup crash cleanup repairs entries that a stopped service left behind (see [Startup Crash Cleanup](observability-and-maintenance.md#startup-crash-cleanup)).
 
 ## Automatic Node.js `externals` Provisioning
 

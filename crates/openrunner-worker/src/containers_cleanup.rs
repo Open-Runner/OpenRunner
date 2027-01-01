@@ -53,9 +53,9 @@ pub struct CleanupReport {
     pub warnings: Vec<String>,
 }
 
-/// Cleans stale Docker containers, networks, `_temp` contents and leftover
-/// repository workspaces under `spec.reg_work`, while preserving `_actions` and
-/// `_tool`.
+/// Cleans stale Docker containers, networks, the contents of `_temp` and
+/// `_actions`, and leftover repository workspaces under `spec.reg_work`, while
+/// preserving `_tool`.
 pub async fn cleanup_stale(spec: &StaleCleanup<'_>) -> CleanupReport {
     match spec.docker {
         Some(docker) => {
@@ -149,12 +149,11 @@ pub(crate) async fn run_cleanup_stale<R: Run>(
         &mut report,
     )
     .await;
-    clean_temp_dir(
-        runner.as_mut().map(|(r, path)| (&mut **r, *path)),
-        spec,
-        &mut report,
-    )
-    .await;
+    for name in ["_temp", "_actions"] {
+        let runner = runner.as_mut().map(|(r, path)| (&mut **r, *path));
+        let is_cleaned = clean_dir(runner, spec, name, &mut report).await;
+        report.temp_cleaned |= is_cleaned && name == "_temp";
+    }
     clean_workspaces(
         runner.as_mut().map(|(r, path)| (&mut **r, *path)),
         spec,
@@ -310,32 +309,34 @@ async fn clean_networks<R: Run>(
     }
 }
 
-async fn clean_temp_dir<R: Run>(
+/// Empties the directory `name` of the registration; returns whether it was
+/// there and is empty now.
+async fn clean_dir<R: Run>(
     mut runner: Option<(&mut R, &str)>,
     spec: &StaleCleanup<'_>,
+    name: &str,
     report: &mut CleanupReport,
-) {
-    let temp = spec.reg_work.join("_temp");
-    if fs::symlink_metadata(&temp).is_err() {
-        return;
+) -> bool {
+    let dir = spec.reg_work.join(name);
+    if fs::symlink_metadata(&dir).is_err() {
+        return false;
     }
-    if off_thread(&temp, empty_temp).await == Ok(true) {
-        report.temp_cleaned = true;
-        return;
+    if off_thread(&dir, empty_dir).await == Ok(true) {
+        return true;
     }
     if let Some((r, docker_path)) = runner.as_mut()
-        && let Err(warning) = run_fallback_clean(*r, docker_path, &temp, spec).await
+        && let Err(warning) = run_fallback_clean(*r, docker_path, &dir, spec).await
     {
         push_docker_warning(report, spec, warning);
     }
-    match off_thread(&temp, empty_temp).await {
-        Ok(true) => report.temp_cleaned = true,
-        Ok(false) => report.warnings.push(format!(
-            "Temporary directory '{}' still has entries.",
-            temp.display()
-        )),
+    match off_thread(&dir, empty_dir).await {
+        Ok(true) => return true,
+        Ok(false) => report
+            .warnings
+            .push(format!("Directory '{}' still has entries.", dir.display())),
         Err(error) => report.warnings.push(error),
     }
+    false
 }
 
 /// Runs `work` on `path` off the runtime thread, since a large directory
@@ -352,10 +353,10 @@ where
     }
 }
 
-/// Clears `temp`; returns whether nothing is left in it.
-fn empty_temp(temp: &Path) -> Result<bool, PrepareError> {
-    prepare::init_temp(temp)?;
-    Ok(matches!(prepare::is_dir_empty(temp), Ok(true)))
+/// Clears `dir`; returns whether nothing is left in it.
+fn empty_dir(dir: &Path) -> Result<bool, PrepareError> {
+    prepare::init_temp(dir)?;
+    Ok(matches!(prepare::is_dir_empty(dir), Ok(true)))
 }
 
 async fn clean_workspaces<R: Run>(

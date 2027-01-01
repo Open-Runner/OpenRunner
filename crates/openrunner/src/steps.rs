@@ -2038,6 +2038,7 @@ async fn run_remove_container<S: Sender>(
     let Some(container) = job.prepared.container.as_ref() else {
         return Ok(TaskResult::Succeeded);
     };
+    let actions = job.prepared.directories.actions();
     let removed = {
         let mut log = StepLog::new(timeline, post);
         let shut_down = pin!(until_shutdown(state.stop));
@@ -2050,6 +2051,7 @@ async fn run_remove_container<S: Sender>(
                 workspace: &job.prepared.workspace,
                 selinux: state.selinux,
                 tools: containers::tools_owner(&job.prepared.directories.tools),
+                actions: containers::tools_owner(&actions),
             },
             &mut log,
         )

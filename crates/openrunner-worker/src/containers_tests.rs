@@ -847,6 +847,7 @@ async fn stop_lines_in(
         workspace,
         selinux,
         tools: None,
+        actions: None,
     };
     let result = run_stop(&mut runner, DOCKER, &container, state, options, &mut lines).await;
     (result, lines.0)
@@ -1090,6 +1091,7 @@ async fn stop_cleans_non_empty_workspace_via_exec_then_removes_container() {
             workspace: ws,
             selinux: false,
             tools: None,
+            actions: None,
         },
         &mut lines,
     )
@@ -1170,6 +1172,7 @@ async fn stop_with_tools(
             uid,
             gid: TOOLS_GID,
         }),
+        actions: None,
     };
     let mut lines = Lines::default();
     let mut runner = script;
@@ -1200,6 +1203,55 @@ async fn a_foreign_tool_cache_entry_goes_back_before_the_container_is_removed() 
             command(&own_text(uid))
         ]
     );
+}
+
+/// What a step wrote as root beside its action would stay for every later job.
+#[tokio::test]
+async fn foreign_entries_of_the_actions_go_back_before_the_container_is_removed() {
+    let (actions, workspace) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    std::fs::write(actions.path().join("made"), b"x").unwrap();
+    let host = actions.path().to_string_lossy().into_owned();
+    let inside = "/__w/_actions".to_owned();
+    let container = job(&Proxies::default()).with_translations(vec![(host, inside)]);
+    let uid = own_uid().wrapping_add(1);
+    let options = StopOptions {
+        workspace: workspace.path(),
+        selinux: false,
+        tools: None,
+        actions: Some(ToolsOwner {
+            dir: actions.path(),
+            uid,
+            gid: TOOLS_GID,
+        }),
+    };
+    let script = Script::new(vec![
+        err(&["no find"], 127),
+        out(&[ID], 0),
+        out(&[NETWORK], 0),
+    ]);
+    let mut lines = Lines::default();
+    let mut runner = &script;
+    let result = run_stop(
+        &mut runner,
+        DOCKER,
+        &container,
+        &started(),
+        options,
+        &mut lines,
+    )
+    .await;
+    // An image without the programs for it does not fail the job.
+    assert_eq!(result, Ok(()));
+    assert_eq!(
+        script.texts(),
+        [
+            own_text(uid).replace("/__t", "/__w/_actions"),
+            format!("rm --force {ID}"),
+            format!("network rm {NETWORK}"),
+        ]
+    );
+    let warning = "Action owner restore failed with exit code 127";
+    assert!(lines.0.contains_warning(warning));
 }
 
 /// A tool cache whose entries all belong to the service needs no command,
@@ -1735,6 +1787,7 @@ async fn start_and_stop_manage_services_ports_and_healthcheck_backoff() {
             workspace: &ws,
             selinux: false,
             tools: None,
+            actions: None,
         },
         &mut stop_lines,
     )
@@ -1827,6 +1880,7 @@ async fn unhealthy_service_logs_error_marks_failed_and_skips_duplicate_stop_logs
             workspace: &ws,
             selinux: false,
             tools: None,
+            actions: None,
         },
         &mut stop_lines,
     )
@@ -2060,7 +2114,7 @@ async fn cleanup_stale_removes_containers_networks_temp_and_workspaces_keeping_c
     assert!(std::fs::create_dir_all(work.join("_temp/sub")).is_ok());
     assert!(std::fs::write(work.join("_temp/sub/leftover.sh"), "sleep").is_ok());
     assert!(std::fs::create_dir_all(work.join("_actions/act/v1")).is_ok());
-    assert!(std::fs::write(work.join("_actions/act/v1/index.js"), "ok").is_ok());
+    assert!(std::fs::write(work.join("_actions/act/v1/index.js"), "remove").is_ok());
     assert!(std::fs::create_dir_all(work.join("_tool/node/20")).is_ok());
     assert!(std::fs::write(work.join("_tool/node/20/bin"), "ok").is_ok());
     assert!(std::fs::create_dir_all(work.join("my-repo/my-repo")).is_ok());
@@ -2098,12 +2152,7 @@ async fn cleanup_stale_removes_containers_networks_temp_and_workspaces_keeping_c
         Some(true)
     );
     assert!(!work.join("my-repo").exists());
-    assert_eq!(
-        std::fs::read_to_string(work.join("_actions/act/v1/index.js"))
-            .ok()
-            .as_deref(),
-        Some("ok")
-    );
+    assert!(!work.join("_actions/act").exists());
     assert_eq!(
         std::fs::read_to_string(work.join("_tool/node/20/bin"))
             .ok()
@@ -2183,7 +2232,7 @@ async fn cleanup_stale_host_only_cleans_temp_and_workspaces_without_docker_warni
     assert!(std::fs::create_dir_all(work.join("_temp/nested")).is_ok());
     assert!(std::fs::write(work.join("_temp/nested/file"), "tmp").is_ok());
     assert!(std::fs::create_dir_all(work.join("_actions/org/act")).is_ok());
-    assert!(std::fs::write(work.join("_actions/org/act/main.js"), "keep").is_ok());
+    assert!(std::fs::write(work.join("_actions/org/act/main.js"), "remove").is_ok());
     assert!(std::fs::create_dir_all(work.join("_tool/node/20")).is_ok());
     assert!(std::fs::write(work.join("_tool/node/20/bin"), "keep").is_ok());
     assert!(std::fs::create_dir_all(work.join("stale-repo/stale-repo")).is_ok());
@@ -2201,7 +2250,8 @@ async fn cleanup_stale_host_only_cleans_temp_and_workspaces_without_docker_warni
         crate::prepare::is_dir_empty(&work.join("_temp")).ok(),
         Some(true)
     );
-    assert!(work.join("_actions/org/act/main.js").is_file());
+    let actions = work.join("_actions");
+    assert_eq!(crate::prepare::is_dir_empty(&actions).ok(), Some(true));
     assert!(work.join("_tool/node/20/bin").is_file());
 }
 

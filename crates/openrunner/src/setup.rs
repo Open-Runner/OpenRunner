@@ -531,7 +531,8 @@ pub(crate) async fn run_in<O, S: Sender>(
     let settings = &inputs.settings;
     let masker = masker(body, &settings.host_secrets).await?;
     let ids = StepIds::new()?;
-    let temp_dir = temp_directory(settings, &inputs.work_name);
+    let directories = job_directories(settings, &inputs.work_name);
+    let temp_dir = directories.as_ref().map(Directories::temp);
     let written = queues
         .serve(run_timeline(
             queues,
@@ -552,7 +553,7 @@ pub(crate) async fn run_in<O, S: Sender>(
         let errors = errors.into_iter().map(|error| (LogLevel::Error, error));
         failures.borrow_mut().extend(errors);
     }
-    clean_used_temp(temp_dir.as_deref(), failures).await;
+    clean_used(directories.as_ref(), failures).await;
     Ok(written?)
 }
 
@@ -631,28 +632,32 @@ fn is_step_debug(body: &JobBody) -> bool {
     to_boolean(variable(body, contexts::STEP_DEBUG))
 }
 
-fn temp_directory(settings: &JobSettings, work_name: &str) -> Option<PathBuf> {
+fn job_directories(settings: &JobSettings, work_name: &str) -> Option<Directories> {
     if registrations::check_name(work_name).is_err() {
         return None;
     }
-    Some(
-        Directories::with_tools(
-            settings.work.join(work_name),
-            settings.externals.clone(),
-            settings.cache.tools_dir(),
-            &|name| settings.variable(name),
-        )
-        .temp(),
-    )
+    Some(Directories::with_tools(
+        settings.work.join(work_name),
+        settings.externals.clone(),
+        settings.cache.tools_dir(),
+        &|name| settings.variable(name),
+    ))
 }
 
-/// Empties the temp folder of a job that ended.
-async fn clean_used_temp(temp_dir: Option<&Path>, failures: &RefCell<Failures>) {
-    if let Some(temp) = temp_dir
-        && let Err(error) = clean_temp_off_thread(temp).await
-    {
-        let failure = format!("The temp folder could not be cleaned: {error}");
-        failures.borrow_mut().push((LogLevel::Error, failure));
+/// Empties the temp folder of a job that ended and removes its actions, whose
+/// files count in no limit of the cache.
+async fn clean_used(directories: Option<&Directories>, failures: &RefCell<Failures>) {
+    let Some(directories) = directories else {
+        return;
+    };
+    for (name, dir) in [
+        ("temp folder", directories.temp()),
+        ("folder of the actions", directories.actions()),
+    ] {
+        if let Err(error) = clean_temp_off_thread(&dir).await {
+            let failure = format!("The {name} could not be cleaned: {error}");
+            failures.borrow_mut().push((LogLevel::Error, failure));
+        }
     }
 }
 

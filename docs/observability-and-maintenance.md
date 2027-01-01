@@ -45,7 +45,7 @@ If the OpenRunner daemon stops unexpectedly while jobs are running, startup cras
 1. Clears leftover log upload blocks under `<data_dir>/pages` and incomplete uploads under `<data_dir>/actions-cache/uploads`. Removes the directories `node20`, `node20_alpine`, and `node20_darwin` under `<data_dir>/externals`, because no action uses these runtimes any more. A directory that cannot be removed prints a startup warning.
 2. Scans each configured registration under `<data_dir>/registrations/`:
    - Removes leftover per-registration stale containers and networks when the registration's effective `execution_mode` is `auto` or `container`.
-   - Cleans stale `_temp` folders and workspaces under `<data_dir>/work/<registration>`. Workspaces that [`keep_workspace`](execution-modes.md#workspace-of-host-jobs) leaves to the next job stay.
+   - Cleans stale `_temp` and `_actions` folders and workspaces under `<data_dir>/work/<registration>`. Workspaces that [`keep_workspace`](execution-modes.md#workspace-of-host-jobs) leaves to the next job stay.
    - Skips Docker entirely for registrations configured with `execution_mode = "host"` and suppresses Docker missing warnings when `execution_mode = "auto"`.
 3. On Linux, when the service does not run as `root`, scans the tool cache once. If an entry belongs to another user, it runs a `docker run --rm --user 0` container of `default_image` that mounts the tool cache at `/__t` and gives those entries back to the service user. Each of these cases prints a startup warning: Docker is missing, `default_image` is empty, the container exits with a non-zero code, or an entry still belongs to another user after the container. The repair does not count toward `openrunner_crash_cleanups_total`.
 4. Records total cleaned items into `openrunner_crash_cleanups_total`.
@@ -56,7 +56,7 @@ A registration that is added while the service runs gets step 2 before its polli
 
 ## Shared Action and Tool Cache
 
-All registrations sharing a `data_dir` reuse downloaded actions (`<data_dir>/cache/actions`) and tool caches (`<data_dir>/cache/tools`) so multi-registration hosts do not duplicate downloads.
+All registrations sharing a `data_dir` reuse downloaded actions (`<data_dir>/cache/actions`) and tool caches (`<data_dir>/cache/tools`) so multi-registration hosts do not duplicate downloads. Each job works with its own copy of its actions in `<data_dir>/work/<registration>/_actions`, and the copy is removed when the job ends.
 
 - Controlled by `cache_max_size` (`OPENRUNNER_CACHE_MAX_SIZE`, default `10 GiB`).
 - Supports byte integers or size strings (`KB`/`KIB`, `MB`/`MIB`, `GB`/`GIB`, `TB`/`TIB`).

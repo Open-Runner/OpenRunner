@@ -179,6 +179,9 @@ async fn js_actions_run_pre_main_and_lifo_post_in_order() {
             COMPLETE_JOB,
         ]
     );
+    // The cache has the actions; the copies of the job go with it.
+    let actions = root.path().join("work/runner/_actions");
+    assert_eq!(fs::read_dir(actions).unwrap().count(), 0);
     assert_js_action_exec_calls_and_env(&tls, &fake_dir);
 }
 

@@ -441,7 +441,7 @@ mod tests {
         assert!(fs::create_dir_all(reg_work.join("stale-repo/stale-repo")).is_ok());
         assert!(fs::write(reg_work.join("stale-repo/stale-repo/a"), "repo").is_ok());
         assert!(fs::create_dir_all(reg_work.join("_actions/org/act")).is_ok());
-        assert!(fs::write(reg_work.join("_actions/org/act/main.js"), "keep").is_ok());
+        assert!(fs::write(reg_work.join("_actions/org/act/main.js"), "remove").is_ok());
         assert!(fs::create_dir_all(reg_work.join("_tool/go")).is_ok());
         assert!(fs::write(reg_work.join("_tool/go/bin"), "keep").is_ok());
 
@@ -464,7 +464,7 @@ mod tests {
         assert!(!settings.pages.join("job-1").exists());
         assert!(!reg_work.join("stale-repo").exists());
         assert!(reg_work.join("_temp").is_dir());
-        assert!(reg_work.join("_actions/org/act/main.js").is_file());
+        assert!(!reg_work.join("_actions/org").exists());
         assert!(reg_work.join("_tool/go/bin").is_file());
         let Ok(calls) = fs::read_to_string(&docker_log) else {
             panic!("read docker log");
@@ -700,7 +700,7 @@ mod tests {
         assert!(fs::create_dir_all(reg_work.join("_temp/nested")).is_ok());
         assert!(fs::create_dir_all(reg_work.join("stale-repo")).is_ok());
         assert!(fs::create_dir_all(reg_work.join("_actions/a")).is_ok());
-        assert!(fs::write(reg_work.join("_actions/a/index.js"), "keep").is_ok());
+        assert!(fs::write(reg_work.join("_actions/a/index.js"), "remove").is_ok());
         assert!(fs::create_dir_all(reg_work.join("_tool/n")).is_ok());
         assert!(fs::write(reg_work.join("_tool/n/bin"), "keep").is_ok());
 
@@ -719,7 +719,7 @@ mod tests {
         assert_eq!(report.warnings, [] as [String; 0]);
         assert_eq!(terminal.borrow().errors(), [] as [String; 0]);
         assert!(!reg_work.join("stale-repo").exists());
-        assert!(reg_work.join("_actions/a/index.js").is_file());
+        assert!(!reg_work.join("_actions/a").exists());
         assert!(reg_work.join("_tool/n/bin").is_file());
     }
 
