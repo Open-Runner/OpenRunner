@@ -1042,12 +1042,11 @@ async fn the_repositories_are_those_of_the_installation_in_the_account_of_the_ow
 }
 
 #[tokio::test(flavor = "current_thread")]
-async fn an_app_that_only_another_account_installed_may_see_no_repository() {
+async fn an_app_that_is_installed_nowhere_may_see_no_repository() {
     let tls = TlsMock::start().await;
     let data = TempDir::new().unwrap();
     connect_example(data.path());
-    installations(&tls, installed_in(&[(12, "example-org")]), 1).await;
-    tokens(&tls, 12, 0).await;
+    installations(&tls, installed_in(&[]), 1).await;
 
     let source = source(&tls);
     let selection = source
@@ -1059,6 +1058,21 @@ async fn an_app_that_only_another_account_installed_may_see_no_repository() {
     assert!(selection.token.is_none());
     let token = source.token(&selection, &urls(&[REPO_A])[0]).await;
     assert!(token.is_err());
+}
+
+/// The App is private, so only the account that owns it can install it, and
+/// GitHub names that account by its new name after a rename. An empty list
+/// would close every registration of the account.
+#[tokio::test(flavor = "current_thread")]
+async fn an_app_whose_account_has_another_name_is_a_failure_and_no_empty_list() {
+    let tls = TlsMock::start().await;
+    let data = TempDir::new().unwrap();
+    connect_example(data.path());
+    installations(&tls, installed_in(&[(12, "renamed-owner")]), 1).await;
+    tokens(&tls, 12, 0).await;
+    let read = source(&tls).read(&AppStore::new(data.path())).await;
+    let failure = read.err().unwrap();
+    assert!(failure.contains("example-owner"), "{failure}");
 }
 
 /// An answer that only looks like "no repository" would close every

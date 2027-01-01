@@ -55,6 +55,7 @@ App'in kendisi GitHub'da durur. Onu **Settings**, **Developer settings**, **GitH
 | Bu sunucuda kaydı olan bir repoyu seçmek | Hiçbir şey yapmaz; sizin eklediğiniz kayıt tek kayıt olarak kalır           |
 | Bir repoyu seçimden çıkarmak             | O repo için eklediği kaydı kaldırır; orada çalışan job normal biçimde biter |
 | App'i hesaptan kaldırmak                 | Eklediği bütün kayıtları kaldırır                                           |
+| Hesabın adını değiştirmek                | Kayıtları korur, yeni kayıt eklemez; nedeni **Hesaplar** sayfasında yazar   |
 
 - **Sizin kayıtlarınız**: Sunucu, token ile eklediğiniz bir kaydı hiçbir zaman kaldırmaz ve değiştirmez.
 - **Bir kaydın ayarları**: App'in eklediği kayıt, `config.toml` ayarlarını diğer kayıtlar gibi kullanır. Ona `[registrations.<ad>]` bölümünde kendi değerlerini verebilirsiniz. Sunucu kaydı kaldırdığında bu değerler yerinde kalır. Repoyu yeniden seçtiğinizde kayıt aynı değerlerle geri gelir.

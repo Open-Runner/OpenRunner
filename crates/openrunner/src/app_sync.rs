@@ -387,8 +387,9 @@ impl Source {
     ///
     /// # Errors
     ///
-    /// Fails when the file of the App cannot be used or GitHub does not
-    /// answer every question.
+    /// Fails when the file of the App cannot be used, when GitHub does not
+    /// answer every question, and when only an account of another name
+    /// installed the App, as after a rename.
     pub async fn read(&self, store: &AppStore) -> Result<Option<Listing>, String> {
         let Some((app, key)) = store.key().map_err(|error| error.to_string())? else {
             return Ok(None);
@@ -398,15 +399,19 @@ impl Source {
         let (api, client) = (&self.api, &self.client);
         let installations = api.app_installations(client, &assertion).await;
         let installations = installations.map_err(|error| error.to_string())?;
-        let owned = installations
-            .into_iter()
-            .find(|installation| installation.account.eq_ignore_ascii_case(&app.owner));
-        let Some(owned) = owned else {
+        if installations.is_empty() {
             return Ok(Some(Listing {
                 token: None,
                 repositories: Vec::new(),
             }));
-        };
+        }
+        let owned = installations
+            .into_iter()
+            .find(|installation| installation.account.eq_ignore_ascii_case(&app.owner))
+            .ok_or_else(|| {
+                let owner = one_line(&app.owner);
+                format!("GitHub lists no account {owner} for the App. Was the account renamed?")
+            })?;
         let token = api.installation_token(client, &assertion, owned.id).await;
         let token = token.map_err(|error| error.to_string())?;
         let repositories = api.installation_repositories(client, &token).await;

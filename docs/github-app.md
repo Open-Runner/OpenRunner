@@ -49,12 +49,13 @@ The App itself stays on GitHub. Delete it there under **Settings**, **Developer 
 
 ## What the Server Does with Your Choice
 
-| You do this on GitHub                 | The server does this                                                               |
-|---------------------------------------|------------------------------------------------------------------------------------|
-| Choose a repository                   | Adds a registration with the name `<server>-<repository>`                          |
-| Choose a repository that has one here | Nothing; the registration that you added stays the only one                        |
-| Take a repository out of the choice   | Removes the registration that it added for it; a job that runs there ends normally |
-| Uninstall the App from the account    | Removes every registration that it added                                           |
+| You do this on GitHub                 | The server does this                                                                |
+|---------------------------------------|-------------------------------------------------------------------------------------|
+| Choose a repository                   | Adds a registration with the name `<server>-<repository>`                           |
+| Choose a repository that has one here | Nothing; the registration that you added stays the only one                         |
+| Take a repository out of the choice   | Removes the registration that it added for it; a job that runs there ends normally  |
+| Uninstall the App from the account    | Removes every registration that it added                                            |
+| Rename the account                    | Keeps the registrations and adds no new one; the **Accounts** page shows the reason |
 
 - **Your own registrations**: The server never removes or changes a registration that you added with a token.
 - **Settings of a registration**: A registration of the App takes the settings of `config.toml` like every other one. You can give it values of its own in a `[registrations.<name>]` section. These values stay when the server removes the registration, so the registration has them again when you choose the repository again.
