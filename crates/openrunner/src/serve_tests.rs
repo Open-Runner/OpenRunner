@@ -1844,6 +1844,33 @@ async fn a_long_wait_for_a_place_closes_the_session_and_its_end_opens_a_new_one(
     assert_eq!(lines.count("\u{221a} Connected"), 1);
 }
 
+/// No limit holds it any more; the admin must look at the network.
+#[tokio::test(flavor = "current_thread")]
+async fn a_registration_that_opens_no_session_after_its_wait_is_not_shown_as_waiting() {
+    let tls = TlsMock::start().await;
+    session_and_token(&tls).await;
+    mount(&tls, "POST", "/session", ResponseTemplate::new(500), 1000).await;
+    mount(&tls, "GET", "/message", held_poll(), 100).await;
+    delete_answer(&tls, 204).await;
+    let gate = limited_to(1);
+    let host = gated(&gate);
+    let live = Rc::clone(&host.jobs.get().live);
+    let registration = registration(&tls, false);
+    let registered = (&registration, no_files());
+    let code = serve_hosting(&tls, registered, host, Lines::default(), async |sender| {
+        until_received(&tls, "GET", "/message", 1).await;
+        let slot = gate.take().unwrap();
+        until_received(&tls, "DELETE", "/session", 1).await;
+        drop(slot);
+        until_received(&tls, "POST", "/session", 4).await;
+        let link = live.registrations().first().map(|seen| seen.link);
+        assert_eq!(link, Some(Link::Reconnecting));
+        sender.send_replace(true);
+    })
+    .await;
+    assert_eq!(code, SUCCESS);
+}
+
 /// The server refuses the next start while the session of this one is open.
 #[tokio::test(flavor = "current_thread")]
 async fn a_stop_while_a_waiting_registration_closes_its_session_still_closes_it() {

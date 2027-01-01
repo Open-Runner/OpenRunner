@@ -739,6 +739,10 @@ where
         trace: &str,
         failing: &mut bool,
     ) -> io::Result<()> {
+        // No limit holds the registration back any more.
+        if self.link == Link::Waiting {
+            self.set_link(Link::Reconnecting);
+        }
         if std::mem::replace(failing, true) {
             return self.output.log(LogLevel::Debug, trace);
         }

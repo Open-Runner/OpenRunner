@@ -48,6 +48,7 @@
 - The error of a failed action download no longer puts the query of the address into the job log. For a private action it held a token that opens the archive for some minutes.
 - `openrunner set` refuses a setting that an environment variable of the running service sets, and `openrunner settings` shows the value that the service uses. Before, `set` saved the value to the file and the service ignored it.
 - A second loss of the connection to GitHub shows as reconnecting in the status and the metrics. Before, the registration stayed connected there.
+- A registration that cannot open its session after a wait for a place shows as reconnecting, no longer as waiting.
 
 ## [2.0.0] - 2027-01-01
 
