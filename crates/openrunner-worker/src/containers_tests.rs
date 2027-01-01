@@ -1932,6 +1932,21 @@ async fn unhealthy_service_logs_error_marks_failed_and_skips_duplicate_stop_logs
     );
 }
 
+/// Without a login in its config, docker takes the keychain of the user
+/// (`ContainsAuth` and `DetectDefaultStore` of the docker CLI).
+#[test]
+fn a_login_has_a_config_that_keeps_it_out_of_the_keychain() {
+    let temp = tempfile::tempdir().unwrap();
+    let config = crate::containers::services::TempDockerConfig::new(temp.path()).unwrap();
+    let file = config.path().unwrap().join("config.json");
+    let text = std::fs::read_to_string(&file).unwrap();
+    let value: serde_json::Value = serde_json::from_str(&text).unwrap();
+    assert!(!value["auths"].as_object().unwrap().is_empty());
+    assert!(value.get("credsStore").is_none());
+    let mode = std::os::unix::fs::MetadataExt::mode(&std::fs::metadata(&file).unwrap());
+    assert_eq!(mode & 0o777, 0o600);
+}
+
 #[tokio::test(start_paused = true)]
 async fn registry_login_retries_sends_password_on_stdin_and_cleans_config_dir() {
     let mut job_ctr = job(&Proxies::default());

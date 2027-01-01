@@ -27,6 +27,7 @@
 - A repository that was renamed on GitHub keeps its registration with its own settings, such as `execution_mode` and `fork_pull_requests`. It got a new registration without them before. On a server of a center, this needs the new version on both.
 - Slow requests and many wrong passwords from people without a login can no longer keep you out of the web interface, MCP and the center.
 - A job in an image without `find`, such as `amazonlinux:2023`, no longer fails at its end after all its steps passed.
+- On a Mac, the registry password of a job (`container.credentials`) no longer stays in the keychain. It replaced your own login for that registry, and later jobs could pull with it.
 
 ## [2.0.0] - 2027-01-01
 

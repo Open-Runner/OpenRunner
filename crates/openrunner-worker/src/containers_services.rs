@@ -1,6 +1,7 @@
 //! Service container initialization, registry authentication, and healthcheck helpers.
 
-use std::fs;
+use std::fs::{self, OpenOptions};
+use std::io::{self, Write};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
@@ -8,8 +9,13 @@ use openrunner_protocol::guid::new_guid;
 
 use crate::container::{JobContainer, RegistryCredentials, parse_registry_hostname};
 use crate::containers::{ContainerError, Docker, Run, State, total_seconds};
+use crate::modes;
 
 const MAX_AUTH_TRIES: u32 = 3;
+
+/// A login of a registry that does not exist. With a config that has none,
+/// docker gives the password to the keychain of the user, where it stays.
+const CONFIG: &str = r#"{"auths":{"openrunner.invalid":{}}}"#;
 
 /// Creates and tracks a private `.docker_*` config directory removed on drop.
 pub(super) struct TempDockerConfig {
@@ -20,7 +26,24 @@ impl TempDockerConfig {
     pub(super) fn new(temp_dir: &Path) -> Result<Self, ContainerError> {
         let suffix = new_guid().map_err(|error| ContainerError::Mount(error.to_string()))?;
         let path = create_config_dir(temp_dir, &suffix)?;
-        Ok(Self { path: Some(path) })
+        let config = Self { path: Some(path) };
+        config.write().map_err(|error| {
+            ContainerError::Mount(format!(
+                "Failed to create the configuration of the Docker client: {error}"
+            ))
+        })?;
+        Ok(config)
+    }
+
+    /// Writes the configuration that keeps the logins in this directory.
+    fn write(&self) -> io::Result<()> {
+        let Some(path) = &self.path else {
+            return Ok(());
+        };
+        let mut options = OpenOptions::new();
+        options.write(true).create_new(true);
+        let mut file = modes::owner_only(&mut options).open(path.join("config.json"))?;
+        file.write_all(CONFIG.as_bytes())
     }
 
     pub(super) fn path(&self) -> Option<&Path> {
@@ -53,7 +76,7 @@ impl Drop for TempDockerConfig {
 
 pub(super) fn create_config_dir(base: &Path, suffix: &str) -> Result<PathBuf, ContainerError> {
     let path = base.join(format!(".docker_{suffix}"));
-    crate::modes::create_dir_all(&path, 0o700).map_err(|error| {
+    modes::create_dir_all(&path, 0o700).map_err(|error| {
         ContainerError::Mount(format!(
             "Failed to create directory to store registry client credentials: {error}"
         ))
