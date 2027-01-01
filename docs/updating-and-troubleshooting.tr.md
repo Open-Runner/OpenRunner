@@ -33,7 +33,7 @@ Windows'ta komutları yönetici olarak açtığınız PowerShell'de çalıştır
 
 1. `update_url` ve tüm asset URL'lerinin `https://` kullandığını denetler ve en fazla 5 yönlendirme izler.
 2. İndirme boyut sınırlarını uygular (`1 MiB` metadata JSON, `64 KiB` `SHA256SUMS`, `8 KiB` `.minisig`, `64 MiB` binary).
-3. `SHA256SUMS.minisig` imzasını gömülü public key (`RWT+F3tg1ymau20Fp1+X/qYlFg3t2Cxma9m5NAbiRDahte+riGekwKIy`) ile doğrular.
+3. `SHA256SUMS.minisig` imzasını gömülü public key (`RWT+F3tg1ymau20Fp1+X/qYlFg3t2Cxma9m5NAbiRDahte+riGekwKIy`) ile doğrular ve imzalı açıklamasındaki sürümü release'in sürümüyle karşılaştırır. Böylece kimse eski bir sürümün dosyalarını yeni sürüm olarak yayınlayamaz. `2.0.0` ve daha eski release'lerde bu açıklamada sürüm yoktur.
 4. Hedef dosyanın `SHA256SUMS` özetini ve `<asset>.minisig` imzasını doğrular.
 5. Çalıştırılabilir dosya başlığını denetler (Linux'ta ELF, Apple Silicon macOS'ta 64-bit Mach-O, Windows'ta `MZ`).
 6. `--force` verilmedikçe aynı veya daha eski sürüme düşürmeyi reddeder.

@@ -33,7 +33,7 @@ Before touching `bin_link`, `openrunner update` performs every check below:
 
 1. Validates that `update_url` and all release asset URLs use `https://` and follows at most 5 redirects.
 2. Enforces download caps (`1 MiB` metadata JSON, `64 KiB` `SHA256SUMS`, `8 KiB` `.minisig`, `64 MiB` binary).
-3. Verifies `SHA256SUMS.minisig` against the embedded public key (`RWT+F3tg1ymau20Fp1+X/qYlFg3t2Cxma9m5NAbiRDahte+riGekwKIy`).
+3. Verifies `SHA256SUMS.minisig` against the embedded public key (`RWT+F3tg1ymau20Fp1+X/qYlFg3t2Cxma9m5NAbiRDahte+riGekwKIy`), and the version in its signed comment against the version of the release. So nobody can publish the files of an old version as a new one. Releases up to `2.0.0` have no version there.
 4. Verifies the target asset digest in `SHA256SUMS` and verifies `<asset>.minisig`.
 5. Checks the executable header (ELF magic on Linux; 64-bit Mach-O magic on Apple Silicon macOS; `MZ` magic on Windows).
 6. Refuses downgrades to an equal or older version unless `--force` is passed.

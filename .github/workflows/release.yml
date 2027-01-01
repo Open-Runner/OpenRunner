@@ -239,8 +239,10 @@ jobs:
           printf '%s\n' "$MINISIGN_SECRET_KEY" > "$key_file"
 
           for item in dist/*; do
-            printf '%s\n' "$MINISIGN_PASSWORD" | minisign -Sm "$item" -s "$key_file"
-            minisign -Vm "$item" -P "$PUBLIC_KEY"
+            # The update compares this comment with the tag, which is not signed.
+            printf '%s\n' "$MINISIGN_PASSWORD" |
+              minisign -Sm "$item" -s "$key_file" -t "openrunner $GITHUB_REF_NAME"
+            test "$(minisign -VQm "$item" -P "$PUBLIC_KEY")" = "openrunner $GITHUB_REF_NAME"
           done
           (cd dist && sha256sum -c SHA256SUMS)
       - name: Publish GitHub release

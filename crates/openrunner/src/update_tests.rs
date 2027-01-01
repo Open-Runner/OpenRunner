@@ -284,7 +284,7 @@ fn setup_installed_v010() -> TempLayout {
 async fn mount_valid_release(tls: &TlsMock, signer: &TestSigner, tag: &str, bin: &[u8]) {
     let sha = hex_lower(digest(&SHA256, bin).as_ref());
     let sums = format!("{sha}  openrunner-linux-arm64\n").into_bytes();
-    let sums_sig = signer.sign(&sums, "sums");
+    let sums_sig = signer.sign(&sums, &format!("openrunner {tag}"));
     let bin_sig = signer.sign(bin, "bin");
     let meta = release_json(
         tag,
@@ -433,6 +433,57 @@ async fn valid_release_installs_new_version_and_updates_symlink() {
     assert!(term.output().contains("Updated openrunner to 0.1.1"));
 }
 
+/// Whether an update takes the release `tag` whose files are signed with
+/// `comment`; `options` changes what is asked for.
+async fn takes(tag: &str, comment: &str, change: impl FnOnce(&mut Options)) -> bool {
+    let signer = sample_signer();
+    let tls = TlsMock::start().await;
+    let bin = fake_elf(b"signed");
+    let sha = hex_lower(digest(&SHA256, &bin).as_ref());
+    let sums = format!("{sha}  openrunner-linux-arm64\n").into_bytes();
+    let sums_sig = signer.sign(&sums, comment);
+    // The first answer for a path is the one that counts.
+    Mock::given(method("GET"))
+        .and(path("/dl/SHA256SUMS.minisig"))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(sums_sig))
+        .mount(tls.server())
+        .await;
+    mount_valid_release(&tls, &signer, tag, &bin).await;
+    let layout = setup_installed_v010();
+    let mut options = default_opts(&layout, tls.url("/releases"));
+    change(&mut options);
+    let mut terminal = TestTerminal::default();
+    let client = trust_client(&tls);
+    let done = run_with_key(&client, &options, &signer.pub_b64, &mut terminal).await;
+    let link = linked_binary(&layout.bin_link);
+    assert_eq!(link == layout.old_bin, done.is_err(), "{done:?}");
+    if let Err(error) = &done {
+        assert!(matches!(error, UpdateError::Signature(_)), "{error}");
+    }
+    done.is_ok()
+}
+
+/// The tag of a release is not signed, so the files of an old one could come
+/// under a new tag.
+#[tokio::test(flavor = "current_thread")]
+async fn a_release_is_taken_only_when_its_files_are_signed_for_its_version() {
+    let named = "timestamp:1766000000\tfile:SHA256SUMS\thashed";
+    assert!(takes("v2.1.0", "openrunner v2.1.0", |_| ()).await);
+    assert!(!takes("v2.1.0", "openrunner v2.0.1", |_| ()).await);
+    assert!(!takes("v2.0.0", "openrunner v2.0.1", |_| ()).await);
+    assert!(!takes("v2.0.1", named, |_| ()).await);
+    assert!(!takes("v2.0.1", "openrunner", |_| ()).await);
+    // The releases up to this one have the comment of the signing program.
+    assert!(takes("v2.0.0", named, |_| ()).await);
+    // No option goes around it.
+    let ask = |options: &mut Options| {
+        options.target_version = Some("2.1.0".to_owned());
+        options.force = true;
+    };
+    assert!(!takes("v2.1.0", named, ask).await);
+    assert!(takes("v2.1.0", "openrunner v2.1.0", ask).await);
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn check_only_reports_availability_without_changing_files() {
     let signer = sample_signer();
@@ -458,7 +509,6 @@ async fn same_version_skips_unless_forced_and_downgrade_requires_force() {
     let tls = TlsMock::start().await;
     let payload = fake_elf(b"reinstall");
     mount_valid_release(&tls, &signer, "v0.1.0", &payload).await;
-    mount_valid_release(&tls, &signer, "v0.0.9", &payload).await;
 
     let layout = setup_installed_v010();
     let client = trust_client(&tls);
@@ -469,6 +519,10 @@ async fn same_version_skips_unless_forced_and_downgrade_requires_force() {
     };
     assert_eq!(term.output(), "Already on version 0.1.0.\n");
 
+    // Each release has files of its own.
+    let tls = TlsMock::start().await;
+    mount_valid_release(&tls, &signer, "v0.0.9", &payload).await;
+    let client = trust_client(&tls);
     let mut down = default_opts(&layout, tls.url("/releases"));
     down.target_version = Some("0.0.9".to_owned());
     let err = run_with_key(&client, &down, &signer.pub_b64, &mut term).await;
@@ -670,7 +724,7 @@ async fn mount_named_release(
 ) {
     let sha = hex_lower(digest(&SHA256, bin).as_ref());
     let sums = format!("{sha}  {asset}\n").into_bytes();
-    let sums_sig = signer.sign(&sums, "sums");
+    let sums_sig = signer.sign(&sums, &format!("openrunner {tag}"));
     let bin_sig = signer.sign(bin, "bin");
     let sig_name = format!("{asset}.minisig");
     let meta = release_json(

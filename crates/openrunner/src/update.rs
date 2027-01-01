@@ -32,6 +32,14 @@ pub const MAX_BINARY_BYTES: usize = 64 * 1024 * 1024;
 const ELF_MAGIC: &[u8] = b"\x7fELF";
 const MACHO64_MAGIC: &[u8] = &[0xcf, 0xfa, 0xed, 0xfe];
 const PE_MAGIC: &[u8] = b"MZ";
+/// The last version whose signature does not name it.
+const LAST_UNNAMED: SemVer = SemVer {
+    major: 2,
+    minor: 0,
+    patch: 0,
+};
+/// What stands before the version in the signed comment of [`CHECKSUMS_ASSET`].
+const SIGNED_NAME: &str = "openrunner ";
 const CHECKSUMS_ASSET: &str = "SHA256SUMS";
 const CHECKSUMS_SIG_ASSET: &str = "SHA256SUMS.minisig";
 /// `<data_dir>/versions`: a directory for each installed version.
@@ -486,14 +494,14 @@ fn report_check<T: Terminal>(
 async fn verify_manifest_and_sig(
     client: &Client,
     public_key_b64: &str,
-    asset: &str,
+    (asset, target): (&str, SemVer),
     urls: &AssetUrls,
 ) -> Result<(PublicKey, String, Signature), UpdateError> {
     let public_key = PublicKey::from_base64(public_key_b64)
         .map_err(|err| UpdateError::Signature(err.to_string()))?;
     let sums = fetch_bytes(client, &urls.checksums, MAX_SHA256SUMS_BYTES, false).await?;
     let sums_sig = fetch_bytes(client, &urls.checksums_sig, MAX_SIGNATURE_BYTES, false).await?;
-    verify_bytes(&public_key, &sums, &sums_sig)?;
+    check_signed_version(&verify_bytes(&public_key, &sums, &sums_sig)?, target)?;
     let expected_sha = checksum_for(&sums, asset)?;
     let asset_sig_bytes = fetch_bytes(client, &urls.binary_sig, MAX_SIGNATURE_BYTES, false).await?;
     let asset_sig = parse_signature(&asset_sig_bytes)?;
@@ -508,7 +516,7 @@ async fn install_verified(
     urls: &AssetUrls,
 ) -> Result<(), UpdateError> {
     let (public_key, expected_sha, asset_sig) =
-        verify_manifest_and_sig(client, public_key_b64, asset, urls).await?;
+        verify_manifest_and_sig(client, public_key_b64, (asset, target), urls).await?;
     let link = replaced_link(&options.bin_link, &options.data_dir);
     ensure_link_not_dir(&link)?;
     let version_dir = options.data_dir.join(VERSIONS).join(target.to_string());
@@ -726,11 +734,32 @@ fn parse_signature(bytes: &[u8]) -> Result<Signature, UpdateError> {
     Signature::decode(text).map_err(|err| UpdateError::Signature(err.to_string()))
 }
 
-fn verify_bytes(public_key: &PublicKey, data: &[u8], sig_bytes: &[u8]) -> Result<(), UpdateError> {
+/// The signature `sig_bytes`, whose comment is as true as `data`.
+fn verify_bytes(
+    public_key: &PublicKey,
+    data: &[u8],
+    sig_bytes: &[u8],
+) -> Result<Signature, UpdateError> {
     let sig = parse_signature(sig_bytes)?;
     public_key
         .verify(data, &sig, false)
-        .map_err(|err| UpdateError::Signature(err.to_string()))
+        .map_err(|err| UpdateError::Signature(err.to_string()))?;
+    Ok(sig)
+}
+
+/// Refuses the files of another version than `target`: the tag of a release
+/// is not signed.
+fn check_signed_version(signature: &Signature, target: SemVer) -> Result<(), UpdateError> {
+    let refused = |what: String| {
+        let text = format!("the files of the release v{target} are signed {what}");
+        Err(UpdateError::Signature(text))
+    };
+    match signature.trusted_comment().strip_prefix(SIGNED_NAME) {
+        Some(signed) if SemVer::parse(signed)? == target => Ok(()),
+        Some(signed) => refused(format!("for {signed}")),
+        None if target <= LAST_UNNAMED => Ok(()),
+        None => refused("without a version".to_owned()),
+    }
 }
 
 /// Extracts the lower-case 64-character SHA-256 hex digest for `asset`.
