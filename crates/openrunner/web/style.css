@@ -1159,6 +1159,68 @@ input:not([type="checkbox"]) {
   }
 }
 
+/* The GitHub accounts */
+
+.accounts {
+  display: grid;
+  gap: 8px;
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.account-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 12px 16px;
+  padding: 18px 22px;
+  border-radius: 16px;
+  background: var(--panel);
+}
+
+.account-row .row-main {
+  flex: 1 1 240px;
+}
+
+.account-row strong {
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
+}
+
+.account-buttons {
+  display: flex;
+  gap: 8px;
+}
+
+.account-buttons .button {
+  background: var(--page);
+}
+
+.account-buttons .button:hover {
+  background: var(--hover);
+}
+
+.choices {
+  display: grid;
+}
+
+.choice {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  min-height: 40px;
+  cursor: pointer;
+}
+
+.choice input:not([type="checkbox"]) {
+  width: 18px;
+  height: 18px;
+  min-height: 0;
+  margin: 0;
+}
+
 /* Something the reader can do with the service */
 
 .action {
@@ -1170,22 +1232,6 @@ input:not([type="checkbox"]) {
 
 .action h2 {
   margin-bottom: 0;
-}
-
-.action-line {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: 4px 16px;
-  max-width: none;
-}
-
-.action-line > h2 {
-  display: none;
-}
-
-.action-line > p:not(.failure) {
-  color: var(--muted);
 }
 
 .action .result,

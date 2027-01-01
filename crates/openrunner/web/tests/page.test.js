@@ -1,12 +1,11 @@
 /** The readers of the page: they take text that a job wrote. */
 
+import { aboutAccount } from "../accounts.js";
 import assert from "node:assert/strict";
 import { test } from "node:test";
 
 import { nextTheme } from "../dom.js";
 import {
-  aboutApp,
-  aboutRead,
   answerOf,
   giveAnswer,
   hasChosen,
@@ -824,7 +823,7 @@ test("the reader is told how each operation goes and why it failed", () => {
     assert.ok(text && toldInEnglish({ code }).endsWith(text), code);
   }
   for (const state of ["running", "done", "failed"]) {
-    assert.ok(toldInEnglish({ kind: "connect", state }).startsWith(TEXTS.en[`operation.connect.${state}`]));
+    assert.ok(toldInEnglish({ kind: "connect", state }).startsWith(TEXTS.en[`operation.connect.${state}`].replace("{name}", "a")));
   }
   for (const kind of ["add", "remove", "update"]) {
     for (const state of ["running", "done", "failed"]) {
@@ -927,62 +926,46 @@ test("only the way back from the choice of repositories leads to a new read", ()
 test("the reader goes on to the choice of repositories only with a connected App", async () => {
   const install = "https://github.com/apps/example-app/installations/new";
   const running = { state: "running" };
-  const goes = async (operations, app, tries = 5) => {
+  const goes = async (operations, apps, tries = 5) => {
     let waits = 0;
     const read = async (path) =>
       path === "/api/operation"
         ? { operation: operations[Math.min(waits, operations.length - 1)] }
-        : { github_app: app };
+        : { accounts: apps };
     const wait = async () => {
       waits += 1;
     };
     return [await installAddress({ wait, tries, read }), waits];
   };
-  const connected = { state: "connected", install };
-  assert.deepEqual(await goes([running, running, { state: "done" }], connected), [install, 2]);
-  assert.deepEqual(await goes([{ state: "failed" }], { state: "none" }), [null, 0]);
-  assert.deepEqual(await goes([running], connected, 3), [null, 3]);
+  const old = { state: "connected", owner: "example-owner", install: "https://github.com/apps/old" };
+  const apps = [old, { state: "connected", owner: "example-org", install }];
+  const done = { state: "done", name: "example-org" };
+  // The other accounts of the server are not the new one.
+  assert.deepEqual(await goes([running, running, done], apps), [install, 2]);
+  assert.deepEqual(await goes([done], [old]), [null, 0]);
+  assert.deepEqual(await goes([{ state: "failed", name: "example-org" }], apps), [null, 0]);
+  assert.deepEqual(await goes([running], apps, 3), [null, 3]);
 });
 
-test("a new GitHub App is offered only to a server without one", () => {
-  const install = "https://github.com/apps/example-app/installations/new";
-  const connected = { state: "connected", slug: "example-app", owner: "example-owner", install };
-  assert.deepEqual(aboutApp(connected, null), {
-    about: "app.connected",
-    values: { slug: "example-app", owner: "example-owner" },
-    install,
-    canConnect: false,
-  });
-  const none = aboutApp({ state: "none" }, null);
-  assert.deepEqual([none.about, none.install, none.canConnect], ["app.none", null, true]);
-  assert.equal(aboutApp({ state: "none" }, { state: "running" }).canConnect, false);
-  assert.equal(aboutApp({ state: "none" }, { state: "failed" }).canConnect, true);
-  const broken = aboutApp({ state: "broken", reason: "why" }, null);
-  assert.deepEqual([broken.about, broken.values.reason, broken.canConnect], ["app.broken", "why", false]);
-});
-
-test("the last read of the repositories of the App is told, also when it failed", () => {
-  const app = { state: "connected", slug: "example-app", owner: "example-owner", install: "" };
-  assert.equal(aboutRead(app), null);
-  assert.equal(aboutRead({ state: "none" }), null);
-  // A status of another state must not be read as a read of the App.
-  assert.equal(aboutRead({ state: "broken", reason: "why", read: { at: "t", repositories: 1 } }), null);
+test("each account tells of its own repositories, also when they were not read", () => {
+  const app = { id: "7", state: "connected", slug: "example-app", owner: "example-owner", install: "" };
   const at = "2026-01-02T03:04:05.000Z";
-  assert.deepEqual(aboutRead({ ...app, read: { at, repositories: 0, failure: null } }), {
-    about: "app.read",
-    values: { at, count: 0 },
+  const told = (read) => aboutAccount({ ...app, read });
+  assert.equal(aboutAccount(app).about, "accounts.unread");
+  assert.deepEqual(told({ at, repositories: 0, failure: null }), {
+    about: "accounts.repositories",
+    values: { count: 0 },
+    dot: "connected",
+    isBad: false,
   });
-  assert.deepEqual(aboutRead({ ...app, read: { at, repositories: null, failure: "<b>401</b>" } }), {
-    about: "app.read_failed",
-    values: { at, reason: "<b>401</b>" },
-  });
+  const failed = told({ at, repositories: null, failure: "<b>401</b>" });
+  assert.deepEqual([failed.about, failed.values.reason, failed.isBad], ["accounts.failed", "<b>401</b>", true]);
   // The App is installed nowhere, which is not the same as no repository.
-  assert.equal(aboutRead({ ...app, read: { at, repositories: null, failure: null } }).about, "app.nowhere");
-  for (const language of ["en", "tr"]) {
-    for (const key of ["app.read", "app.nowhere", "app.read_failed", "settings.about.github_app_sync"]) {
-      assert.ok(TEXTS[language][key], `${language} ${key}`);
-    }
-  }
+  const nowhere = told({ at, repositories: null, failure: null });
+  assert.deepEqual([nowhere.about, nowhere.isBad], ["accounts.nowhere", false]);
+  // A status of another state must not be read as a read of the App.
+  const broken = aboutAccount({ id: "first", state: "broken", reason: "why", read: { at, repositories: 1 } });
+  assert.deepEqual([broken.about, broken.values.reason, broken.isBad], ["accounts.broken", "why", true]);
 });
 
 test("a new version is offered only where the service can install it", () => {

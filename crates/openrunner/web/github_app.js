@@ -1,9 +1,7 @@
-/** The GitHub App of the server: which one it has and how it gets one. */
+/** What GitHub sends the browser back with, and where it goes on from there. */
 
-import { get, post, report } from "./api.js";
-import { el } from "./dom.js";
+import { get, post } from "./api.js";
 import { isRunning } from "./operation.js";
-import { dateTime, errorText, t } from "./texts.js";
 
 /**
  * What GitHub sent the browser back with in the query `search` of the
@@ -27,54 +25,19 @@ export function hasChosen(search) {
 /**
  * The address that chooses the repositories of the App that the server now
  * takes. Asks again after `wait()`, `tries` times at most, while the server
- * works on it. Resolves to null when the server has no App then.
+ * works on it. Resolves to null when the server did not get the App.
  */
 export async function installAddress({ wait, tries, read = get }) {
   for (let left = tries; left > 0; left -= 1) {
     const { operation } = await read("/api/operation");
     if (!isRunning(operation)) {
-      const { github_app: app } = await read("/api/status");
-      return app.state === "connected" ? app.install : null;
+      const { accounts } = await read("/api/status");
+      const isNew = ({ owner }) => operation?.state === "done" && owner === operation.name;
+      return accounts.find(isNew)?.install ?? null;
     }
     await wait();
   }
   return null;
-}
-
-/**
- * What the reader is told about the App `app` of the status: the text and its
- * values, the address that chooses the repositories, and whether a new App
- * can be connected while `operation` is the last one.
- */
-export function aboutApp(app, operation) {
-  if (app.state === "connected") {
-    const { slug, owner, install } = app;
-    return { about: "app.connected", values: { slug, owner }, install, canConnect: false };
-  }
-  if (app.state === "broken") {
-    return { about: "app.broken", values: { reason: app.reason }, install: null, canConnect: false };
-  }
-  return { about: "app.none", values: {}, install: null, canConnect: !isRunning(operation) };
-}
-
-/**
- * What the reader is told about the last time the server read the
- * repositories of the App `app`: the text and its values, with the time as
- * the server gave it. A read without a failure and without a number found
- * the App installed nowhere. Null while there was no read.
- */
-export function aboutRead(app) {
-  const read = app.state === "connected" ? app.read : null;
-  if (!read) {
-    return null;
-  }
-  if (read.failure) {
-    return { about: "app.read_failed", values: { at: read.at, reason: read.failure } };
-  }
-  if (read.repositories === null) {
-    return { about: "app.nowhere", values: { at: read.at } };
-  }
-  return { about: "app.read", values: { at: read.at, count: read.repositories } };
 }
 
 /**
@@ -97,68 +60,4 @@ export async function giveAnswer(answer, { wait, waiting, tries, send = post }) 
       await wait();
     }
   }
-}
-
-/** Leaves the page for GitHub with the form that registers the App. */
-function send({ action, manifest }) {
-  const field = el("input", { type: "hidden", name: "manifest", value: manifest });
-  const form = el("form", { method: "post", action, hidden: true }, field);
-  document.body.append(form);
-  form.submit();
-}
-
-/** The part of the page about the App; `update` shows a new status. */
-export function appView() {
-  const about = el("p", {});
-  const read = el("p", { hidden: true });
-  const failure = el("p", { class: "failure", role: "alert", hidden: true });
-  const connect = async () => {
-    failure.hidden = true;
-    button.disabled = true;
-    try {
-      send(await post("/api/github-app/connect", {}));
-    } catch (error) {
-      button.disabled = false;
-      if (error.code === "signed_out") {
-        report(error);
-        return;
-      }
-      failure.textContent = errorText(error.code);
-      failure.hidden = false;
-    }
-  };
-  const button = el(
-    "button",
-    { type: "button", class: "button", on: { click: connect } },
-    t("app.connect"),
-  );
-  const link = el("a", { class: "button", rel: "noreferrer" }, t("app.install"));
-  const element = el(
-    "section",
-    { class: "action" },
-    el("h2", {}, t("app.title")),
-    about,
-    read,
-    button,
-    link,
-    failure,
-  );
-  const update = (app, operation) => {
-    const told = aboutApp(app, operation);
-    about.textContent = t(told.about, told.values);
-    const last = aboutRead(app);
-    // A server with an App needs only one line about it.
-    element.classList.toggle("action-line", app.state === "connected");
-    read.hidden = !last;
-    if (last) {
-      read.textContent = t(last.about, { ...last.values, at: dateTime(last.values.at) });
-    }
-    button.hidden = app.state !== "none";
-    button.disabled = !told.canConnect;
-    link.hidden = !told.install;
-    if (told.install) {
-      link.href = told.install;
-    }
-  };
-  return { element, update };
 }

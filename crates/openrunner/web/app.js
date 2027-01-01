@@ -1,5 +1,6 @@
 /** The frame of the page: the login, the top bar and the choice of the view. */
 
+import { accountsView } from "./accounts.js";
 import { get, post } from "./api.js";
 import { ask } from "./ask.js";
 import { el, icon, loading, nameTab, nextTheme, show } from "./dom.js";
@@ -20,6 +21,7 @@ const MENU = [
   ["#/", "menu.now"],
   ["#/jobs", "menu.jobs"],
   ["#/registrations", "menu.registrations"],
+  ["#/accounts", "menu.accounts"],
   ["#/settings", "menu.settings"],
 ];
 
@@ -57,7 +59,7 @@ let chosen = hasChosen(location.search);
 /** A text that the notice shows until the reader goes to another view. */
 let lasting = null;
 if (created || chosen) {
-  history.replaceState(null, "", `${location.pathname}#/registrations`);
+  history.replaceState(null, "", `${location.pathname}#/accounts`);
 }
 
 function say(text) {
@@ -220,6 +222,7 @@ const VIEWS = {
     name
       ? registrationView(main, view.signal, { name, place }, kept)
       : registrationsView(main, view.signal, query),
+  accounts: ({ main }) => accountsView(main, view.signal),
   add: ({ main, place, kept }) => additionView(main, view.signal, place, kept),
   settings: ({ main, place, query, kept }) => settingsView(main, view.signal, { place, query }, kept),
   servers: ({ main }) => fleetView(main, view.signal),

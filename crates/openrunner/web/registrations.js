@@ -2,7 +2,6 @@
 
 import { get, post, repeat, report } from "./api.js";
 import { el, icon, refresh, replaceAddress, show } from "./dom.js";
-import { appView } from "./github_app.js";
 import { hasProblem, ordered, placeOf, registrationName, registrationRow } from "./jobs.js";
 import { isRunning, latest, showResult } from "./operation.js";
 import { gather, isFleet, missingLine, placeOfKey, places } from "./servers.js";
@@ -395,8 +394,16 @@ class Limits {
 function listOf(registrations, asked, { most, more, opened }) {
   const chosen = together(chosenOf(registrations, asked));
   if (chosen.length === 0) {
-    const key = registrations.length === 0 ? "registrations.none" : "registrations.no_match";
-    return [el("p", { class: "empty" }, t(key))];
+    return registrations.length > 0
+      ? [el("p", { class: "empty" }, t("registrations.no_match"))]
+      : [
+          el(
+            "div",
+            { class: "empty" },
+            el("p", {}, t("registrations.none")),
+            el("a", { class: "button", href: "#/accounts" }, t("registrations.connect")),
+          ),
+        ];
   }
   return [
     el("ul", { class: "rows" }, ...chosen.slice(0, most).map((group) =>
@@ -411,11 +418,10 @@ function listOf(registrations, asked, { most, more, opened }) {
   ];
 }
 
-/** Shows the registrations that `query` asks for and the GitHub App. */
+/** Shows the registrations that `query` asks for. */
 export function registrationsView(root, signal, query) {
   const result = el("p", { class: "result", role: "status", hidden: true });
   const list = el("div", {});
-  const app = appView();
   const lost = el("div", { class: "lost" });
   const opened = new Set();
   let registrations = [];
@@ -456,10 +462,7 @@ export function registrationsView(root, signal, query) {
       status.registrations.map((one) => ({ ...one, place })),
     );
     operation = latest(operation, own.operation);
-    showResult(result, operation?.kind === "update" ? null : operation);
-    // The App of its center chooses the repositories of a member.
-    app.element.hidden = own.status.center.state === "joined";
-    app.update(own.status.github_app, operation);
+    showResult(result, ["update", "connect"].includes(operation?.kind) ? null : operation);
     refresh(lost, missingLine(missing));
     limits.element.hidden = registrations.length === 0;
     // The list stays as it is, with its focus, until something changes.
@@ -470,7 +473,7 @@ export function registrationsView(root, signal, query) {
       drawAgain();
     }
     if (!root.contains(list)) {
-      show(root, title, result, app.element, lost, limits.element, list);
+      show(root, title, result, lost, limits.element, list);
     }
   });
   /** Draws the list and gives the focus back to the row that had it. */
