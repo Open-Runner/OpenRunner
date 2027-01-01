@@ -517,6 +517,26 @@ mod tests {
         assert!(err.to_string().contains("chmod 600"));
     }
 
+    /// The service must write files in a directory that root made for it.
+    #[test]
+    fn a_directory_that_root_makes_goes_to_the_owner_of_the_one_around_it() {
+        let dir = tempfile::tempdir().unwrap();
+        let own = fs::metadata(dir.path()).unwrap();
+        let owner = if own.uid() == 0 {
+            (4321, 8765)
+        } else {
+            (own.uid(), own.gid())
+        };
+        std::os::unix::fs::chown(dir.path(), Some(owner.0), Some(owner.1)).unwrap();
+        let path = dir.path().join("github-apps");
+        for _ in 0..2 {
+            create_dir_for_owner(&path).unwrap();
+            let made = fs::metadata(&path).unwrap();
+            assert_eq!((made.uid(), made.gid()), owner);
+        }
+        create_dir_for_owner(&dir.path().join("missing/x")).unwrap_err();
+    }
+
     /// Root changes the file of a service that runs as another user, which
     /// must still read it. Only root can set this up; for any other user the
     /// owner cannot change.

@@ -157,6 +157,14 @@ impl Marks {
         Ok(marks)
     }
 
+    /// Whether `owner` may take the marks over: each one is about a repository
+    /// of it. A file that cannot be read may hold any mark.
+    #[must_use]
+    pub fn are_of(&self, owner: &str) -> bool {
+        let marks = self.read();
+        marks.is_ok_and(|marks| marks.iter().all(|mark| is_of(mark, owner)))
+    }
+
     /// Replaces the marks.
     ///
     /// # Errors
@@ -1185,17 +1193,20 @@ impl<W: Works> AccountSyncs<W> {
     }
 }
 
+/// Whether `mark` is about a repository of `owner`.
+fn is_of(mark: &Mark, owner: &str) -> bool {
+    let url = GitHubUrl::parse(&mark.url).ok();
+    url.is_some_and(|url| match url.scope() {
+        Scope::Repository { owner: of, .. } => of.eq_ignore_ascii_case(owner),
+        _ => false,
+    })
+}
+
 /// Moves the marks of the repositories of `owner` from `removed` to `own`. A
 /// stop between the two writes leaves them in both, and the next call ends it.
 fn take_back(owner: &str, removed: &Marks, own: &Marks) -> Result<(), String> {
-    let is_of_owner = |mark: &Mark| {
-        let url = GitHubUrl::parse(&mark.url).ok();
-        url.is_some_and(|url| match url.scope() {
-            Scope::Repository { owner: of, .. } => of.eq_ignore_ascii_case(owner),
-            _ => false,
-        })
-    };
-    let (back, rest): (Vec<Mark>, Vec<Mark>) = removed.read()?.into_iter().partition(is_of_owner);
+    let marks = removed.read()?.into_iter();
+    let (back, rest): (Vec<Mark>, Vec<Mark>) = marks.partition(|mark| is_of(mark, owner));
     if back.is_empty() {
         return Ok(());
     }

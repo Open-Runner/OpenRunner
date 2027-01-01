@@ -10,6 +10,7 @@ use openrunner_protocol::github_app::AppRegistration;
 use openrunner_protocol::key::{KeyError, RunnerKey};
 use serde::{Deserialize, Serialize};
 
+use crate::app_sync::Marks;
 use crate::files::{self, Access, FileError};
 
 /// The file of the first App. Versions that know only one App read it.
@@ -303,11 +304,13 @@ impl Apps {
         if self.of_owner(&app.owner)?.is_some() {
             return Err(AppStoreError::Connected);
         }
-        let first = self.in_slot(FIRST).store;
-        // The marks of an App that leaves this slot are still there.
+        let first = self.in_slot(FIRST);
+        // The marks of an App that leaves this slot are still there, and so
+        // are those of an App whose file somebody deleted.
         let is_leaving = self.dir().join([FIRST, REMOVAL_END].concat()).exists();
-        if !first.is_taken() && !is_leaving {
-            return first.save(app);
+        let is_free = !first.store.is_taken() && !is_leaving;
+        if is_free && Marks::new(first.marks).are_of(&app.owner) {
+            return first.store.save(app);
         }
         self.make_dir()?;
         self.in_slot(&app.id.to_string()).store.save(app)

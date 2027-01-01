@@ -1345,6 +1345,22 @@ async fn a_file_of_an_app_that_is_taken_away_by_hand_closes_nothing() {
             tokio::time::sleep(FAST.interval * 2).await;
             assert_eq!(server.registrations().len(), 2);
             assert!(server.seen.borrow().is_empty());
+
+            // The first App file is free, but not for another account: its
+            // look would close what was opened for the one before.
+            connect_account(server.root.path(), 9, "third-org");
+            tokio::time::sleep(FAST.soon + SHORT).await;
+            assert_eq!(server.org.read_count.get(), 2);
+            assert!(
+                server
+                    .registrations()
+                    .contains(&"example-host-repo-a".to_owned())
+            );
+            // The account itself gets its registrations back.
+            connect_example(server.root.path());
+            server.now_reads(&server.owner, Ok(Some(vec![]))).await;
+            tokio::time::sleep(FAST.soon).await;
+            assert_eq!(server.registrations(), ["example-host-repo-b"]);
         })
         .await;
 }
