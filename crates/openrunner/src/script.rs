@@ -767,7 +767,7 @@ impl Run<'_, '_, '_, '_> {
             default
         });
         let workspace = github_text(self.contexts, "workspace")?;
-        let directory = combine(&workspace, given.unwrap_or_default());
+        let directory = combine(&workspace, given.unwrap_or_default(), cfg!(windows));
         Ok(self.host.resolve_path(&directory))
     }
 
@@ -1612,19 +1612,24 @@ pub(crate) fn github_text(contexts: &JobContexts, name: &str) -> Result<String, 
 }
 
 /// `second` under `first`: `first` when `second` is empty, `second` when it
-/// is absolute or `first` is empty, else the two joined by one `/`.
-fn combine(first: &str, second: &str) -> String {
+/// has a root or `first` is empty, else the two joined by one separator. A
+/// drive and a `\\` are a root `on_windows` only, which has no containers.
+fn combine(first: &str, second: &str, on_windows: bool) -> String {
+    let is_separator = |c: char| c == '/' || (on_windows && c == '\\');
+    let has_drive =
+        on_windows && matches!(second.as_bytes(), [drive, b':', ..] if drive.is_ascii_alphabetic());
     if second.is_empty() {
         return first.to_owned();
     }
-    if first.is_empty() || second.starts_with('/') {
+    if first.is_empty() || has_drive || second.starts_with(is_separator) {
         return second.to_owned();
     }
-    if first.ends_with('/') {
-        format!("{first}{second}")
-    } else {
-        format!("{first}/{second}")
-    }
+    let separator = match (first.ends_with(is_separator), on_windows) {
+        (true, _) => "",
+        (false, true) => "\\",
+        (false, false) => "/",
+    };
+    [first, separator, second].concat()
 }
 
 /// The id token request variables, when the system connection names the

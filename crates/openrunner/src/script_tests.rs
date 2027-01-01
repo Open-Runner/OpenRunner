@@ -966,6 +966,36 @@ async fn the_working_directory_is_the_input_else_the_job_default_under_the_works
     }
 }
 
+/// What `Path.Combine` gives on each system.
+#[test]
+fn a_directory_with_a_root_is_taken_as_it_is() {
+    const LINUX: &str = "/work/repo/repo";
+    const WINDOWS: &str = r"C:\work\repo\repo";
+    for (on_windows, first, second, expected) in [
+        (false, LINUX, "", LINUX),
+        (false, LINUX, "sub", "/work/repo/repo/sub"),
+        (false, "/work/", "sub", "/work/sub"),
+        (false, LINUX, "/abs", "/abs"),
+        (false, "", "sub", "sub"),
+        // These are names on the other systems.
+        (false, LINUX, r"C:\build", r"/work/repo/repo/C:\build"),
+        (false, LINUX, r"\build", r"/work/repo/repo/\build"),
+        (true, WINDOWS, "", WINDOWS),
+        (true, WINDOWS, r"sub\dir", r"C:\work\repo\repo\sub\dir"),
+        (true, r"C:\work\", "sub", r"C:\work\sub"),
+        (true, "C:/work/", "sub", "C:/work/sub"),
+        (true, WINDOWS, r"D:\build", r"D:\build"),
+        (true, WINDOWS, "d:/build", "d:/build"),
+        (true, WINDOWS, r"\\server\share", r"\\server\share"),
+        (true, WINDOWS, "/build", "/build"),
+        (true, WINDOWS, "1:", r"C:\work\repo\repo\1:"),
+        (true, WINDOWS, "ş:", r"C:\work\repo\repo\ş:"),
+    ] {
+        let directory = combine(first, second, on_windows);
+        assert_eq!(directory, expected, "{first} {second} {on_windows}");
+    }
+}
+
 #[tokio::test]
 #[cfg(unix)]
 async fn a_cancel_stops_the_script_and_cancels_the_step() {
