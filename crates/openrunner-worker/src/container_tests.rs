@@ -2,14 +2,14 @@ use std::path::{Path, PathBuf};
 
 use super::*;
 
-// The label. Each expected value is the first six hex digits
+// The label. Each expected value is the first 16 hex digits
 // `shasum -a 256` gives for the lower-cased text.
 
 #[test]
 fn the_label_is_the_start_of_the_hash_of_the_lower_cased_runner_file() {
     let runner = r#"{"AgentId":1,"AgentName":"Runner-A","PoolId":1}"#;
     // printf '{"agentid":1,"agentname":"runner-a","poolid":1}' | shasum -a 256
-    assert_eq!(instance_label(runner), "714225");
+    assert_eq!(instance_label(runner), "7142257fd86a9888");
 }
 
 #[test]
@@ -19,7 +19,10 @@ fn two_registrations_get_two_labels() {
     // the other registration's running job container.
     let a = instance_label(r#"{"AgentId":1,"AgentName":"Runner-A","PoolId":1}"#);
     let b = instance_label(r#"{"AgentId":2,"AgentName":"Runner-B","PoolId":1}"#);
-    assert_eq!((a.as_str(), b.as_str()), ("714225", "861263"));
+    assert_eq!(
+        (a.as_str(), b.as_str()),
+        ("7142257fd86a9888", "86126318432bb3f4")
+    );
 }
 
 #[test]
@@ -29,7 +32,7 @@ fn the_label_lower_cases_invariantly_and_keeps_the_dotted_capital_i() {
     // printf '{"agentname":"\xc4\xb0stanbul-\xcf\x83\xce\xb1\xcf\x83"}' | shasum -a 256
     assert_eq!(
         instance_label("{\"AgentName\":\"\u{130}STANBUL-\u{3A3}\u{391}\u{3A3}\"}"),
-        "9e11df"
+        "9e11df22cf69bfd9"
     );
 }
 

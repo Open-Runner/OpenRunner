@@ -61,6 +61,7 @@
 - A step fails when its `GITHUB_PATH` file cannot be read. Before, the directories were lost without a word.
 - The post step of a step whose name begins with `Pre ` keeps the whole name.
 - A Gitea or Forgejo job gets an action of another server from the shared cache only when that server gives it to everybody. Before, a job could read a private action whose commit it knew.
+- The label of the containers of a registration is longer, so two registrations of a server with thousands of them cannot remove the containers of each other.
 
 ## [2.0.0] - 2027-01-01
 

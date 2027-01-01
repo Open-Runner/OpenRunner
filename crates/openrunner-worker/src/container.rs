@@ -33,21 +33,26 @@ const TOOL_CACHE_VARIABLES: [&str; 4] = [
     "agent.ToolsDirectory",
 ];
 
+/// Enough that no two of 10,000 registrations of a server share a label: the
+/// job of one would remove the running containers of the other.
+const LABEL_BYTES: usize = 8;
+
 /// The label that marks the containers and networks of one registration:
-/// the first six hex digits of the SHA-256 of its `.runner` text, lower-cased
+/// the first 16 hex digits of the SHA-256 of its `.runner` text, lower-cased
 /// first. Each
 /// registration has its own `.runner`, so a job's clean-up of stale
 /// containers never touches another registration's job.
 #[must_use]
 pub fn instance_label(runner_file: &str) -> String {
     let hash = digest(&SHA256, lower_invariant(runner_file).as_bytes());
-    hash.as_ref()[..3]
-        .iter()
-        .fold(String::with_capacity(6), |mut hex, byte| {
+    hash.as_ref()[..LABEL_BYTES].iter().fold(
+        String::with_capacity(2 * LABEL_BYTES),
+        |mut hex, byte| {
             hex.push(char::from(HEX[usize::from(byte >> 4)]));
             hex.push(char::from(HEX[usize::from(byte & 0x0f)]));
             hex
-        })
+        },
+    )
 }
 
 /// The characters Rust lower-cases and [`lower_invariant`] keeps

@@ -982,13 +982,13 @@ async fn a_job_takes_the_label_of_the_runner_file_and_the_work_name_of_its_store
     crate::files::write_private(&dir.join(".runner"), b"ABC").unwrap();
     let (work_name, label) = job_inputs_of(ConfigStore::Dir(dir)).await;
     assert_eq!(work_name, "build-01");
-    assert_eq!(label, Ok("ba7816".to_owned()));
+    assert_eq!(label, Ok("ba7816bf8f01cfea".to_owned()));
     // A JIT registration works under its agent name, with the label of the
     // .runner text it came with.
     let memory = ConfigStore::memory("abc".to_owned(), String::new());
     let (work_name, label) = job_inputs_of(memory).await;
     assert_eq!(work_name, "runner");
-    assert_eq!(label, Ok("ba7816".to_owned()));
+    assert_eq!(label, Ok("ba7816bf8f01cfea".to_owned()));
     // A .runner that cannot be read names no path.
     let missing = ConfigStore::Dir(root.path().join("gone"));
     let (_, label) = job_inputs_of(missing).await;
