@@ -681,6 +681,9 @@ impl Guarded {
             ["servers", "code"] => Some(Self::ServerCode),
             ["servers", "remove"] => Some(Self::RemoveServer),
             ["servers", "rule"] => Some(Self::ServerRule),
+            // Looked at before the rest is read, since everybody can send a
+            // long address with one server inside the other.
+            ["servers", _, "servers", ..] => None,
             ["servers", id, ref rest @ ..] => {
                 let path = ["/api/", &rest.join("/")].concat();
                 let asked = Self::of(&path).filter(Self::is_for_center)?;

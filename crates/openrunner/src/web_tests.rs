@@ -278,6 +278,29 @@ fn refused_with(status: u16, code: &str) -> (u16, String) {
     (status, code.to_owned())
 }
 
+/// Everybody can send such an address, and one thread serves every job.
+#[test]
+fn a_server_inside_the_path_of_a_server_is_refused_without_a_look_at_the_rest() {
+    let long = ["/api/", &"servers//".repeat(1_800), "status"].concat();
+    let started = Instant::now();
+    for path in [
+        long.as_str(),
+        "/api/servers/a/servers/b/status",
+        "/api/servers/a/servers",
+        "/api/servers/a/servers/rule",
+    ] {
+        assert!(Target::of(path).is_none(), "{path}");
+    }
+    let took = started.elapsed();
+    assert!(took.as_millis() < 50, "{took:?}");
+    let Some(Target::Guarded(Guarded::OfServer(id, asked))) = Target::of("/api/servers/a/status")
+    else {
+        panic!("a path of a server is refused");
+    };
+    assert_eq!(id, "a");
+    assert!(matches!(*asked, Guarded::Status));
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn a_right_login_opens_a_session_until_the_logout() {
     Server::run(async |server| {
