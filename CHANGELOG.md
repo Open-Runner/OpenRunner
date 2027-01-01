@@ -39,6 +39,7 @@
 - The command `openrunner app connect` keeps the new GitHub App also when the browser closes its page too early.
 - A connection that breaks while GitHub names the download addresses of the actions no longer fails the job at once. The runner asks again.
 - After a crash, the start ends the programs that the jobs on the host left running, before it empties their workspaces.
+- A full disk no longer blocks the name of a registration that could not be written.
 
 ## [2.0.0] - 2027-01-01
 

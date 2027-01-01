@@ -305,9 +305,9 @@ impl Staging {
     /// # Errors
     ///
     /// Fails when `<name>/` appeared since [`Registrations::prepare`] and
-    /// `replace` is false (the staging directory is then removed), or when a
-    /// write, rename or sync fails; the `.new` or `.old` directory left by a
-    /// failed rename is reported by the next configure.
+    /// `replace` is false, or when a write fails (the staging directory is
+    /// then removed), and when a rename fails; the `.new` or `.old` directory
+    /// left by it is reported by the next configure.
     pub fn commit(self, registration: &Registration) -> Result<PathBuf, StoreError> {
         self.commit_files(|dir| RegistrationDir::new(dir).save(registration))
     }
@@ -329,8 +329,13 @@ impl Staging {
             self.discard()?;
             return Err(error);
         }
-        save(&self.new)?;
-        sync_dir(&self.new)?;
+        let saved = save(&self.new).map_err(StoreError::from);
+        if let Err(error) = saved.and_then(|()| sync_dir(&self.new)) {
+            // A directory that cannot be removed is reported by the next
+            // configure. The cause of both is the first error.
+            self.discard().ok();
+            return Err(error);
+        }
         self.swap()
     }
 

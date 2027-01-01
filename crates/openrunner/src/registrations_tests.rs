@@ -209,3 +209,17 @@ fn a_directory_that_appears_before_commit_is_not_overwritten() {
     assert_eq!(fs::read(store.dir("a").join("keep")).unwrap(), b"other");
     assert_eq!(names(&data.path().join("registrations")), ["a"]);
 }
+
+/// A full disk ends the write in the middle. The name must be free again.
+#[test]
+fn a_registration_that_cannot_be_written_leaves_its_name_free() {
+    let data = tempfile::tempdir().unwrap();
+    let store = Registrations::new(data.path());
+    let staging = store.prepare("example-runner", false).unwrap();
+    // A directory in the place of the last file stops the write.
+    fs::create_dir(staging.new.join(RUNNER_FILE)).unwrap();
+    staging.commit(&registration(7)).unwrap_err();
+    assert_eq!(names(&data.path().join("registrations")), [""; 0]);
+    let staging = store.prepare("example-runner", false).unwrap();
+    staging.commit(&registration(7)).unwrap();
+}
