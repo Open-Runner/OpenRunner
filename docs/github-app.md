@@ -55,6 +55,7 @@ The App itself stays on GitHub. Delete it there under **Settings**, **Developer 
 | Choose a repository that has one here | Nothing; the registration that you added stays the only one                         |
 | Take a repository out of the choice   | Removes the registration that it added for it; a job that runs there ends normally  |
 | Uninstall the App from the account    | Removes every registration that it added                                            |
+| Rename a repository                   | Keeps its registration, with the old name and its own settings                      |
 | Rename the account                    | Keeps the registrations and adds no new one; the **Accounts** page shows the reason |
 
 - **Your own registrations**: The server never removes or changes a registration that you added with a token.

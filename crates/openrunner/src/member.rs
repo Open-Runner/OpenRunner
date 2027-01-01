@@ -29,7 +29,7 @@ use crate::app_sync::{
 use crate::center::{self, Join, Joined};
 use crate::command::Terminal;
 use crate::config::{LogLevel, https_origin, is_label};
-use crate::distribution::{LOOK, RECENT, REPOSITORIES, Share, TOKEN};
+use crate::distribution::{LOOK, PRESENT, RECENT, REPOSITORIES, Share, TOKEN};
 use crate::files::{self, FileError};
 use crate::manage::Manager;
 use crate::mcp_tools;
@@ -597,15 +597,18 @@ impl FromCenter {
 /// The addresses of `share`. One that is not the address of a repository
 /// refuses all of them, because a shorter list closes registrations.
 fn repositories(share: &Share) -> Result<Vec<GitHubUrl>, String> {
-    let parse = |text: &String| {
-        let url = GitHubUrl::parse(text).ok();
-        let url = url.filter(|url| matches!(url.scope(), Scope::Repository { .. }));
-        url.ok_or_else(|| "the center named what is no repository".to_owned())
-    };
     if share.repositories.len() > CENTER_LIMIT {
         return Err("the center gives more repositories than this server can keep".to_owned());
     }
-    share.repositories.iter().map(parse).collect()
+    let repositories = share.repositories.iter();
+    repositories.map(|text| repository(text)).collect()
+}
+
+/// The address of a repository that the center named.
+fn repository(text: &str) -> Result<GitHubUrl, String> {
+    let url = GitHubUrl::parse(text).ok();
+    let url = url.filter(|url| matches!(url.scope(), Scope::Repository { .. }));
+    url.ok_or_else(|| "the center named what is no repository".to_owned())
 }
 
 /// The label that the registrations get.
@@ -614,6 +617,20 @@ fn label(share: &Share) -> Result<ProductLabel, String> {
         None => Ok(ProductLabel::Without),
         Some(label) if is_label(label) => Ok(ProductLabel::Named(label.clone())),
         Some(_) => Err("the center named what is no label".to_owned()),
+    }
+}
+
+/// The present address of a repository in `answer`. A center of an older
+/// version does not know the call.
+fn present_name(answer: Result<Value, String>) -> Result<Option<GitHubUrl>, String> {
+    let answer = match answer {
+        Err(refusal) if refusal == UNKNOWN_CALL => return Ok(None),
+        answer => answer?,
+    };
+    match answer.get("url") {
+        Some(Value::Null) => Ok(None),
+        Some(Value::String(url)) => repository(url).map(Some),
+        _ => Err("the center did not answer with a repository".to_owned()),
     }
 }
 
@@ -679,6 +696,14 @@ impl Work for FromCenter {
     async fn token(&self, url: &GitHubUrl) -> Result<Secret, String> {
         let answer = self.call(TOKEN, json!({ "url": url.as_str() })).await?;
         given_token(&answer)
+    }
+
+    async fn present(&self, url: &GitHubUrl) -> Result<Option<GitHubUrl>, String> {
+        // Without a center everything that was opened for it closes.
+        if !self.manager.attached().membership.is_taken() {
+            return Ok(None);
+        }
+        present_name(self.call(PRESENT, json!({ "url": url.as_str() })).await)
     }
 
     fn add(

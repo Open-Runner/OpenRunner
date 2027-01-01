@@ -374,3 +374,18 @@ fn a_cause_that_an_error_names_itself_is_told_once() {
         "the connection failed: protocol error: reset"
     );
 }
+
+/// A center of an older version closes as it did before.
+#[test]
+fn only_a_repository_or_none_is_a_present_name() {
+    let name = |answer| present_name(answer).map(|url| url.map(|url| url.as_str().to_owned()));
+    assert_eq!(name(Err(UNKNOWN_CALL.to_owned())), Ok(None));
+    assert_eq!(name(Ok(json!({ "url": null }))), Ok(None));
+    let url = "https://github.com/example-owner/repo-a";
+    assert_eq!(name(Ok(json!({ "url": url }))), Ok(Some(url.to_owned())));
+    for hostile in [json!(7), json!("https://github.com/only-owner"), json!("x")] {
+        assert!(name(Ok(json!({ "url": hostile }))).is_err());
+    }
+    assert!(name(Ok(json!({}))).is_err());
+    assert!(name(Err("github does not answer".to_owned())).is_err());
+}

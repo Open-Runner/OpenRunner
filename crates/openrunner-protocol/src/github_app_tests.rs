@@ -359,3 +359,108 @@ async fn a_runner_token_is_asked_as_the_installation() {
         assert_eq!(token.expose(), "runner-value-for-tests");
     }
 }
+
+// current_repository. "Get a repository" and "Follow redirects" of the best
+// practices of the REST API: an old name answers 301 with an address by number.
+
+async fn looks_up(tls: &TlsMock) -> Result<Option<String>, RequestError> {
+    let url = GitHubUrl::parse("https://github.com/example-owner/old").unwrap();
+    let found = api(tls)
+        .current_repository(&client(tls), &url, &secret(TOKEN))
+        .await?;
+    Ok(found.map(|url| url.as_str().to_owned()))
+}
+
+async fn answers(
+    tls: &TlsMock,
+    at: &str,
+    answer: ResponseTemplate,
+    calls: impl Into<wiremock::Times>,
+) {
+    Mock::given(method("GET"))
+        .and(path(at))
+        .and(header("authorization", format!("Bearer {TOKEN}")))
+        .respond_with(answer)
+        .expect(calls)
+        .mount(tls.server())
+        .await;
+}
+
+fn leads_to(address: &str) -> ResponseTemplate {
+    ResponseTemplate::new(301).insert_header("location", address)
+}
+
+#[tokio::test]
+async fn a_renamed_repository_is_found_under_its_new_name() {
+    let tls = TlsMock::start().await;
+    let moved = leads_to(&tls.url("/repositories/5"));
+    answers(&tls, "/repos/example-owner/old", moved, 1).await;
+    let found = ResponseTemplate::new(200).set_body_json(repository("example-org", "new"));
+    answers(&tls, "/repositories/5", found, 1).await;
+    let new = "https://github.com/example-org/new".to_owned();
+    assert_eq!(looks_up(&tls).await.unwrap(), Some(new));
+}
+
+#[tokio::test]
+async fn a_repository_with_its_name_or_out_of_sight_leads_nowhere() {
+    let tls = TlsMock::start().await;
+    let found = ResponseTemplate::new(200).set_body_json(repository("example-owner", "old"));
+    answers(&tls, "/repos/example-owner/old", found, 1).await;
+    let same = "https://github.com/example-owner/old".to_owned();
+    assert_eq!(looks_up(&tls).await.unwrap(), Some(same));
+
+    let tls = TlsMock::start().await;
+    answers(
+        &tls,
+        "/repos/example-owner/old",
+        ResponseTemplate::new(404),
+        1,
+    )
+    .await;
+    assert_eq!(looks_up(&tls).await.unwrap(), None);
+
+    // It was renamed and taken out of the choice.
+    let tls = TlsMock::start().await;
+    let moved = leads_to("/repositories/5");
+    answers(&tls, "/repos/example-owner/old", moved, 1).await;
+    answers(&tls, "/repositories/5", ResponseTemplate::new(404), 1).await;
+    assert_eq!(looks_up(&tls).await.unwrap(), None);
+}
+
+#[tokio::test]
+async fn the_token_follows_no_redirect_to_another_server() {
+    let other = TlsMock::start().await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(repository("example-owner", "x")))
+        .expect(0)
+        .mount(other.server())
+        .await;
+    for address in [other.url("/repositories/5"), String::new()] {
+        let tls = TlsMock::start().await;
+        answers(&tls, "/repos/example-owner/old", leads_to(&address), 1..).await;
+        let found = looks_up(&tls).await;
+        // A request to the other server would fail on its certificate.
+        assert!(
+            matches!(found, Err(RequestError::Invalid { .. })),
+            "{found:?}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_server_that_leads_on_or_fails_gives_no_answer() {
+    let tls = TlsMock::start().await;
+    let moved = leads_to("/repos/example-owner/old");
+    answers(&tls, "/repos/example-owner/old", moved, 2).await;
+    assert!(looks_up(&tls).await.is_err());
+
+    let tls = TlsMock::start().await;
+    answers(
+        &tls,
+        "/repos/example-owner/old",
+        ResponseTemplate::new(503),
+        1..,
+    )
+    .await;
+    assert!(looks_up(&tls).await.is_err());
+}

@@ -237,6 +237,10 @@ pub struct Addition {
     pub replace: Option<u64>,
 }
 
+/// The present addresses of repositories that have another one now, each
+/// with the old address.
+pub type Renamed = Vec<(String, GitHubUrl)>;
+
 /// What one look does.
 #[derive(Debug, Default, PartialEq, Eq)]
 pub struct Plan {
@@ -301,9 +305,20 @@ fn standing(mark: &Mark, local: &[Local]) -> Option<Mark> {
 /// What to do when the App may see `selected`, this machine has `local` and
 /// opened `marks` itself. Only a mark whose registration is still the one
 /// that was opened leads to a close, and a repository that has any
-/// registration here gets no second one.
+/// registration here gets no second one. A registration keeps the address
+/// that its repository had before one of `renamed`.
 #[must_use]
-pub fn plan(machine: &str, selected: &[GitHubUrl], local: &[Local], marks: &[Mark]) -> Plan {
+pub fn plan(
+    machine: &str,
+    selected: &[GitHubUrl],
+    local: &[Local],
+    marks: &[Mark],
+    renamed: &Renamed,
+) -> Plan {
+    let present = |url: &str| -> String {
+        let new = renamed.iter().find(|(old, _)| is_same(old, url));
+        new.map_or(url, |(_, new)| new.as_str()).to_owned()
+    };
     let is_read = |mark: &Mark| {
         let mut local = local.iter();
         local.any(|local| local.name == mark.name && local.known.is_some())
@@ -318,7 +333,7 @@ pub fn plan(machine: &str, selected: &[GitHubUrl], local: &[Local], marks: &[Mar
     }
     let closes = kept
         .iter()
-        .filter(|mark| !mark.closed && is_read(mark) && !is_selected(&mark.url));
+        .filter(|mark| !mark.closed && is_read(mark) && !is_selected(&present(&mark.url)));
     let unread = local.iter().filter(|local| local.known.is_none());
     let mut plan = Plan {
         closes: closes.cloned().collect(),
@@ -337,7 +352,7 @@ pub fn plan(machine: &str, selected: &[GitHubUrl], local: &[Local], marks: &[Mar
         };
         let has_one = |local: &Local| {
             let known = local.known.as_ref();
-            known.is_some_and(|(known, _)| is_same(known, url.as_str()))
+            known.is_some_and(|(known, _)| is_same(&present(known), url.as_str()))
         };
         if local.iter().any(has_one) {
             continue;
@@ -391,6 +406,10 @@ pub(crate) trait Work {
 
     /// A registration token for `url`.
     async fn token(&self, url: &GitHubUrl) -> Result<Secret, String>;
+
+    /// The address that the repository `url` has now; none when there is none
+    /// to be seen.
+    async fn present(&self, url: &GitHubUrl) -> Result<Option<GitHubUrl>, String>;
 
     /// Whether the one that chooses the repositories is still there. What
     /// it chose is not carried out further when it is gone.
@@ -469,6 +488,26 @@ impl Source {
     }
 }
 
+impl Source {
+    /// The address that the repository `url` has now; none when the App may
+    /// see none there.
+    ///
+    /// # Errors
+    ///
+    /// Fails when GitHub does not tell.
+    pub async fn present(
+        &self,
+        listing: &Listing,
+        url: &GitHubUrl,
+    ) -> Result<Option<GitHubUrl>, String> {
+        let Some(token) = &listing.token else {
+            return Ok(None);
+        };
+        let asked = self.api.current_repository(&self.client, url, token);
+        asked.await.map_err(|error| error.to_string())
+    }
+}
+
 /// An account at GitHub and the operations of a serving process.
 pub struct Live {
     pub source: Rc<Distributor>,
@@ -501,6 +540,13 @@ impl Work for Live {
     async fn token(&self, url: &GitHubUrl) -> Result<Secret, String> {
         let account = self.account.as_ref().ok_or("the account was removed")?;
         self.source.token(account, url).await
+    }
+
+    async fn present(&self, url: &GitHubUrl) -> Result<Option<GitHubUrl>, String> {
+        match &self.account {
+            Some(account) => self.source.present(account, url).await,
+            None => Ok(None),
+        }
     }
 
     fn is_there(&self) -> bool {
@@ -706,11 +752,11 @@ impl<W: Work> AppSync<W> {
             Ok(None) => return Ok(Ok(Found::NoApp)),
             Err(failure) => return Ok(Err(failure)),
         };
-        let plan = match self.planned(&selection, terminal)? {
+        let plan = match self.planned(&selection, terminal).await? {
             Ok(plan) => plan,
             Err(failure) => return Ok(Err(failure)),
         };
-        self.change(plan, pace, terminal).await?;
+        self.change(&selection, plan, pace, terminal).await?;
         Ok(Ok(if selection.is_installed {
             Found::Repositories(selection.repositories.len())
         } else {
@@ -720,7 +766,7 @@ impl<W: Work> AppSync<W> {
 
     /// Reads the marks and the registrations, and drops the marks that lead
     /// to their registration no more.
-    fn planned<T: Terminal>(
+    async fn planned<T: Terminal>(
         &mut self,
         selection: &Selection,
         terminal: &Rc<RefCell<T>>,
@@ -733,13 +779,68 @@ impl<W: Work> AppSync<W> {
             return Ok(Err(failure));
         }
         let machine = selection.machine.as_ref().unwrap_or(&self.machine);
-        Ok(self.marks.read().and_then(|marks| {
-            let plan = plan(machine, &selection.repositories, &local, &marks);
-            if plan.kept != marks {
-                self.marks.write(&plan.kept)?;
+        let marks = match self.marks.read() {
+            Ok(marks) => marks,
+            Err(failure) => return Ok(Err(failure)),
+        };
+        let plan_for =
+            |renamed: &Renamed| plan(machine, &selection.repositories, &local, &marks, renamed);
+        let mut plan = plan_for(&Renamed::new());
+        // Only a repository that seems to be new can be one that had another
+        // name.
+        if plan.adds.len() + plan.taken.len() + plan.unread.len() > 0 {
+            let (renamed, unknown) = self.present_names(&plan.closes).await;
+            plan = plan_for(&renamed);
+            self.wait_for_names(&mut plan, &unknown, terminal)?;
+        }
+        if plan.kept != marks
+            && let Err(failure) = self.marks.write(&plan.kept)
+        {
+            return Ok(Err(failure));
+        }
+        Ok(Ok(plan))
+    }
+
+    /// Takes out of `plan` what depends on the names that are `unknown`.
+    fn wait_for_names<T: Terminal>(
+        &mut self,
+        plan: &mut Plan,
+        unknown: &BTreeMap<String, String>,
+        terminal: &Rc<RefCell<T>>,
+    ) -> io::Result<()> {
+        if unknown.is_empty() {
+            return Ok(());
+        }
+        plan.closes.retain(|mark| !unknown.contains_key(&mark.name));
+        plan.adds.clear();
+        plan.taken.clear();
+        for (name, failure) in unknown {
+            let line = format!(
+                "The registration {name} stays and none is added until the present name of its \
+                 repository is known: {failure}"
+            );
+            self.tell_once(name, "unknown_name", &line, terminal)?;
+        }
+        Ok(())
+    }
+
+    /// The present addresses of the repositories of `closes`, and why one is
+    /// not known by the name of its registration.
+    async fn present_names(&self, closes: &[Mark]) -> (Renamed, BTreeMap<String, String>) {
+        let (mut renamed, mut unknown) = (Renamed::new(), BTreeMap::new());
+        for mark in closes {
+            let Ok(url) = GitHubUrl::parse(&mark.url) else {
+                continue;
+            };
+            match self.work.present(&url).await {
+                Ok(Some(present)) => renamed.push((mark.url.clone(), present)),
+                Ok(None) => {}
+                Err(failure) => {
+                    unknown.insert(mark.name.clone(), one_line(&failure));
+                }
             }
-            Ok(plan)
-        }))
+        }
+        (renamed, unknown)
     }
 
     /// Moves the marks of closed registrations of `selected` here from the
@@ -784,13 +885,14 @@ impl<W: Work> AppSync<W> {
     /// Closes and opens the registrations of `plan`.
     async fn change<T: Terminal>(
         &mut self,
+        selection: &Selection,
         plan: Plan,
         pace: Pace,
         terminal: &Rc<RefCell<T>>,
     ) -> io::Result<()> {
         self.tell_blocked(&plan, terminal)?;
         let mut kept = plan.kept;
-        let closes = self.confirmed(plan.closes).await;
+        let closes = self.confirmed(selection, plan.closes).await;
         for mark in closes {
             if !self.work.is_there() {
                 return Ok(());
@@ -830,19 +932,25 @@ impl<W: Work> AppSync<W> {
     }
 
     /// The registrations of `closes` whose repository a second read does
-    /// not hold either. A read that fails closes none.
-    async fn confirmed(&self, closes: Vec<Mark>) -> Vec<Mark> {
+    /// not hold either. A read that fails closes none, and so does one with
+    /// a repository that `first` has not: it can be one of them under a new
+    /// name.
+    async fn confirmed(&self, first: &Selection, closes: Vec<Mark>) -> Vec<Mark> {
         if closes.is_empty() {
             return closes;
         }
         let Ok(Some(again)) = self.work.read().await else {
             return Vec::new();
         };
-        let is_back = |mark: &Mark| {
-            let mut repositories = again.repositories.iter();
-            repositories.any(|url| is_same(url.as_str(), &mark.url))
+        let is_known = |url: &GitHubUrl| {
+            let mut known = first.repositories.iter();
+            known.any(|one| is_same(one.as_str(), url.as_str()))
         };
-        closes.into_iter().filter(|mark| !is_back(mark)).collect()
+        if again.repositories.iter().all(is_known) {
+            closes
+        } else {
+            Vec::new()
+        }
     }
 
     /// What the registrations of this machine tell about themselves.

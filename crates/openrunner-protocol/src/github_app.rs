@@ -3,15 +3,15 @@
 //! repositories that token may see, and a registration or remove token for
 //! one of them.
 
-use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderValue};
-use reqwest::{Client, Method, Url};
+use reqwest::header::{ACCEPT, AUTHORIZATION, HeaderValue, LOCATION};
+use reqwest::{Client, Method, Response, Url};
 use serde::Deserialize;
 
 use crate::github::{
     self, ATTEMPTS, Api, GitHubUrl, RequestError, Scope, Secret, TokenAnswer, TokenKind,
 };
 use crate::http;
-use crate::retry;
+use crate::retry::{self, Retryable};
 
 /// The most repositories that one installation is read for.
 pub const REPOSITORY_LIMIT: usize = 1000;
@@ -85,6 +85,12 @@ struct RepositoryAnswer {
     owner: Account,
     #[serde(default)]
     private: bool,
+}
+
+/// What the address of a repository leads to.
+enum Looked {
+    Here(RepositoryAnswer),
+    Moved(Url),
 }
 
 impl Api {
@@ -198,6 +204,67 @@ impl Api {
         Ok(found)
     }
 
+    /// The address that the repository `url` has now, which is another one
+    /// after a rename; none when `token` may see no repository there.
+    ///
+    /// # Errors
+    ///
+    /// Fails when every attempt fails, and when GitHub leads to another
+    /// server or on and on, which gets no token.
+    pub async fn current_repository(
+        &self,
+        client: &Client,
+        url: &GitHubUrl,
+        token: &Secret,
+    ) -> Result<Option<GitHubUrl>, RequestError> {
+        let mut endpoint = self.endpoint(&url.api_path())?;
+        // GitHub leads from any old address straight to the present one.
+        for _ in 0..2 {
+            match self.looked(client, &endpoint, token).await {
+                Ok(Looked::Here(found)) => return repository_url(&endpoint, &found).map(Some),
+                Ok(Looked::Moved(next)) => endpoint = next,
+                Err(error) if error.is_not_found() => return Ok(None),
+                Err(error) => return Err(error),
+            }
+        }
+        Err(github::invalid(&endpoint, "it leads on once more"))
+    }
+
+    async fn looked(
+        &self,
+        client: &Client,
+        endpoint: &Url,
+        token: &Secret,
+    ) -> Result<Looked, RequestError> {
+        let authorization = Some(bearer_auth(endpoint, token)?);
+        retry::with_retries(ATTEMPTS, self.wait, async |attempt| {
+            let sent = send(
+                client,
+                &Method::GET,
+                endpoint,
+                authorization.as_ref(),
+                attempt,
+            );
+            let response = sent.await?;
+            if response.status().is_redirection() {
+                return self.target(endpoint, &response).map(Looked::Moved);
+            }
+            github::json(endpoint, response).await.map(Looked::Here)
+        })
+        .await
+    }
+
+    /// Where `response` leads to, which must be an address of this API.
+    fn target(&self, endpoint: &Url, response: &Response) -> Result<Url, RequestError> {
+        let location = response.headers().get(LOCATION);
+        let location = location.and_then(|value| value.to_str().ok());
+        let target = location.and_then(|text| endpoint.join(text).ok());
+        let base = self.endpoint("")?;
+        target
+            .filter(|target| target.as_str().starts_with(base.as_str()))
+            .ok_or_else(|| github::invalid(endpoint, "it leads to no address of the API"))
+    }
+
     /// A registration or remove token for `url`, asked as an installation.
     ///
     /// # Errors
@@ -233,22 +300,30 @@ impl Api {
             .map(|token| bearer_auth(endpoint, token))
             .transpose()?;
         retry::with_retries(ATTEMPTS, self.wait, async |attempt| {
-            let mut request =
-                retry::marked(client.request(method.clone(), endpoint.clone()), attempt)
-                    .header(ACCEPT, GITHUB_JSON)
-                    .header(API_VERSION.0, API_VERSION.1)
-                    .timeout(http::REQUEST_TIMEOUT);
-            if let Some(authorization) = &authorization {
-                request = request.header(AUTHORIZATION, authorization.clone());
-            }
-            let response = request
-                .send()
-                .await
-                .map_err(|source| github::transport(endpoint, source))?;
-            github::json(endpoint, response).await
+            let sent = send(client, &method, endpoint, authorization.as_ref(), attempt);
+            github::json(endpoint, sent.await?).await
         })
         .await
     }
+}
+
+async fn send(
+    client: &Client,
+    method: &Method,
+    endpoint: &Url,
+    authorization: Option<&HeaderValue>,
+    attempt: u32,
+) -> Result<Response, RequestError> {
+    let request = client.request(method.clone(), endpoint.clone());
+    let mut request = retry::marked(request, attempt)
+        .header(ACCEPT, GITHUB_JSON)
+        .header(API_VERSION.0, API_VERSION.1)
+        .timeout(http::REQUEST_TIMEOUT);
+    if let Some(authorization) = authorization {
+        request = request.header(AUTHORIZATION, authorization.clone());
+    }
+    let sent = request.send().await;
+    sent.map_err(|source| github::transport(endpoint, source))
 }
 
 /// Whether `code` is one path part of letters, digits, `-` and `_`.

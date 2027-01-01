@@ -289,3 +289,76 @@ async fn a_member_gets_no_more_repositories_than_it_can_keep() {
     let rule = Rule::Private {};
     assert!(center.share(&rule, "Linux", "X64", 2).await.is_ok());
 }
+
+/// GitHub leads from the repository `old` of `example-owner` to the private
+/// one, `calls` times.
+async fn renamed(tls: &TlsMock, old: &str, calls: u64) {
+    let found =
+        json!({ "name": "private", "private": true, "owner": { "login": "example-owner" } });
+    Mock::given(method("GET"))
+        .and(path(format!("/repos/example-owner/{old}")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(found))
+        .expect(calls)
+        .mount(tls.server())
+        .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_member_learns_only_the_new_names_that_its_rule_allows() {
+    let tls = TlsMock::start().await;
+    let data = TempDir::new().unwrap();
+    let center = center(&tls, data.path(), true).await;
+    three(&tls).await;
+    // The answer is kept, because every look of a member asks for it.
+    renamed(&tls, "old", 1).await;
+    let old = "https://github.com/example-owner/old";
+    for (rule, expected) in [
+        (Rule::All, Some(PRIVATE)),
+        (Rule::Private {}, Some(PRIVATE)),
+        (account("example-org"), None),
+    ] {
+        let present = center.present_for(&rule, old).await.unwrap();
+        let present = present.as_ref().map(GitHubUrl::as_str);
+        assert_eq!(present, expected, "{rule:?}");
+    }
+    for text in [
+        "",
+        "https://example.com/a/b",
+        "https://github.com/example-org",
+    ] {
+        assert!(center.present_for(&Rule::All, text).await.is_err());
+    }
+}
+
+/// A repository can get one more name within the hour.
+#[tokio::test(flavor = "current_thread")]
+async fn a_new_name_that_is_listed_no_more_is_asked_for_again() {
+    let tls = TlsMock::start().await;
+    let data = TempDir::new().unwrap();
+    let center = center(&tls, data.path(), true).await;
+    let owner = connected(data.path(), 7);
+    let old = GitHubUrl::parse("https://github.com/example-owner/old").unwrap();
+    renamed(&tls, "old", 2).await;
+    lists(&tls, &[("example-owner", "private", true)]).await;
+    for _ in 0..2 {
+        let present = center.present(&owner, &old).await.unwrap().unwrap();
+        assert_eq!(present.as_str(), PRIVATE);
+    }
+    lists(&tls, &[("example-owner", "newest", true)]).await;
+    center.read_now(&owner).await.unwrap();
+    center.present(&owner, &old).await.unwrap();
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_center_that_gets_no_name_from_github_says_so() {
+    let tls = TlsMock::start().await;
+    let data = TempDir::new().unwrap();
+    let center = center(&tls, data.path(), true).await;
+    three(&tls).await;
+    Mock::given(path("/repos/example-owner/old"))
+        .respond_with(ResponseTemplate::new(503))
+        .mount(tls.server())
+        .await;
+    let old = "https://github.com/example-owner/old";
+    assert!(center.present_for(&Rule::All, old).await.is_err());
+}

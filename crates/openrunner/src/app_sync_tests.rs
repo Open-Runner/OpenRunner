@@ -63,6 +63,11 @@ fn closed(mark: Mark) -> Mark {
     }
 }
 
+/// The plan when no repository has a new name.
+fn plan(machine: &str, selected: &[GitHubUrl], local: &[Local], marks: &[Mark]) -> Plan {
+    super::plan(machine, selected, local, marks, &Renamed::new())
+}
+
 /// The address, the name and the number of the one on GitHub that is taken
 /// over.
 fn names(adds: &[Addition]) -> Vec<(&str, &str, Option<u64>)> {
@@ -341,6 +346,9 @@ type Reads = RefCell<VecDeque<Result<Option<Vec<&'static str>>, String>>>;
 struct Fake {
     store: Registrations,
     reads: Reads,
+    /// What GitHub tells about the present address; nothing without one.
+    names: RefCell<BTreeMap<&'static str, Result<&'static str, String>>>,
+    name_count: Cell<usize>,
     read_count: Cell<usize>,
     /// Whether the owner has installed the App nowhere.
     is_nowhere: Cell<bool>,
@@ -366,6 +374,8 @@ impl Fake {
         Self {
             store: Registrations::new(data),
             reads: RefCell::new(reads.iter().cloned().collect()),
+            names: RefCell::default(),
+            name_count: Cell::new(0),
             read_count: Cell::new(0),
             is_nowhere: Cell::new(false),
             machine: Cell::new(None),
@@ -447,6 +457,13 @@ impl Work for &Fake {
     async fn token(&self, url: &GitHubUrl) -> Result<Secret, String> {
         tokio::task::yield_now().await;
         Ok(Secret::new(format!("token-for-{}", url.as_str())))
+    }
+
+    async fn present(&self, url: &GitHubUrl) -> Result<Option<GitHubUrl>, String> {
+        tokio::task::yield_now().await;
+        self.name_count.set(self.name_count.get() + 1);
+        let name = self.names.borrow().get(url.as_str()).cloned().transpose()?;
+        Ok(name.map(|name| GitHubUrl::parse(name).unwrap()))
     }
 
     fn add(
@@ -1187,6 +1204,10 @@ impl Work for OfAccount<'_> {
         (&self.0).token(url).await
     }
 
+    async fn present(&self, url: &GitHubUrl) -> Result<Option<GitHubUrl>, String> {
+        (&self.0).present(url).await
+    }
+
     fn is_there(&self) -> bool {
         self.1.as_ref().is_none_or(|it| it.store.is_taken())
     }
@@ -1662,4 +1683,94 @@ async fn a_broken_file_of_the_other_side_is_told_once_and_stops_nothing() {
     assert_eq!(machine.registrations(), ["example-host-repo-a"]);
     assert_eq!(machine.warnings().len(), 1, "{:?}", machine.warnings());
     assert_eq!(fs::read(&center.path).unwrap(), b"{");
+}
+
+// A repository with a new name. GitHub lists the new one, and the
+// registration has the old one.
+
+const RENAMED: &str = "https://github.com/example-owner/renamed";
+
+/// A machine with the registration of the repository `REPO_A`, whose App
+/// may see `reads` from then on.
+async fn with_a(reads: &[Vec<&'static str>]) -> Machine {
+    let machine = Machine::new(&[Ok(Some(vec![REPO_A]))]);
+    machine.look().await;
+    assert_eq!(machine.registrations(), ["example-host-repo-a"]);
+    let reads = reads.iter().cloned().map(|read| Ok(Some(read)));
+    machine.fake.reads.replace(reads.collect());
+    machine.fake.added.take();
+    machine
+}
+
+fn is_called(machine: &Machine, old: &'static str, answer: Result<&'static str, &str>) {
+    let answer = answer.map_err(str::to_owned);
+    machine.fake.names.borrow_mut().insert(old, answer);
+}
+
+/// The settings of a registration belong to its name.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_renamed_repository_keeps_its_registration() {
+    let machine = with_a(&[vec![RENAMED, REPO_B]]).await;
+    is_called(&machine, REPO_A, Ok(RENAMED));
+    let before = machine.marks().read().unwrap();
+    for _ in 0..3 {
+        machine.look().await;
+    }
+    let both = ["example-host-repo-a", "example-host-repo-b"];
+    assert_eq!(machine.registrations(), both);
+    assert_eq!(machine.fake.added.take(), ["example-host-repo-b"]);
+    assert_eq!(machine.fake.closed.take(), [""; 0]);
+    assert_eq!(machine.marks().read().unwrap()[..1], before);
+
+    // It is taken out of the choice under its new name.
+    machine.fake.reads.replace([Ok(Some(vec![REPO_B]))].into());
+    machine.look().await;
+    assert_eq!(machine.registrations(), ["example-host-repo-b"]);
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_repository_out_of_the_choice_is_closed_whatever_its_name_is() {
+    for answer in [Some(Ok(RENAMED)), Some(Ok(REPO_A)), None] {
+        let machine = with_a(&[vec![REPO_B]]).await;
+        if let Some(answer) = answer {
+            is_called(&machine, REPO_A, answer);
+        }
+        machine.look().await;
+        assert_eq!(machine.registrations(), ["example-host-repo-b"]);
+        assert_eq!(machine.fake.closed.take(), ["example-host-repo-a"]);
+    }
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn nothing_closes_or_opens_while_github_does_not_tell_the_name() {
+    let machine = with_a(&[vec![RENAMED]]).await;
+    is_called(&machine, REPO_A, Err("no answer"));
+    let mut sync = machine.sync();
+    for _ in 0..2 {
+        machine.look_of(&mut sync).await;
+    }
+    assert_eq!(machine.registrations(), ["example-host-repo-a"]);
+    assert_eq!(machine.fake.added.take(), [""; 0]);
+    let warnings = machine.warnings();
+    assert_eq!(warnings.len(), 1, "{warnings:?}");
+    assert!(warnings[0].contains("no answer"));
+}
+
+/// A rename always brings a repository that has no registration here.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn github_is_not_asked_for_names_when_no_repository_is_new() {
+    let machine = with_a(&[vec![]]).await;
+    machine.look().await;
+    assert_eq!(machine.registrations(), [""; 0]);
+    assert_eq!(machine.fake.name_count.get(), 0);
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_rename_between_the_two_reads_of_a_look_closes_nothing() {
+    let machine = with_a(&[vec![], vec![RENAMED]]).await;
+    is_called(&machine, REPO_A, Ok(RENAMED));
+    machine.look().await;
+    machine.look().await;
+    assert_eq!(machine.registrations(), ["example-host-repo-a"]);
+    assert_eq!(machine.fake.closed.take(), [""; 0]);
 }

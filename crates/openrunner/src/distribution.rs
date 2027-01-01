@@ -25,6 +25,9 @@ pub const REPOSITORIES: &str = "repositories";
 /// The call of a member for a registration token.
 pub const TOKEN: &str = "registration_token";
 
+/// The call of a member for the present name of a repository.
+pub const PRESENT: &str = "present_repository";
+
 /// The call that tells a member to read its repositories at once.
 pub const LOOK: &str = "look";
 
@@ -44,6 +47,10 @@ pub const MEMBER_LIMIT: usize = 1000;
 /// How long a registration token is given out. GitHub takes it for an hour,
 /// also for more than one registration.
 const TOKEN_LIFE: Duration = Duration::from_mins(50);
+
+/// How long the new name of a repository is kept. A registration with the old
+/// one needs it at every look.
+const NAME_LIFE: Duration = Duration::from_hours(1);
 
 /// The longest name of an account in a rule.
 const ACCOUNT_LIMIT: usize = 100;
@@ -118,6 +125,8 @@ pub struct Distributor {
     /// Held while GitHub is asked, so that requests at once lead to one read.
     recent: Mutex<Recents>,
     tokens: RefCell<HashMap<String, (Instant, Secret)>>,
+    /// The new address of a repository by its old one.
+    renamed: RefCell<HashMap<String, (Instant, GitHubUrl)>>,
     /// Counts the changes that the members have to hear of.
     changes: watch::Sender<u64>,
 }
@@ -137,6 +146,7 @@ impl Distributor {
             is_on,
             recent: Mutex::default(),
             tokens: RefCell::default(),
+            renamed: RefCell::default(),
             changes: watch::Sender::default(),
         }
     }
@@ -223,17 +233,64 @@ impl Distributor {
         if let Some(token) = self.known(url.as_str()) {
             return Ok(token);
         }
+        let listing = self.listing_of(account).await?;
+        self.token_of(&listing, url).await
+    }
+
+    /// The repositories of `account`, read a while ago or now.
+    async fn listing_of(&self, account: &Account) -> Result<Rc<Listing>, String> {
         let recent = {
             let recents = self.recent.lock().await;
             let recent = recents.get(&account.id);
             let recent = recent.filter(|recent| recent.at.elapsed() < LISTING_LIFE);
             recent.map(|recent| Rc::clone(&recent.listing))
         };
-        let listing = match recent {
-            Some(listing) => listing,
-            None => self.read_now(account).await?.ok_or("the App is gone")?,
-        };
-        self.token_of(&listing, url).await
+        match recent {
+            Some(listing) => Ok(listing),
+            None => Ok(self.read_now(account).await?.ok_or("the App is gone")?),
+        }
+    }
+
+    /// The address that the repository `url` of `account` has now; none when
+    /// its App may see none there.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the App is gone and when GitHub does not tell.
+    pub async fn present(
+        &self,
+        account: &Account,
+        url: &GitHubUrl,
+    ) -> Result<Option<GitHubUrl>, String> {
+        let listing = self.listing_of(account).await?;
+        self.present_in(&listing, url).await
+    }
+
+    async fn present_in(
+        &self,
+        listing: &Listing,
+        url: &GitHubUrl,
+    ) -> Result<Option<GitHubUrl>, String> {
+        if let Some(present) = self.renamed_in(listing, url) {
+            return Ok(Some(present));
+        }
+        let present = self.source.present(listing, url).await?;
+        if let Some(present) = present.as_ref().filter(|present| *present != url) {
+            let mut renamed = self.renamed.borrow_mut();
+            renamed.retain(|_, (at, _)| at.elapsed() < NAME_LIFE);
+            let kept = (Instant::now(), present.clone());
+            renamed.insert(url.as_str().to_owned(), kept);
+        }
+        Ok(present)
+    }
+
+    /// The new address that is known already. One that `listing` has no more
+    /// may be old itself.
+    fn renamed_in(&self, listing: &Listing, url: &GitHubUrl) -> Option<GitHubUrl> {
+        let renamed = self.renamed.borrow();
+        let (at, present) = renamed.get(url.as_str())?;
+        let is_listed = listing.repositories.iter().any(|one| one.url == *present);
+        (is_listed && at.elapsed() < NAME_LIFE).then(|| present.clone())
     }
 
     async fn token_of(&self, listing: &Listing, url: &GitHubUrl) -> Result<Secret, String> {
@@ -307,6 +364,38 @@ impl Distributor {
             }
         }
         Err("this server may not have the repository".to_owned())
+    }
+
+    /// The address that the repository `url` has now, for a member with
+    /// `rule`; none when there is none that it may have.
+    ///
+    /// # Errors
+    ///
+    /// Fails when `url` names no repository, when an account cannot be read
+    /// and when GitHub does not tell.
+    pub async fn present_for(&self, rule: &Rule, url: &str) -> Result<Option<GitHubUrl>, String> {
+        self.check_on()?;
+        let url = GitHubUrl::parse(url).ok();
+        let url = url.filter(|url| matches!(url.scope(), Scope::Repository { .. }));
+        let url = url.ok_or("this is no repository")?;
+        let listings = self.read_all(LISTING_LIFE).await?;
+        let asked = listings
+            .iter()
+            .map(|listing| self.present_in(listing, &url));
+        let mut failure = None;
+        for answer in join_all(asked).await {
+            match answer {
+                Ok(Some(present)) => {
+                    let mut all = listings.iter().flat_map(|listing| &listing.repositories);
+                    if all.any(|one| one.url == present && rule.allows(one)) {
+                        return Ok(Some(present));
+                    }
+                }
+                Ok(None) => {}
+                Err(error) => failure = Some(error),
+            }
+        }
+        failure.map_or(Ok(None), Err)
     }
 
     fn check_on(&self) -> Result<(), String> {

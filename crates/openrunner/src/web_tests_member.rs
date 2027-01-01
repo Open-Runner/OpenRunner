@@ -6,6 +6,8 @@ use openrunner_protocol::link::{self, Answer, Serve, UNKNOWN_CALL};
 use openrunner_protocol::websocket::UpgradeError;
 use openrunner_testkit::TlsMock;
 use url::Url;
+use wiremock::matchers::path;
+use wiremock::{Mock, ResponseTemplate};
 
 use super::mcp::{done, refused_by};
 use super::*;
@@ -410,6 +412,14 @@ async fn a_member_takes_the_repositories_of_its_center_until_it_leaves() {
                     .collect();
                 assert_eq!(urls, [REPO]);
                 assert_eq!(selection.machine.as_deref(), Some("build-1"));
+                let old = GitHubUrl::parse("https://github.com/example-owner/old").unwrap();
+                let moved = json!({ "name": "repo-a", "owner": { "login": "example-owner" } });
+                Mock::given(path("/repos/example-owner/old"))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(moved))
+                    .mount(github.server())
+                    .await;
+                let present = own.present(&old).await.unwrap().unwrap();
+                assert_eq!(present.as_str(), REPO);
                 let first = Instant::now();
                 own.read().await.unwrap();
                 assert!(first.elapsed() >= Duration::from_millis(250));
@@ -437,6 +447,8 @@ async fn a_member_takes_the_repositories_of_its_center_until_it_leaves() {
         // One that was left closes what was opened for it.
         attached.membership.remove().unwrap();
         assert!(own.read().await.unwrap().is_none(), "nothing was opened");
+        let gone = GitHubUrl::parse(REPO).unwrap();
+        assert_eq!(own.present(&gone).await, Ok(None));
         let mark = Mark {
             name: "build-1-repo-a".to_owned(),
             url: REPO.to_owned(),

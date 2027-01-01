@@ -17,7 +17,7 @@ use tokio::io::{AsyncRead, AsyncWrite};
 use tokio::sync::oneshot;
 use tokio::time::Instant;
 
-use crate::distribution::{self, Distributor, LOOK, REPOSITORIES, Rule, TOKEN};
+use crate::distribution::{self, Distributor, LOOK, PRESENT, REPOSITORIES, Rule, TOKEN};
 use crate::files::{self, Access, FileError};
 use crate::member::{HELLO, Membership};
 use crate::password::PasswordError;
@@ -548,7 +548,7 @@ struct OfMember<'a> {
     id: &'a str,
 }
 
-/// What a member asks a registration token for.
+/// The repository that a member asks about.
 #[derive(Deserialize)]
 struct Wanted {
     url: String,
@@ -577,6 +577,12 @@ impl Serve for OfMember<'_> {
                     serde_json::from_value(body).map_err(|_| "no repository was named")?;
                 let token = distributor.token_for(&rule, &wanted.url).await?;
                 Ok(json!({ "token": token.expose() }))
+            }
+            PRESENT => {
+                let wanted: Wanted =
+                    serde_json::from_value(body).map_err(|_| "no repository was named")?;
+                let present = distributor.present_for(&rule, &wanted.url).await?;
+                Ok(json!({ "url": present.map(|url| url.as_str().to_owned()) }))
             }
             _ => Err(UNKNOWN_CALL.to_owned()),
         }
