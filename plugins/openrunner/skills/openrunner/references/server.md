@@ -207,8 +207,10 @@ In version 1.3.0 and later, also run `openrunner status` (each new registration 
 A version before 1.1.0: propose `openrunner update` to the user first, because the new version needs no restart for later changes. From 0.1.3 on the update stops no job (facts 3). It also takes the config edit and the new registrations, since the service starts again:
 
 ```sh
-ssh -o BatchMode=yes -o ConnectTimeout=15 HOST 'sudo -n /usr/local/bin/openrunner update; echo "update_exit=$?"'
+ssh -o BatchMode=yes -o ConnectTimeout=15 HOST 'sudo -n -u openrunner /usr/local/bin/openrunner update; echo "update_exit=$?"'
 ```
+
+Never run this command as `root`: jobs can write where its program lies. When it fails with `Permission denied`, the link belongs to `root`. Then install the new version with its `install.sh` as the section "Linux (`systemd`)" of `installation.md` describes.
 
 Then wait with one bounded background loop until the log shows `Listening for Jobs` for every registration.
 
