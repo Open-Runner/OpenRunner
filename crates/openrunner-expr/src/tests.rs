@@ -766,6 +766,45 @@ fn debug_output_holds_no_value() {
     assert!(!format!("{value:?}").contains(planted), "{value:?}");
 }
 
+/// What `expression` gives while `text` is the value of the context `text`.
+fn outcome_of_text(expression: &str, text: String) -> Map<String, Json> {
+    let root = TestJson::Object(vec![("text".to_owned(), TestJson::String(text))]);
+    outcome(expression, JobStatus::Success, &contexts(&root), 0)
+}
+
+/// The text can come from a stranger, such as the body of an issue. The
+/// reader of the runner takes 64 levels.
+#[test]
+fn from_json_refuses_a_text_that_is_nested_deeper_than_64_levels() {
+    let deep = |open: &str, close: &str, levels: usize| {
+        [open.repeat(levels), "1".to_owned(), close.repeat(levels)].concat()
+    };
+    let depth = |text: String| outcome_of_text("fromJSON(text)", text);
+    for text in [
+        deep("[", "]", 64),
+        deep("{\"a\":", "}", 64),
+        // Levels that are closed do not count.
+        format!("[{}1]", "[[]],".repeat(100)),
+        format!("[{}1]", "{\"a\":{}},".repeat(100)),
+    ] {
+        let read = depth(text.clone());
+        assert_eq!(read.get("error"), None, "{text}: {read:?}");
+    }
+    for text in [
+        deep("[", "]", 65),
+        deep("{\"a\":", "}", 65),
+        deep("[{\"a\":", "}]", 33),
+        deep("[", "", 100_000),
+        deep("{a:", "", 100_000),
+    ] {
+        let refused = depth(text);
+        assert_eq!(refused["error"], "JsonReaderException");
+        let message = refused["message"].as_str().unwrap();
+        let told = "The reader's MaxDepth of 64 has been exceeded.";
+        assert!(message.starts_with(told), "{message}");
+    }
+}
+
 // Recorded by the template probe: in a step env no job status is given, so
 // `success()` fails with this text and `always()` still gives true.
 #[test]

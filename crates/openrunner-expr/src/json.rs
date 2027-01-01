@@ -10,7 +10,9 @@ use crate::node::Node;
 use crate::number::format_number;
 use crate::value::{Data, DataKind, Item, Owned, Value};
 
-const MAX_JSON_DEPTH: usize = 100;
+/// The most arrays and objects around a value that are read. Each level is a
+/// call of the reader, so a text without this limit could use up the stack.
+const MAX_JSON_DEPTH: usize = 64;
 
 impl<'v, 'd: 'v, D: Data<'d>> Evaluator<'v, '_, D> {
     /// Evaluates `toJson(value)` as indented JSON with memory accounting.
@@ -293,6 +295,7 @@ fn parse_json(src: &str) -> Result<Owned, EvalError> {
         src,
         bytes: src.as_bytes(),
         pos: 0,
+        depth: 0,
     };
     reader.skip_ws_and_comments()?;
     if reader.pos >= reader.bytes.len() {
@@ -301,13 +304,15 @@ fn parse_json(src: &str) -> Result<Owned, EvalError> {
         ));
     }
     let val = reader.parse_value()?;
-    Ok(to_owned_data(val, 1))
+    Ok(to_owned_data(val))
 }
 
 struct JsonReader<'a> {
     src: &'a str,
     bytes: &'a [u8],
     pos: usize,
+    /// The arrays and objects that are open.
+    depth: usize,
 }
 
 fn json_error(message: impl Into<String>) -> EvalError {
@@ -368,12 +373,27 @@ impl JsonReader<'_> {
         self.skip_ws_and_comments()?;
         match self.peek() {
             None => Err(json_error("Unexpected end of JSON input.")),
-            Some(b'{') => self.parse_object(),
-            Some(b'[') => self.parse_array(),
+            Some(b'{') => self.nested(Self::parse_object),
+            Some(b'[') => self.nested(Self::parse_array),
             Some(quote @ (b'"' | b'\'')) => self.parse_string(quote).map(JVal::Str),
             Some(b'0'..=b'9') => self.parse_number(),
             Some(first) => self.parse_literal(first),
         }
+    }
+
+    fn nested(
+        &mut self,
+        parse: fn(&mut Self) -> Result<JVal, EvalError>,
+    ) -> Result<JVal, EvalError> {
+        if self.depth == MAX_JSON_DEPTH {
+            return Err(json_error(format!(
+                "The reader's MaxDepth of {MAX_JSON_DEPTH} has been exceeded."
+            )));
+        }
+        self.depth += 1;
+        let value = parse(self)?;
+        self.depth -= 1;
+        Ok(value)
     }
 
     fn parse_literal(&mut self, first: u8) -> Result<JVal, EvalError> {
@@ -651,26 +671,18 @@ fn is_unquoted_key_terminator(ch: char) -> bool {
         )
 }
 
-fn to_owned_data(val: JVal, depth: usize) -> Owned {
-    if depth >= MAX_JSON_DEPTH {
-        return Owned::String(jval_summary(&val));
-    }
+fn to_owned_data(val: JVal) -> Owned {
     match val {
         JVal::Null => Owned::Null,
         JVal::Bool(b) => Owned::Boolean(b),
         JVal::Num(n) => Owned::Number(n),
         JVal::Str(s) => Owned::String(s),
         JVal::Undefined => Owned::String(String::new()),
-        JVal::Arr(items) => Owned::Array(Rc::new(
-            items
-                .into_iter()
-                .map(|item| to_owned_data(item, depth + 1))
-                .collect(),
-        )),
+        JVal::Arr(items) => Owned::Array(Rc::new(items.into_iter().map(to_owned_data).collect())),
         JVal::Obj(pairs) => {
             let mut entries = Vec::with_capacity(pairs.len());
             for (k, v) in pairs {
-                set_owned_pair(&mut entries, k, to_owned_data(v, depth + 1));
+                set_owned_pair(&mut entries, k, to_owned_data(v));
             }
             Owned::Object(Rc::new(entries))
         }
@@ -684,17 +696,5 @@ fn set_owned_pair(pairs: &mut Vec<(String, Owned)>, key: String, value: Owned) {
     {
         Some((_, slot)) => *slot = value,
         None => pairs.push((key, value)),
-    }
-}
-
-fn jval_summary(val: &JVal) -> String {
-    match val {
-        JVal::Null | JVal::Undefined => String::new(),
-        JVal::Bool(true) => "True".to_owned(),
-        JVal::Bool(false) => "False".to_owned(),
-        JVal::Num(n) => format_number(*n),
-        JVal::Str(s) => s.clone(),
-        JVal::Arr(_) => "[]".to_owned(),
-        JVal::Obj(_) => "{}".to_owned(),
     }
 }
