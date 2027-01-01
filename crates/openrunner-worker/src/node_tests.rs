@@ -700,3 +700,20 @@ fn the_probe_of_a_container_finds_the_same_libc() {
         assert_eq!(parse_libc_probe_output(&lines), libc, "{loaders:?} {named}");
     }
 }
+
+/// Another engine does not know the container.
+#[cfg(unix)]
+#[tokio::test]
+async fn the_probe_of_a_container_asks_the_engine_of_the_job() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    let dir = tempdir().unwrap();
+    let docker = dir.path().join("docker");
+    let script = "#!/bin/sh\n[ \"$DOCKER_HOST\" = tcp://engine:2375 ] || exit 1\necho musl\n";
+    fs::write(&docker, script).unwrap();
+    fs::set_permissions(&docker, fs::Permissions::from_mode(0o755)).unwrap();
+    let env = [("DOCKER_HOST".to_owned(), "tcp://engine:2375".to_owned())];
+    let (docker, waits) = (docker.to_string_lossy(), Waits::default());
+    let probed = detect_container_libc(&docker, "c1", &env, dir.path(), waits, None).await;
+    assert_eq!(probed, ContainerLibc::Musl);
+}

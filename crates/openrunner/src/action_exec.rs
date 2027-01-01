@@ -762,6 +762,7 @@ async fn ensure_container_libc(
     let detected = detect_container_libc(
         host.docker,
         host.container_id.unwrap_or_default(),
+        host.host_env,
         &host.directories.work,
         host.waits,
         Some(cancel),

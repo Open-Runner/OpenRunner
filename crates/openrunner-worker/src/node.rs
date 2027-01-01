@@ -669,10 +669,12 @@ pub(crate) fn libc_probe(lib_dir: &str, shell: &str) -> String {
     )
 }
 
-/// Probes whether the system in `container_id` uses musl or glibc.
+/// Probes whether the system in `container_id` uses musl or glibc. `env` leads
+/// docker to the engine that runs the container.
 pub async fn detect_container_libc(
     docker_path: &str,
     container_id: &str,
+    env: &[(String, String)],
     work_dir: &Path,
     waits: Waits,
     cancel: Option<&mut Cancel<'_>>,
@@ -685,7 +687,7 @@ pub async fn detect_container_libc(
             program: docker_path,
             arguments: &arguments,
             directory: work_dir,
-            env: &[],
+            env,
         },
         waits,
         cancel,
