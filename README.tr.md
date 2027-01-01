@@ -2,7 +2,7 @@
 
 [English](README.md) | [Dokümantasyon](https://openrunner.keremgok.tr/tr/) | [Sürümler](https://github.com/Open-Runner/OpenRunner/releases) | [Değişiklikler](CHANGELOG.md)
 
-OpenRunner, GitHub Actions için Rust ile yazılmış açık kaynak bir self-hosted runner'dır. Tek bir süreç, `github.com` üzerindeki birçok repository, organization ve enterprise'a hizmet verir. Üç kayıtla job beklerken [en fazla yaklaşık 8 MB bellek kullandı](#resmi-runner-ile-karşılaştırma).
+OpenRunner, GitHub Actions için Rust ile yazılmış açık kaynak bir self-hosted runner'dır. Gitea ve Forgejo job'larını da çalıştırır. Tek bir süreç birçok repository, organization ve enterprise'a hizmet verir. Üç kayıtla job beklerken [yaklaşık 10 MB bellek kullandı](#resmi-runner-ile-karşılaştırma).
 
 [![OpenRunner'ın tanıtım filmi: resmi runner ile bellek karşılaştırması, çalışan job'lar, canlı log, hata veren bir job, yeni kayıt, ayarlar ve MCP ile bağlanan bir yapay zekâ istemcisi](docs/assets/openrunner-demo.webp)](https://openrunner.keremgok.tr/assets/openrunner-demo.mp4)
 
@@ -11,11 +11,13 @@ Filmi yüksek kalitede ve sesli izlemek için görüntüye tıklayın.
 ## Özellikler
 
 - **Bütün kayıtlar için tek servis**: Yeni bir repository, organization veya enterprise eklemek için ikinci bir kurulum ya da yeniden başlatma gerekmez.
-- **Host ve container job'ları**: Düz job'lar doğrudan makinede çalışır ve Docker istemez. `container:`, `services:` veya Docker action kullanan job'lar Docker'da çalışır. İsterseniz sunucu veya kayıt için [tek bir mod seçebilirsiniz](docs/execution-modes.tr.md).
-- **GitHub App ile kayıt**: [Sunucuyu](docs/github-app.tr.md) hesabınıza ve organization'larınıza bağlarsınız, ardından repository'leri GitHub'da seçersiniz.
+- **GitHub'da seçilen repository'ler**: [Sunucuyu](docs/github-app.tr.md) hesabınıza ve organization'larınıza bağlarsınız. GitHub'da seçtiğiniz her repository'nin kaydı, token gerekmeden kendiliğinden açılır.
 - **Birden fazla sunucu, tek sayfa**: Linux, Windows ve macOS sunucularınızı [birinin web arayüzünden yönetirsiniz](docs/multiple-servers.tr.md).
 - **Gitea ve Forgejo Actions**: GitHub'daki job'ların yanında [bir Gitea veya Forgejo sunucusunun job'larını da çalıştırırsınız](docs/gitea.tr.md).
-- **Web arayüzü ve MCP sunucusu**: Tarayıcıdan veya bir yapay zekâ istemcisinden [job'ları izler, log'ları okur ve ayarları değiştirirsiniz](docs/web-interface.tr.md). İkisi de varsayılan olarak kapalıdır.
+- **Host ve container job'ları**: Düz job'lar doğrudan makinede çalışır ve Docker istemez. `container:`, `services:` veya Docker action kullanan job'lar Docker'da çalışır. İsterseniz sunucu veya kayıt için [tek bir mod seçebilir](docs/execution-modes.tr.md), yaygın derleme araçlarını içeren [hazır job image'larını](docs/job-images.tr.md) kullanabilirsiniz.
+- **Web arayüzü ve MCP sunucusu**: Tarayıcıdan veya bir yapay zekâ istemcisinden [çalışan job'ları izler, başarısız job'ın ilk hatasını görür ve ayarları değiştirirsiniz](docs/web-interface.tr.md). İkisi de varsayılan olarak kapalıdır.
+- **Fork koruması**: Fork'lardan gelen pull request'lerin job'ları, siz bir kayıt veya bütün sunucu için izin verene kadar [reddedilir](docs/security-and-hooks.tr.md).
+- **Cache'ler ve sınırlar**: Bağımlılık cache'lerini sunucuda tutabilir ve aynı anda çalışan job sayısını sınırlayabilirsiniz. İkisi de [Yapılandırma](docs/configuration.tr.md) kılavuzunda anlatılır.
 - **İmzalı güncellemeler**: `openrunner update` her sürümün imzasını denetler. Servis, çalışan job'lar bittikten sonra yeniden başlar.
 
 ## Desteklenen Platformlar
@@ -60,16 +62,25 @@ powershell -ExecutionPolicy Bypass -File .\install.ps1 -Binary .\openrunner-wind
 
 ### 2. Kayıt
 
+İki yoldan birini seçin. Linux'ta her komutun başına `sudo -u openrunner` yazın. Windows'ta önce yönetici olarak yeni bir PowerShell penceresi açın.
+
+**Tek repository, token ile**
+
 GitHub'da **Settings > Actions > Runners > New self-hosted runner** sayfasından bir kayıt token'ı kopyalayın. Ardından şu komutu çalıştırın:
 
 ```sh
 openrunner configure --unattended --url https://github.com/<hesap>/<repo> --token <token> --registration <ad>
 ```
 
-- Linux'ta komutun başına `sudo -u openrunner` yazın.
-- Windows'ta önce yönetici olarak yeni bir PowerShell penceresi açın.
+Çalışan servis kaydı birkaç saniye içinde alır.
 
-Çalışan servis kaydı birkaç saniye içinde alır. Her yeni repository için komutu başka bir adla yineleyin.
+**Birçok repository, GitHub'da seçerek**
+
+```sh
+openrunner app connect
+```
+
+Komutun yazdırdığı adresi açın, GitHub App'i onaylayın ve repository'leri seçin. Sunucu, şimdi ve sonradan seçtiğiniz her repository için bir kayıt açar. Organization için komuta `--organization <ad>` ekleyin. Sunucuda tarayıcı yoksa komutun yazdırdığı SSH tünelini kullanın. Ayrıntılar [GitHub App ile Kayıt](docs/github-app.tr.md) kılavuzundadır.
 
 ### 3. Workflow'da Kullanım
 
@@ -78,6 +89,8 @@ jobs:
   build:
     runs-on: [self-hosted, openrunner]
 ```
+
+Farklı sistemlerde sunucularınız varsa sistemi de yazın, örneğin `[self-hosted, Windows, X64]` veya `[self-hosted, macOS, ARM64]`.
 
 ## Kodlama Agent'ları için Plugin
 
@@ -99,7 +112,7 @@ Boştaki bellek kullanımı AlmaLinux `arm64` üzerinde, aynı üç repository i
 | Runner       | Servis | Süreç | Thread | Bellek (`Pss`) |
 |--------------|--------|-------|--------|----------------|
 | Resmi runner | 3      | 6     | 65     | 272.278 kB     |
-| OpenRunner   | 1      | 1     | 1      | 8.156 kB       |
+| OpenRunner   | 1      | 1     | 1      | 10.084 kB      |
 
 Test repository'sindeki 13 workflow iki runner'da da aynı sonuçları, çıktıları, maskelenmiş secret'ları ve annotation'ları verdi. Yöntem ve bütün sonuçlar [Performans Karşılaştırmaları](docs/benchmarks.tr.md) sayfasındadır.
 
@@ -120,6 +133,7 @@ Test repository'sindeki 13 workflow iki runner'da da aynı sonuçları, çıktı
 | [Güvenlik ve Hook'lar](docs/security-and-hooks.tr.md)                   | Fork pull request'leri, izinler, secret maskeleme ve hook'lar   |
 | [Gözlemlenebilirlik ve Bakım](docs/observability-and-maintenance.tr.md) | Prometheus metrikleri, cache'ler, temizlik ve tanılama log'ları |
 | [Güncelleme ve Sorun Giderme](docs/updating-and-troubleshooting.tr.md)  | Güncelleme, yeniden başlatma ve sık görülen sorunların çözümü   |
+| [Performans Karşılaştırmaları](docs/benchmarks.tr.md)                   | Resmi runner'ın yanında bellek ve workflow sonuçları            |
 | [Runner Protokolü](docs/protocol.tr.md)                                 | GitHub ile runner arasındaki protokol                           |
 
 ## Geliştirme
@@ -133,6 +147,6 @@ make check CARGO=cargo   # lint'leri ve bütün testleri çalıştırır
 
 ## Lisans
 
-OpenRunner, tercihinize göre [Apache License 2.0](LICENSE-APACHE) veya [MIT](LICENSE-MIT) lisansıyla kullanılabilir.
+OpenRunner, tercihinize göre [Apache License 2.0](LICENSE-APACHE) veya [MIT](LICENSE-MIT) lisansıyla kullanılabilir. Her sürüm, içindeki üçüncü taraf kodun lisans metinlerini `THIRD_PARTY_LICENSES.txt` dosyasında verir.
 
 Aksini açıkça belirtmediğiniz sürece, bu projeye eklenmek üzere gönderdiğiniz her katkı, Apache-2.0 lisansındaki tanıma göre, ek bir koşul olmadan yukarıdaki iki lisansla lisanslanır.

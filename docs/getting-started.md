@@ -146,4 +146,4 @@ jobs:
 
 - Review [Configuration](configuration.md) to tune `execution_mode`, `cache_max_size`, or `metrics_listen`.
 - Review [Execution Modes](execution-modes.md) to see how `auto`, `host`, and `container` select host vs Docker execution.
-- Review [Security and Hooks](security-and-hooks.md) to block fork pull requests on sensitive registrations or attach lifecycle hooks.
+- Review [Security and Hooks](security-and-hooks.md) for the protection from fork pull requests and for job hooks.

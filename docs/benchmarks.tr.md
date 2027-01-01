@@ -4,7 +4,7 @@ Boştaki bellek kullanımı ve workflow uyumluluğu AlmaLinux arm64 üzerinde re
 
 ## Boşta Bellek Kullanımı
 
-İki runner da aynı makinede aynı üç repository'ye hizmet verdi ve sırayla ölçüldü. Resmi runner (commit `2c08e0f25a4a47d58d3b7a04f70bb13cd84861e6`) her repository için ayrı bir kurulum ve ayrı bir servis ister. Her servis iki süreç çalıştırır: bir Node.js servis süreci ve `Runner.Listener`. OpenRunner üç kayda tek süreçten hizmet verir. Ölçüm sırasında metrics, web arayüzü ve MCP kapalıydı.
+İki runner da aynı makinede aynı üç repository'ye hizmet verdi ve sırayla ölçüldü. Resmi runner (commit `2c08e0f25a4a47d58d3b7a04f70bb13cd84861e6`) her repository için ayrı bir kurulum ve ayrı bir servis ister. Her servis iki süreç çalıştırır: bir Node.js servis süreci ve `Runner.Listener`. OpenRunner (commit `fed2058a6bb96b35d5c765de2abb9c3efef66212`) üç kayda tek süreçten hizmet verir. Ölçüm sırasında metrics, web arayüzü ve MCP kapalıydı.
 
 Değerler, her runner'ın bütün süreçlerinin toplamıdır. Bütün kayıtlar bağlandıktan ve boşta en az 60 saniye bekledikten sonra `/proc/<pid>/smaps_rollup` ve `/proc/<pid>/status` üzerinden okundu:
 
@@ -14,15 +14,15 @@ Değerler, her runner'ın bütün süreçlerinin toplamıdır. Bütün kayıtlar
 | Resmi `actions/runner` | Boşaltıldı             | 6     | 64     | 282311     | 103168          | 126806          | 52334            | 314728       |
 | Resmi `actions/runner` | Korundu                | 6     | 68     | 406180     | 102580          | 251845          | 51754            | 462164       |
 | Resmi `actions/runner` | Korundu                | 6     | 68     | 403052     | 103200          | 248083          | 51758            | 449680       |
-| OpenRunner             | Boşaltıldı             | 1     | 1      | 5312       | 1060            | 4252            | 0                | 5324         |
-| OpenRunner             | Boşaltıldı             | 1     | 1      | 5260       | 1040            | 4220            | 0                | 5272         |
-| OpenRunner             | Korundu                | 1     | 1      | 8156       | 1064            | 7092            | 0                | 8168         |
-| OpenRunner             | Korundu                | 1     | 1      | 5064       | 1068            | 3996            | 0                | 5076         |
-| OpenRunner             | Korundu                | 1     | 1      | 6204       | 1044            | 5160            | 0                | 6216         |
+| OpenRunner             | Boşaltıldı             | 1     | 1      | 10076      | 1204            | 8872            | 0                | 10088        |
+| OpenRunner             | Boşaltıldı             | 1     | 1      | 10036      | 1164            | 8872            | 0                | 10048        |
+| OpenRunner             | Korundu                | 1     | 1      | 10076      | 1156            | 8920            | 0                | 10088        |
+| OpenRunner             | Korundu                | 1     | 1      | 10080      | 1160            | 8920            | 0                | 10092        |
+| OpenRunner             | Korundu                | 1     | 1      | 10084      | 1164            | 8920            | 0                | 10096        |
 
-Resmi runner'ın en düşük `Pss` değeri, OpenRunner'ın en yüksek `Pss` değerinin 33 katıdır. Node.js servis süreçleri sayılmadığında üç `Runner.Listener` süreci tek başına 202547 ile 273037 kB arasında `Pss` kullandı.
+Resmi runner'ın en düşük `Pss` değeri, OpenRunner'ın en yüksek `Pss` değerinin 27 katıdır. Node.js servis süreçleri sayılmadığında üç `Runner.Listener` süreci tek başına 202547 ile 273037 kB arasında `Pss` kullandı.
 
-`Pss_Anon`, özel anonim bellek kullanımını gösterir. `Pss_File`, Linux page cache durumuna göre değişir.
+`Pss_Anon`, özel anonim bellek kullanımını gösterir. `Pss_File`, program dosyasının bellekte duran sayfalarını gösterir ve Linux page cache durumuna göre değişir: başka sürümden ikinci bir OpenRunner süreciyle birlikte yapılan bir ölçümde `Pss` 12116 kB, `Pss_Anon` 1168 kB oldu.
 
 ## Test Repository Workflow'ları
 

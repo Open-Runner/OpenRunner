@@ -2,7 +2,7 @@
 
 [Türkçe](README.tr.md) | [Documentation](https://openrunner.keremgok.tr/) | [Releases](https://github.com/Open-Runner/OpenRunner/releases) | [Changelog](CHANGELOG.md)
 
-OpenRunner is an open-source self-hosted runner for GitHub Actions, written in Rust. One process serves many repositories, organizations, and enterprises on `github.com`. With three registrations, it [used about 8 MB of memory at most](#comparison-with-the-official-runner) while it waited for jobs.
+OpenRunner is an open-source self-hosted runner for GitHub Actions, written in Rust. It also runs the jobs of Gitea and Forgejo. One process serves many repositories, organizations, and enterprises. With three registrations, it [used about 10 MB of memory](#comparison-with-the-official-runner) while it waited for jobs.
 
 [![Film of OpenRunner: idle memory next to the official runner, running jobs, a live log, a failed job, a new registration, the settings, and an AI client over MCP](docs/assets/openrunner-demo.webp)](https://openrunner.keremgok.tr/assets/openrunner-demo.mp4)
 
@@ -11,11 +11,13 @@ Select the picture to watch the film in full quality and with sound.
 ## Features
 
 - **One service for all registrations**: Add a repository, organization, or enterprise without another installation and without a restart.
-- **Host and container jobs**: Plain jobs run directly on the machine and need no Docker. Jobs with `container:`, `services:`, or Docker actions run in Docker. You can also [fix one mode](docs/execution-modes.md) for the server or for a registration.
-- **Registration through a GitHub App**: [Connect the server](docs/github-app.md) with your account and your organizations, then choose the repositories on GitHub.
-- **Several servers, one page**: [Manage your Linux, Windows and macOS servers](docs/multiple-servers.md) from the web interface of one of them.
+- **Repositories chosen on GitHub**: [Connect the server](docs/github-app.md) with your account and your organizations. Each repository that you choose on GitHub then gets its registration by itself, without a token.
+- **Several servers, one page**: [Manage your Linux, Windows, and macOS servers](docs/multiple-servers.md) from the web interface of one of them.
 - **Gitea and Forgejo Actions**: [Serve the jobs of a Gitea or Forgejo server](docs/gitea.md) next to the ones of GitHub.
-- **Web interface and MCP server**: [Follow jobs, read logs, and change settings](docs/web-interface.md) from a browser or an AI client. Both are off by default.
+- **Host and container jobs**: Plain jobs run directly on the machine and need no Docker. Jobs with `container:`, `services:`, or Docker actions run in Docker. You can also [fix one mode](docs/execution-modes.md) for the server or for a registration, and use [ready job images](docs/job-images.md) with the common build tools.
+- **Web interface and MCP server**: [Follow running jobs, see the first error of a failed one, and change settings](docs/web-interface.md) from a browser or an AI client. Both are off by default.
+- **Protection from forks**: The jobs of pull requests from forks [are refused](docs/security-and-hooks.md#fork-pull-request-protection) until you allow them for a registration or for the server.
+- **Caches and limits**: [Keep the dependency caches on the server](docs/configuration.md#keeping-the-dependency-caches-on-the-server), and [limit how many jobs run at the same time](docs/configuration.md#limiting-the-jobs-of-the-server).
 - **Signed updates**: `openrunner update` checks the signature of each release, and running jobs end before the service restarts.
 
 ## Supported Platforms
@@ -60,16 +62,25 @@ The [Installation](docs/installation.md) guide covers `arm64`, other Linux distr
 
 ### 2. Register
 
+Choose one of the two ways. On Linux, put `sudo -u openrunner` in front of each command. On Windows, open a new PowerShell window as an administrator first.
+
+**One repository, with a token**
+
 Copy a registration token from **Settings > Actions > Runners > New self-hosted runner** on GitHub. Then run:
 
 ```sh
 openrunner configure --unattended --url https://github.com/<owner>/<repo> --token <token> --registration <name>
 ```
 
-- On Linux, put `sudo -u openrunner` in front of the command.
-- On Windows, open a new PowerShell window as an administrator first.
+The running service takes the registration within a few seconds.
 
-The running service takes the registration within a few seconds. Repeat the command with another name for each further repository.
+**Many repositories, chosen on GitHub**
+
+```sh
+openrunner app connect
+```
+
+Open the address that the command prints, confirm the GitHub App, and choose the repositories. The server adds a registration for each of them, and for each one that you choose later. For an organization, add `--organization <name>`. When the server has no browser, use the SSH tunnel that the command prints. [Registrations Through a GitHub App](docs/github-app.md) has the details.
 
 ### 3. Use It in a Workflow
 
@@ -78,6 +89,8 @@ jobs:
   build:
     runs-on: [self-hosted, openrunner]
 ```
+
+With servers of different systems, name the system too, for example `[self-hosted, Windows, X64]` or `[self-hosted, macOS, ARM64]`.
 
 ## Plugin for Coding Agents
 
@@ -99,7 +112,7 @@ Idle memory with the same three repositories on AlmaLinux `arm64`. The table com
 | Runner          | Services | Processes | Threads | Memory (`Pss`) |
 |-----------------|----------|-----------|---------|----------------|
 | Official runner | 3        | 6         | 65      | 272,278 kB     |
-| OpenRunner      | 1        | 1         | 1       | 8,156 kB       |
+| OpenRunner      | 1        | 1         | 1       | 10,084 kB      |
 
 The 13 workflows of the test repository gave the same conclusions, outputs, masked secrets, and annotations on both runners. The [Benchmarks](docs/benchmarks.md) page has the method and every result.
 
@@ -120,6 +133,7 @@ The 13 workflows of the test repository gave the same conclusions, outputs, mask
 | [Security and Hooks](docs/security-and-hooks.md)                       | Fork pull requests, permissions, secret masking, and hooks      |
 | [Observability and Maintenance](docs/observability-and-maintenance.md) | Prometheus metrics, caches, clean-up, and diagnostic logs       |
 | [Updating and Troubleshooting](docs/updating-and-troubleshooting.md)   | Updates, restarts, and solutions to common problems             |
+| [Benchmarks](docs/benchmarks.md)                                       | Memory and workflow results next to the official runner         |
 | [Runner Protocol](docs/protocol.md)                                    | The protocol between GitHub and a runner                        |
 
 ## Development
@@ -133,6 +147,6 @@ make check CARGO=cargo   # run the lints and all tests
 
 ## License
 
-OpenRunner is licensed under the [Apache License 2.0](LICENSE-APACHE) or the [MIT license](LICENSE-MIT), at your option.
+OpenRunner is licensed under the [Apache License 2.0](LICENSE-APACHE) or the [MIT license](LICENSE-MIT), at your option. Each release has the license texts of its third-party code in `THIRD_PARTY_LICENSES.txt`.
 
 Unless you explicitly state otherwise, any contribution intentionally submitted for inclusion in the work by you, as defined in the Apache-2.0 license, shall be dual licensed as above, without any additional terms or conditions.

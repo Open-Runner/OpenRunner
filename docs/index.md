@@ -1,13 +1,13 @@
 # OpenRunner
 
-OpenRunner is an open-source self-hosted runner for GitHub Actions (`github.com`), written in Rust.
+OpenRunner is an open-source self-hosted runner for GitHub Actions (`github.com`), written in Rust. It also runs the jobs of [Gitea and Forgejo](gitea.md).
 
 One `openrunner` process serves multiple repository, organization, and enterprise registrations concurrently while using minimal memory while idle.
 
 ## Key Capabilities
 
 - **Single-process multi-registration**: Configure multiple repositories, organizations, or enterprises under one `data_dir` and run them from one service.
-- **Low idle footprint**: Connects with a single-threaded Tokio runtime, minimal dependencies, and static musl binaries on Linux. In idle memory measurements with 3 registrations on AlmaLinux arm64, OpenRunner used at most 8156 kB `Pss`, and the official runner used at least 272278 kB. The [Benchmarks](benchmarks.md) page has every value.
+- **Low idle footprint**: Connects with a single-threaded Tokio runtime, minimal dependencies, and static musl binaries on Linux. In idle memory measurements with 3 registrations on AlmaLinux arm64, OpenRunner used about 10 MB (`Pss`), and the official runner used at least 272 MB. The [Benchmarks](benchmarks.md) page has every value.
 - **Hybrid execution (`auto`, `host`, `container`)**: By default (`execution_mode = "auto"`), plain jobs execute directly on the host without requiring Docker, while jobs using `container:`, `services:`, Docker registry actions, or Dockerfile actions run in Docker containers when Docker is available.
 - **Cross-platform support**: Published static Linux binaries (`linux-x64` and `linux-arm64`), an Apple Silicon macOS binary (`darwin-arm64`), and Windows binaries (`windows-x64` and `windows-arm64`), each signed with `minisign` and verified during `openrunner update`.
 - **Drop-in `systemd`, `LaunchAgent`, and Windows service deployment**: Install scripts (`deploy/install.sh`, `deploy/install-macos.sh`, and `deploy/install.ps1`) preview changes in dry-run mode first, let only the service account and the administrators read the settings, apply SELinux `bin_t` labels where enforcing, and switch versions atomically.

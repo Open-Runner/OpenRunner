@@ -1,17 +1,17 @@
 # OpenRunner
 
-OpenRunner, GitHub Actions (`github.com`) için Rust ile yazılmış açık kaynak bir self-hosted runner'dır.
+OpenRunner, GitHub Actions (`github.com`) için Rust ile yazılmış açık kaynak bir self-hosted runner'dır. [Gitea ve Forgejo](gitea.tr.md) job'larını da çalıştırır.
 
 Tek bir `openrunner` süreci birden fazla repository, organization ve enterprise kaydına eşzamanlı hizmet verir ve boşta beklerken çok az bellek kullanır.
 
 ## Temel Özellikler
 
 - **Tek süreçte çoklu kayıt**: Aynı `data_dir` altında birden fazla repository, organization veya enterprise kaydı yapılandırıp hepsini tek bir service üzerinden çalıştırabilirsiniz.
-- **Düşük boşta bellek tüketimi**: Tek thread'li Tokio runtime, az bağımlılık ve Linux'ta statik musl binary'leri kullanır. AlmaLinux arm64 üzerinde 3 kayıtla yapılan boşta bellek ölçümlerinde OpenRunner en çok 8156 kB `Pss`, resmi runner ise en az 272278 kB `Pss` kullandı. Bütün değerler [Performans Karşılaştırmaları](benchmarks.tr.md) sayfasındadır.
+- **Düşük boşta bellek tüketimi**: Tek thread'li Tokio runtime, az bağımlılık ve Linux'ta statik musl binary'leri kullanır. AlmaLinux arm64 üzerinde 3 kayıtla yapılan boşta bellek ölçümlerinde OpenRunner yaklaşık 10 MB (`Pss`), resmi runner ise en az 272 MB kullandı. Bütün değerler [Performans Karşılaştırmaları](benchmarks.tr.md) sayfasındadır.
 - **Hibrit çalışma (`auto`, `host`, `container`)**: Varsayılan `execution_mode = "auto"` modunda düz job'lar Docker gerekmeden doğrudan host üzerinde çalışır; `container:`, `services:`, Docker registry action veya Dockerfile action tanımlayan job'lar ise Docker mevcutsa container içinde çalışır.
 - **Çoklu platform desteği**: Statik Linux binary'leri (`linux-x64` ve `linux-arm64`), Apple Silicon macOS binary'si (`darwin-arm64`) ve Windows binary'leri (`windows-x64` ve `windows-arm64`) `minisign` imzalı olarak yayınlanır ve `openrunner update` sırasında doğrulanır.
 - **`systemd`, `LaunchAgent` ve Windows servisi kurulumları**: Kurulum script'leri (`deploy/install.sh`, `deploy/install-macos.sh` ve `deploy/install.ps1`) varsayılan olarak dry-run çalışır, ayarları yalnızca servis hesabının ve yöneticilerin okumasına izin verir, enforcing SELinux sistemlerde `bin_t` etiketini uygular ve sürümü atomik olarak değiştirir.
-- **Yerleşik gözlemlenebilirlik ve kontroller**: İsteğe bağlı Prometheus `/metrics` endpoint'i, kayıt bazında fork pull request reddi, ortak action ve tool cache boyut sınırı, açılışta crash temizliği ve job öncesi/sonrası hook script desteği sunar.
+- **Yerleşik gözlemlenebilirlik ve kontroller**: İsteğe bağlı Prometheus `/metrics` endpoint'i, varsayılan olarak reddedilen fork pull request job'ları, ortak action ve tool cache boyut sınırı, açılışta crash temizliği ve job öncesi/sonrası hook script desteği sunar.
 - **İsteğe bağlı web arayüzü ve MCP server**: İşleri canlı izleyebilir, log'ları okuyabilir, ayarları değiştirebilir, kayıt ekleyebilir ve güncelleme yükleyebilirsiniz. Bunları tarayıcıdan veya bir yapay zekâ istemcisinden yaparsınız. İkisi de varsayılan olarak kapalıdır ve yalnızca makinenin kendisini dinler.
 
 ## Desteklenen Platformlar

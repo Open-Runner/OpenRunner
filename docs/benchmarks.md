@@ -4,7 +4,7 @@ Idle memory usage and workflow compatibility were measured side by side on AlmaL
 
 ## Idle Memory
 
-Both runners served the same three repositories on the same machine, one runner at a time. The official runner (commit `2c08e0f25a4a47d58d3b7a04f70bb13cd84861e6`) needs one installation and one service for each repository, and each service runs two processes: a Node.js service process and `Runner.Listener`. OpenRunner serves the three registrations from one process, with metrics, the web interface and MCP off.
+Both runners served the same three repositories on the same machine, one runner at a time. The official runner (commit `2c08e0f25a4a47d58d3b7a04f70bb13cd84861e6`) needs one installation and one service for each repository, and each service runs two processes: a Node.js service process and `Runner.Listener`. OpenRunner (commit `fed2058a6bb96b35d5c765de2abb9c3efef66212`) serves the three registrations from one process, with metrics, the web interface and MCP off.
 
 The values are the sums over all processes of a runner, read from `/proc/<pid>/smaps_rollup` and `/proc/<pid>/status` at least 60 seconds after every registration was connected and idle:
 
@@ -14,15 +14,15 @@ The values are the sums over all processes of a runner, read from `/proc/<pid>/s
 | Official `actions/runner` | Emptied                 | 6         | 64      | 282311     | 103168          | 126806          | 52334            | 314728       |
 | Official `actions/runner` | Kept                    | 6         | 68      | 406180     | 102580          | 251845          | 51754            | 462164       |
 | Official `actions/runner` | Kept                    | 6         | 68      | 403052     | 103200          | 248083          | 51758            | 449680       |
-| OpenRunner                | Emptied                 | 1         | 1       | 5312       | 1060            | 4252            | 0                | 5324         |
-| OpenRunner                | Emptied                 | 1         | 1       | 5260       | 1040            | 4220            | 0                | 5272         |
-| OpenRunner                | Kept                    | 1         | 1       | 8156       | 1064            | 7092            | 0                | 8168         |
-| OpenRunner                | Kept                    | 1         | 1       | 5064       | 1068            | 3996            | 0                | 5076         |
-| OpenRunner                | Kept                    | 1         | 1       | 6204       | 1044            | 5160            | 0                | 6216         |
+| OpenRunner                | Emptied                 | 1         | 1       | 10076      | 1204            | 8872            | 0                | 10088        |
+| OpenRunner                | Emptied                 | 1         | 1       | 10036      | 1164            | 8872            | 0                | 10048        |
+| OpenRunner                | Kept                    | 1         | 1       | 10076      | 1156            | 8920            | 0                | 10088        |
+| OpenRunner                | Kept                    | 1         | 1       | 10080      | 1160            | 8920            | 0                | 10092        |
+| OpenRunner                | Kept                    | 1         | 1       | 10084      | 1164            | 8920            | 0                | 10096        |
 
-The lowest `Pss` of the official runner is 33 times the highest `Pss` of OpenRunner. The three `Runner.Listener` processes alone, without the Node.js service processes, used between 202547 and 273037 kB `Pss`.
+The lowest `Pss` of the official runner is 27 times the highest `Pss` of OpenRunner. The three `Runner.Listener` processes alone, without the Node.js service processes, used between 202547 and 273037 kB `Pss`.
 
-`Pss_Anon` shows private anonymous heap memory. `Pss_File` varies with the Linux page cache.
+`Pss_Anon` shows private anonymous heap memory. `Pss_File` shows the pages of the program file that are in memory. It varies with the Linux page cache: in a run beside a second OpenRunner process of another version, `Pss` was 12116 kB and `Pss_Anon` 1168 kB.
 
 ## Test Repository Workflows
 
