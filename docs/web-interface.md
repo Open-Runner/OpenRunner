@@ -104,6 +104,8 @@ The login page then shows **Sign in with SSO** above the password. You do not re
 
 A new password, a new MCP token, a change of the SSO settings, and the code for [another server](multiple-servers.md) need a confirmation. Who signed in with the password types it again. Who signed in with SSO signs in there again, and has 5 minutes for one change then.
 
+At Microsoft Entra ID, first add the optional claim `auth_time` to the ID token of the app registration (**Token configuration**, **Add optional claim**). Without it, Entra ID does not tell when the person signed in, and the service refuses the confirmation. The login itself works without it.
+
 !!! note "Google and GitLab"
     These two do not tell when the person typed the password last. When you are still signed in there, the confirmation can pass without a password.
 

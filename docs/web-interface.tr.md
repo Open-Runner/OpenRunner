@@ -104,6 +104,8 @@ Giriş sayfasında şifrenin üstünde **SSO ile giriş yap** düğmesi görün�
 
 Yeni şifre, yeni MCP token'ı, SSO ayarlarındaki değişiklik ve [başka bir sunucu](multiple-servers.tr.md) için oluşturulan kod onay ister. Şifreyle giriş yapan kişi şifreyi yeniden yazar. SSO ile giriş yapan kişi SSO'ya yeniden giriş yapar ve ardından tek bir değişiklik için 5 dakikası olur.
 
+Microsoft Entra ID'de önce app registration'ın ID token'ına isteğe bağlı `auth_time` claim'ini ekleyin (**Token configuration**, **Add optional claim**). Claim eklenmezse Entra ID kişinin ne zaman giriş yaptığını bildirmez ve servis onayı reddeder. Girişin kendisi bu claim olmadan da çalışır.
+
 !!! note "Google ve GitLab"
     Bu ikisi, kişinin şifresini en son ne zaman yazdığını bildirmez. Orada oturumunuz açıksa onay, şifre sorulmadan verilebilir.
 

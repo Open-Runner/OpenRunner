@@ -41,6 +41,7 @@ fn provider(issuer: &str) -> Provider {
         token: Url::parse("https://sso.example.com/token").unwrap(),
         userinfo: None,
         proof: Proof::Basic,
+        tells_login_time: false,
     }
 }
 
@@ -538,4 +539,31 @@ async fn an_address_that_the_id_token_leaves_out_comes_from_the_userinfo() {
     }
     let refused = with_userinfo(&missing, ResponseTemplate::new(401)).await;
     assert!(matches!(refused, Err(OidcError::Http(_))), "{refused:?}");
+}
+
+/// Whoever sits at the browser can take `prompt` and `max_age` out of the
+/// address. A provider that can tell the time of the login shows it, and an
+/// ID token without that time is no proof (`OpenID` Connect Core 1.0, 2).
+#[tokio::test(flavor = "current_thread")]
+async fn a_confirmation_needs_the_time_of_the_login_when_the_provider_can_tell_it() {
+    let tls = TlsMock::start().await;
+    for (claims, can_tell) in [
+        (json!(["sub", "auth_time"]), true),
+        (json!(["sub", "email"]), false),
+        (Value::Null, false),
+    ] {
+        let told = told(&tls, &json!({ "claims_supported": claims }));
+        let answer = ResponseTemplate::new(200).set_body_json(told);
+        let mut provider = discovered(&tls, answer).await.unwrap();
+        provider.issuer = ISSUER.to_owned();
+        let fresh = read(&provider, &json!({}), Some(NOW - 20));
+        if can_tell {
+            assert!(matches!(fresh, Err(OidcError::NoLoginTime)), "{fresh:?}");
+        } else {
+            assert!(fresh.is_ok(), "{fresh:?}");
+        }
+        assert!(read(&provider, &json!({}), None).is_ok());
+        let timed = json!({ "auth_time": NOW - 10 });
+        assert!(read(&provider, &timed, Some(NOW - 20)).is_ok());
+    }
 }

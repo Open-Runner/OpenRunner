@@ -64,6 +64,8 @@ pub enum OidcError {
     Token(&'static str),
     #[error("the provider did not ask for the login again")]
     Stale,
+    #[error("the ID token does not tell when the person signed in (auth_time)")]
+    NoLoginTime,
     #[error("the provider names no e-mail address")]
     NoEmail,
     #[error("the e-mail address is not verified by the provider")]
@@ -87,6 +89,9 @@ pub struct Provider {
     /// Where the provider tells more about a person.
     userinfo: Option<Url>,
     proof: Proof,
+    /// Whether its ID tokens can tell when the person signed in. Google and
+    /// GitLab never do; at Microsoft the admin turns it on.
+    tells_login_time: bool,
 }
 
 /// The client that the admin registered at the provider. One without a secret
@@ -116,6 +121,7 @@ struct Configuration {
     token_endpoint: String,
     userinfo_endpoint: Option<String>,
     token_endpoint_auth_methods_supported: Option<Vec<String>>,
+    claims_supported: Option<Vec<String>>,
 }
 
 #[derive(Deserialize)]
@@ -199,6 +205,9 @@ pub async fn discover(client: &Client, issuer: &str) -> Result<Provider, OidcErr
             .map(endpoint)
             .transpose()?,
         proof: proof(told.token_endpoint_auth_methods_supported.as_deref())?,
+        tells_login_time: told
+            .claims_supported
+            .is_some_and(|claims| claims.iter().any(|claim| claim == "auth_time")),
         issuer: told.issuer,
     })
 }
@@ -380,11 +389,13 @@ impl Provider {
         if claims.exp <= now - skew() || claims.iat > now + skew() {
             return Err(OidcError::Token("its time is over or has not come"));
         }
-        let signed_in = attempt.fresh_since.zip(claims.auth_time);
-        if signed_in.is_some_and(|(since, at)| at < seconds(since) - skew()) {
-            return Err(OidcError::Stale);
+        match (attempt.fresh_since, claims.auth_time) {
+            (Some(since), Some(at)) if at < seconds(since) - skew() => Err(OidcError::Stale),
+            // The browser can leave the demand for a new login out of the
+            // address, and only this claim would show it.
+            (Some(_), None) if self.tells_login_time => Err(OidcError::NoLoginTime),
+            _ => Ok(()),
         }
-        Ok(())
     }
 
     /// Whether the provider stands for the address. Only an organization at
