@@ -59,6 +59,7 @@
 - An action whose `image` holds letters outside ASCII no longer ends the runner.
 - The image of a Docker action is pulled up to three times, and the image of a downloaded action is built up to three times, as with the official runner.
 - A step fails when its `GITHUB_PATH` file cannot be read. Before, the directories were lost without a word.
+- The post step of a step whose name begins with `Pre ` keeps the whole name.
 
 ## [2.0.0] - 2027-01-01
 

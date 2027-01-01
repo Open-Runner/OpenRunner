@@ -579,3 +579,30 @@ async fn node_runner_sets_fallback_ld_library_path_when_extra_lib_exists() {
         ]
     );
 }
+
+/// Only the word that this program puts in front of a pre stage goes, and an
+/// action in the workspace has no such stage.
+#[tokio::test(flavor = "current_thread")]
+async fn a_post_step_keeps_the_whole_name_of_its_step() {
+    let tls = TlsMock::start().await;
+    let mut body = job_body(&tls);
+    let (first, second) = (
+        "00000000-0000-0000-0000-000000000021",
+        "00000000-0000-0000-0000-000000000022",
+    );
+    let name = "Pre build cache";
+    body["steps"] = json!([
+        docker_registry_step(first, "Reg Step", "alpine:3.20"),
+        local_repo_step(second, name, "./local-docker")
+    ]);
+    serving(&tls, &body).await;
+    blobs(&tls, 201).await;
+    let root = TempDir::new().unwrap();
+    let action = prepare_local_dockerfile_action(root.path(), "Dockerfile", false);
+    let (settings, fake_dir) = on_workflow_fake(&root, &[]);
+    made_by(&fake_dir, "docker_action.sh", action.parent().unwrap());
+    run_job(&tls, hosting(settings)).await;
+    let finished = records(&tls).await;
+    let names: Vec<_> = finished.iter().map(|(name, _)| name.as_str()).collect();
+    assert!(names.contains(&"Post Pre build cache"), "{names:?}");
+}

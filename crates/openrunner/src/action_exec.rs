@@ -291,7 +291,7 @@ async fn before_stage(
                 "Register post job cleanup for action: {}",
                 reference_text(&step.reference)
             ));
-            build_post_plan(step, condition, ids.base_display_name)
+            build_post_plan(step, stage, condition, ids.base_display_name)
                 .map(Some)
                 .map_err(|err| err.to_string())
         }
@@ -1139,17 +1139,20 @@ pub(crate) fn without_outputs(step: &Step) -> Step {
 
 fn build_post_plan(
     step: &Step,
+    stage: Stage,
     condition: String,
     base_display_name: &str,
 ) -> Result<PostStepPlan, RandomError> {
-    let trimmed = base_display_name
-        .strip_prefix("Pre ")
+    // The name of a pre stage has this word before the one of the step.
+    let added = if stage == Stage::Pre { "Pre " } else { "" };
+    let name = base_display_name
+        .strip_prefix(added)
         .unwrap_or(base_display_name);
     Ok(PostStepPlan {
         record_id: new_guid()?,
         parent_step_id: step.id.clone(),
         step: without_outputs(step),
-        display_name: format!("Post {trimmed}"),
+        display_name: format!("Post {name}"),
         condition,
     })
 }
