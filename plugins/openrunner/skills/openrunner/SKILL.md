@@ -17,7 +17,7 @@ description: >
 license: MIT
 metadata:
   author: KilimcininKorOglu
-  version: "1.5.1"
+  version: "1.5.2"
   category: devops
 argument-hint: ""
 ---
@@ -37,7 +37,7 @@ Three reference files hold the details:
 - Write to the user in the user's language. The skill text is English; the report is not.
 - AskUserQuestion and Read are the names of tools in Claude Code. In another agent, use its own tool for the same purpose. Without a tool for questions, write the question with its options as your message, end the turn and wait for the answer.
 - Reading the server needs no approval. Every server change (config edit, new registration, update, restart) needs the user's approval in this run, asked with AskUserQuestion that lists each change. The user wants to see what changes on a shared machine before it changes.
-- Never print a registration token, an access token, `.gitea`, `.credentials` or `.credentials_rsaparams`, and never ask the user to write a token into the conversation. The token travels on stdin only (`references/server.md`, section 6). Print `config.toml` only through the inventory command, because the file can hold password hashes (facts 37).
+- Never print a registration token, an access token, `.gitea`, `.credentials`, `.credentials_rsaparams` or `sso.json`, and never ask the user to write a token into the conversation. The token travels on stdin only (`references/server.md`, section 6). Print `config.toml` only through the inventory command, because the file can hold password hashes (facts 37).
 - When this session has the MCP tools of that OpenRunner server, `get_status` and `get_settings` can take the place of the inventory, and `change_settings` the place of the config edit, after the same approval. When the server belongs to a center, give its name in `server`, because the tools work on the center without it (facts 40). Do not give a token to `add_registration` (facts 39).
 - From version 1.1.0 on, a new registration or a config edit needs no restart (facts 2). Never ask for one there, except for a key that facts 2 names.
 - A restart stops every running job of every repository on that server. When one is needed, restart only after the idle check of `references/server.md`, section 4 passes.
