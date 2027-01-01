@@ -7,6 +7,7 @@ export const TEXTS = {
   en: {
     "settings.group.access": "Sign-in",
     "login.sso": "Sign in with SSO",
+    "login.sso.tab": "Finish the sign-in in the new tab. This page then goes on where you were.",
     "login.or": "or",
     "access.word": "Current password of this page",
     "access.confirm": "Sign in with SSO again to confirm this change. You come back to this page then.",
@@ -539,6 +540,7 @@ export const TEXTS = {
   tr: {
     "settings.group.access": "Giriş",
     "login.sso": "SSO ile giriş yap",
+    "login.sso.tab": "Girişi yeni sekmede tamamlayın. Bu sayfa ardından kaldığınız yerden devam eder.",
     "login.or": "veya",
     "access.word": "Bu sayfanın şu anki şifresi",
     "access.confirm": "Bu değişikliği onaylamak için SSO ile yeniden giriş yapın. Ardından bu sayfaya dönersiniz.",

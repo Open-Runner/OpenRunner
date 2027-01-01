@@ -17,7 +17,7 @@ import { LineReader, Outline, styled } from "../log_lines.js";
 import { markdown } from "../markdown.js";
 import { reasonOf, sorted } from "../now.js";
 import { latest, told } from "../operation.js";
-import { linesOf, secretOf, ssoFailureOf, ssoState } from "../access.js";
+import { linesOf, secretOf, ssoFailureOf, ssoState, toProvider } from "../access.js";
 import { canUpdate, updateEach } from "../fleet.js";
 import { askedFrom, chosenOf, requestOf, textFor, together } from "../registrations.js";
 import { entriesOf, matches } from "../search.js";
@@ -1324,4 +1324,38 @@ test("a page at a refused address does not send the reader to the log", () => {
   } finally {
     delete globalThis.document;
   }
+});
+
+/** What a login through the provider does with the page and a new tab. */
+async function login({ keepsPage, allowsTab = true, ok = true }) {
+  const tab = { opener: "this page", location: null, isClosed: false, close: () => (tab.isClosed = true) };
+  const fetch = globalThis.fetch;
+  const address = "https://sso.example.com/authorize";
+  let left = null;
+  globalThis.fetch = async () => ({ ok, json: async () => (ok ? { address } : { error: "sso_off" }) });
+  try {
+    const stays = await toProvider(keepsPage, {
+      open: () => (allowsTab ? tab : null),
+      leave: (to) => (left = to),
+    });
+    return { stays, left, tab };
+  } catch (error) {
+    return { error: error.code, left, tab };
+  } finally {
+    globalThis.fetch = fetch;
+  }
+}
+
+test("a login through the provider keeps a page with work in it", async () => {
+  const address = "https://sso.example.com/authorize";
+  const kept = await login({ keepsPage: true });
+  assert.deepEqual([kept.stays, kept.left, kept.tab.location], [true, null, address]);
+  // The provider could send this page to another one.
+  assert.equal(kept.tab.opener, null);
+  const first = await login({ keepsPage: false });
+  assert.deepEqual([first.stays, first.left, first.tab.location], [false, address, null]);
+  const blocked = await login({ keepsPage: true, allowsTab: false });
+  assert.deepEqual([blocked.stays, blocked.left], [false, address]);
+  const refused = await login({ keepsPage: true, ok: false });
+  assert.deepEqual([refused.error, refused.left, refused.tab.isClosed], ["sso_off", null, true]);
 });

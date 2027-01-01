@@ -1,8 +1,8 @@
 /** The frame of the page: the login, the top bar and the choice of the view. */
 
-import { ssoFailureOf } from "./access.js";
+import { ssoFailureOf, toProvider } from "./access.js";
 import { accountsView } from "./accounts.js";
-import { get, post, Problems, report } from "./api.js";
+import { get, post, Problems, repeat, report } from "./api.js";
 import { ask } from "./ask.js";
 import { el, icon, loading, nameTab, nextTheme, show } from "./dom.js";
 import { fleetView } from "./fleet.js";
@@ -60,6 +60,8 @@ let chosen = hasChosen(location.search);
 /** A text that the notice shows until the reader goes to another view. */
 let lasting = null;
 const problems = new Problems();
+/** Whether a session was open in this page, which then has work to keep. */
+let wasSignedIn = false;
 /** Why a login through the provider failed, until the page has told it. */
 let ssoFailure = ssoFailureOf(location.search);
 if (ssoFailure) {
@@ -181,7 +183,15 @@ function ssoLogin(failure) {
   const click = async () => {
     button.disabled = true;
     try {
-      location.assign((await post("/api/sso/start", {})).address);
+      const stays = await toProvider(wasSignedIn || created !== null, {
+        open: () => window.open("about:blank"),
+        leave: (address) => location.assign(address),
+      });
+      if (stays) {
+        hint.hidden = false;
+        button.disabled = false;
+        enterWhenSignedIn();
+      }
     } catch (error) {
       failure.textContent = errorText(error.code);
       failure.hidden = false;
@@ -189,7 +199,20 @@ function ssoLogin(failure) {
     }
   };
   const button = el("button", { type: "button", class: "button primary", on: { click } }, t("login.sso"));
-  return [button, el("p", { class: "login-or" }, el("span", {}, t("login.or")))];
+  const hint = el("p", { class: "muted", role: "status", hidden: true }, t("login.sso.tab"));
+  return [button, hint, el("p", { class: "login-or" }, el("span", {}, t("login.or")))];
+}
+
+/** Goes on with this page when a login in another tab opened a session. */
+function enterWhenSignedIn() {
+  view.abort();
+  view = new AbortController();
+  const look = async () => {
+    await enter((await get("/api/session", view.signal)).user);
+    return false;
+  };
+  // Until then each look is refused.
+  repeat(view.signal, ANSWER_WAIT, look, () => {});
 }
 
 async function loginPage() {
@@ -256,6 +279,7 @@ async function signOut() {
   try {
     await post("/api/logout", {});
     unsaved = () => null;
+    wasSignedIn = false;
     loginPage();
   } catch (error) {
     report(error);
@@ -383,6 +407,7 @@ let bar = new AbortController();
 
 /** The top bar and the view for the signed in `user`. */
 function frame(user) {
+  wasSignedIn = true;
   view.abort();
   bar.abort();
   bar = new AbortController();

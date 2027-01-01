@@ -165,7 +165,7 @@ The language follows your browser and the theme follows your system. Two buttons
 | **System**        | See the version and the machine, install a new version, or restart the service                                                                                                                                                                               |
 
 - **Several servers**: When [other servers](multiple-servers.md) belong to this one, the pages show the jobs and registrations of all of them with the name of the server, and **Servers** takes the place of **System**.
-- **Sessions**: A session with the password ends 7 days after its last use, and one with [SSO](#signing-in-with-sso) 12 hours after the login. A restart of the service also ends it.
+- **Sessions**: A session with the password ends 7 days after its last use, and one with [SSO](#signing-in-with-sso) 12 hours after the login. A restart of the service also ends it. When a session ends while you work, the page keeps what you typed, and the sign-in with SSO opens in a new tab.
 - **Starting**: After a start, a registration shows as starting while the service cleans up. It takes no job until then. See [Startup Crash Cleanup](observability-and-maintenance.md#startup-crash-cleanup).
 - **Waiting**: While a [limit for new jobs](configuration.md#limiting-the-jobs-of-the-server) is reached, the **Now** page names the reason, and the **Registrations** page shows each idle registration as waiting. GitHub can show such a registration as offline.
 - **Jobs**: The page shows the jobs that this service ran while the web interface or the MCP server was on. See [Job History](observability-and-maintenance.md#job-history).

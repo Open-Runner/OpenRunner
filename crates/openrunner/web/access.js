@@ -23,6 +23,30 @@ export function ssoFailureOf(query) {
   return Object.hasOwn(TEXTS.en, key) ? key : null;
 }
 
+/**
+ * Starts a login through the provider. With `keepsPage` it goes on in another
+ * tab, so this page loses nothing. Resolves to whether this page stays; it
+ * goes when the browser opens no tab.
+ */
+export async function toProvider(keepsPage, { open, leave }) {
+  // The browser allows a new tab only right after the click.
+  const tab = keepsPage ? open() : null;
+  try {
+    const { address } = await post("/api/sso/start", {});
+    if (!tab) {
+      leave(address);
+      return false;
+    }
+    // The provider must not reach this page.
+    tab.opener = null;
+    tab.location = address;
+    return true;
+  } catch (error) {
+    tab?.close();
+    throw error;
+  }
+}
+
 /** The entries of a list with one on each line. */
 export function linesOf(text) {
   return text

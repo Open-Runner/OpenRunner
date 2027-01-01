@@ -165,7 +165,7 @@ Arayüzün dili tarayıcınıza, teması sisteminize göre seçilir. İkisini de
 | **Sistem**   | Sürümü ve makineyi görür, yeni sürümü yükler veya servisi yeniden başlatırsınız                                                                                                                                                                                                                |
 
 - **Birden fazla sunucu**: Bu sunucuya [başka sunucular](multiple-servers.tr.md) bağlıysa sayfalar hepsinin işlerini ve kayıtlarını sunucu adıyla gösterir. **Sistem** sayfasının yerini **Sunucular** sayfası alır.
-- **Oturum**: Şifreyle açılan oturum son kullanımdan 7 gün sonra, [SSO](#sso-ile-giris) ile açılan oturum girişten 12 saat sonra kapanır. Servis yeniden başlayınca da kapanır.
+- **Oturum**: Şifreyle açılan oturum son kullanımdan 7 gün sonra, [SSO](#sso-ile-giris) ile açılan oturum girişten 12 saat sonra kapanır. Servis yeniden başlayınca da kapanır. Oturum siz çalışırken kapanırsa sayfa yazdıklarınızı saklar ve SSO girişi yeni bir sekmede açılır.
 - **Başlıyor**: Servis açıldıktan sonra temizlik yaparken kayıtlar "başlıyor" durumunda görünür. Temizlik bitene kadar iş alınmaz. Ayrıntılar: [Açılışta Crash Cleanup](observability-and-maintenance.tr.md#aclsta-crash-cleanup).
 - **Bekliyor**: [Yeni iş sınırlarından](configuration.tr.md#sunucudaki-job-saysn-snrlama) biri dolunca **Şu an** sayfası nedenini yazar, **Kayıtlar** sayfası da boştaki her kaydı "Bekliyor" olarak gösterir. GitHub bu kaydı Offline gösterebilir.
 - **İşler**: Sayfa, web arayüzü veya MCP server açıkken bu servisin çalıştırdığı işleri gösterir. Ayrıntılar: [İş Geçmişi](observability-and-maintenance.tr.md#is-gecmisi).
