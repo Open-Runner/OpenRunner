@@ -79,17 +79,23 @@ impl Pace {
     };
 }
 
-/// A registration that was opened here for a repository of the App.
+/// The number in the mark of a registration that is about to be opened. GitHub
+/// gives none below 1.
+const OPENING: u64 = 0;
+
+/// A registration that was opened here for a repository of the App. It is
+/// written before the operation, which goes on when the process ends and the
+/// look that waits for it is dropped.
 #[derive(Clone, Debug, PartialEq, Eq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct Mark {
     /// The name of its directory.
     pub name: String,
     pub url: String,
-    /// Its number on GitHub. A registration that was added later under the
-    /// same name has another one.
+    /// Its number on GitHub, or [`OPENING`]. A registration that was added
+    /// later under the same name has another one.
     pub agent_id: u64,
-    /// Whether it was closed here. GitHub still lists it then, and only
+    /// Whether it was closed here or is about to be. GitHub still lists it then, and only
     /// the one with this number may be taken over under the name again.
     #[serde(default)]
     pub closed: bool,
@@ -239,31 +245,47 @@ pub fn name_for(machine: &str, repo: &str) -> String {
     }
 }
 
+/// `mark` as the registrations of this machine tell it; none when it leads to
+/// its registration no more. The registration shows how an operation ended
+/// that no look saw to its end.
+fn standing(mark: &Mark, local: &[Local]) -> Option<Mark> {
+    let Some(found) = local.iter().find(|local| local.name == mark.name) else {
+        // A closed one stays until something else has its name.
+        return mark.closed.then(|| mark.clone());
+    };
+    // One that cannot be read now keeps its mark for later.
+    let Some((url, agent_id)) = &found.known else {
+        return Some(mark.clone());
+    };
+    let fits = mark.agent_id == OPENING || mark.agent_id == *agent_id;
+    (fits && is_same(url, &mark.url)).then(|| Mark {
+        agent_id: *agent_id,
+        closed: false,
+        ..mark.clone()
+    })
+}
+
 /// What to do when the App may see `selected`, this machine has `local` and
 /// opened `marks` itself. Only a mark whose registration is still the one
 /// that was opened leads to a close, and a repository that has any
 /// registration here gets no second one.
 #[must_use]
 pub fn plan(machine: &str, selected: &[GitHubUrl], local: &[Local], marks: &[Mark]) -> Plan {
-    let fits =
-        |mark: &Mark, (url, id): &(String, u64)| is_same(url, &mark.url) && *id == mark.agent_id;
-    let found = |mark: &Mark| local.iter().find(|local| local.name == mark.name);
-    // A registration that cannot be read now keeps its mark for later, and
-    // a closed one keeps it until something else has its name.
-    let is_kept = |mark: &Mark| match found(mark) {
-        None => mark.closed,
-        Some(_) if mark.closed => false,
-        Some(local) => local.known.as_ref().is_none_or(|known| fits(mark, known)),
-    };
-    let is_ours = |mark: &Mark| {
-        let known = found(mark).and_then(|local| local.known.as_ref());
-        !mark.closed && known.is_some_and(|known| fits(mark, known))
+    let is_read = |mark: &Mark| {
+        let mut local = local.iter();
+        local.any(|local| local.name == mark.name && local.known.is_some())
     };
     let is_selected = |url: &str| selected.iter().any(|one| is_same(one.as_str(), url));
-    let kept: Vec<Mark> = marks.iter().filter(|mark| is_kept(mark)).cloned().collect();
+    let mut kept: Vec<Mark> = Vec::new();
+    for mark in marks.iter().filter_map(|mark| standing(mark, local)) {
+        // One that was closed and is opened again can have both marks.
+        if !kept.contains(&mark) {
+            kept.push(mark);
+        }
+    }
     let closes = kept
         .iter()
-        .filter(|mark| is_ours(mark) && !is_selected(&mark.url));
+        .filter(|mark| !mark.closed && is_read(mark) && !is_selected(&mark.url));
     let unread = local.iter().filter(|local| local.known.is_none());
     let mut plan = Plan {
         closes: closes.cloned().collect(),
@@ -519,6 +541,14 @@ impl Chooser {
     }
 }
 
+/// How an operation of a look ended.
+enum Ended {
+    With(Outcome),
+    /// Nobody tells it, because the process ends.
+    Untold,
+    NotStarted,
+}
+
 /// What keeps the registrations of the App in step with its repositories.
 pub(crate) struct AppSync<W> {
     pub work: W,
@@ -654,7 +684,7 @@ impl<W: Work> AppSync<W> {
         let local = self.local()?;
         let machine = selection.machine.as_ref().unwrap_or(&self.machine);
         let plan = plan(machine, &selection.repositories, &local, &marks);
-        if plan.kept.len() != marks.len() {
+        if plan.kept != marks {
             self.marks.write(&plan.kept)?;
         }
         Ok(Some((selection, plan)))
@@ -745,20 +775,20 @@ impl<W: Work> AppSync<W> {
     }
 
     /// Starts `start` and waits for its end. While another operation runs
-    /// it is tried again; none when it could not start.
+    /// it is tried again.
     async fn ended(
         &self,
         pace: Pace,
         start: impl Fn() -> Result<oneshot::Receiver<Outcome>, OperationError>,
-    ) -> Option<Outcome> {
+    ) -> Ended {
         for _ in 0..pace.tries {
             match start() {
-                Ok(ended) => return ended.await.ok(),
+                Ok(ended) => return ended.await.map_or(Ended::Untold, Ended::With),
                 Err(OperationError::Busy) => tokio::time::sleep(pace.between).await,
-                Err(_) => return None,
+                Err(_) => break,
             }
         }
-        None
+        Ended::NotStarted
     }
 
     async fn add<T: Terminal>(
@@ -777,11 +807,30 @@ impl<W: Work> AppSync<W> {
             Ok(token) => token,
             Err(failure) => return self.not_added(name, "no_token", &failure, terminal),
         };
+        kept.push(Mark {
+            name: name.to_owned(),
+            url: addition.url.as_str().to_owned(),
+            agent_id: OPENING,
+            closed: false,
+        });
+        let is_opening = |mark: &Mark| mark.name == name && mark.agent_id == OPENING;
+        if let Err(failure) = self.marks.write(kept) {
+            kept.retain(|mark| !is_opening(mark));
+            return self.not_added(name, "no_mark", &failure, terminal);
+        }
         let start = || self.work.add(addition, token.clone());
-        let Some(outcome) = self.ended(pace, start).await else {
-            return Ok(());
+        let outcome = match self.ended(pace, start).await {
+            Ended::With(outcome) => outcome,
+            // The next look finds how it ended.
+            Ended::Untold => return Ok(()),
+            Ended::NotStarted => {
+                kept.retain(|mark| !is_opening(mark));
+                return self.write_marks(name, kept, terminal);
+            }
         };
         if outcome.state == State::Failed {
+            kept.retain(|mark| !is_opening(mark));
+            self.write_marks(name, kept, terminal)?;
             let code = outcome.code.unwrap_or("internal");
             let failure = outcome.failure.unwrap_or_default();
             return self.not_added(name, code, &failure, terminal);
@@ -827,16 +876,31 @@ impl<W: Work> AppSync<W> {
         terminal: &Rc<RefCell<T>>,
     ) -> io::Result<()> {
         let name = &mark.name;
-        let outcome = self.ended(pace, || self.work.close(name)).await;
-        let Some(outcome) = outcome else {
-            return Ok(());
-        };
-        if outcome.state == State::Failed {
-            let failure = one_line(&outcome.failure.unwrap_or_default());
-            let line = format!("The registration {name} was not closed: {failure}");
-            return self.tell_once(name, "not_closed", &line, terminal);
-        }
+        let before = kept.clone();
         kept.retain(|kept| kept != mark);
+        kept.push(Mark {
+            closed: true,
+            ..mark.clone()
+        });
+        if let Err(failure) = self.marks.write(kept) {
+            *kept = before;
+            return self.not_closed(name, &failure, terminal);
+        }
+        let failure = match self.ended(pace, || self.work.close(name)).await {
+            Ended::Untold => return Ok(()),
+            Ended::NotStarted => {
+                *kept = before;
+                return self.write_marks(name, kept, terminal);
+            }
+            Ended::With(outcome) => {
+                (outcome.state == State::Failed).then(|| outcome.failure.unwrap_or_default())
+            }
+        };
+        if let Some(failure) = failure {
+            *kept = before;
+            self.write_marks(name, kept, terminal)?;
+            return self.not_closed(name, &failure, terminal);
+        }
         // Files that are not of the registration keep its directory.
         if self.store.dir(name).exists() {
             let line = format!(
@@ -844,15 +908,8 @@ impl<W: Work> AppSync<W> {
                  stays."
             );
             self.tell_once(name, "directory_stays", &line, terminal)?;
-        } else {
-            kept.push(Mark {
-                closed: true,
-                ..mark.clone()
-            });
-        }
-        if let Err(failure) = self.marks.write(kept) {
-            let line = format!("The mark of the registration {name} stays: {failure}");
-            return self.tell_once(name, "mark_stays", &line, terminal);
+            kept.pop();
+            self.write_marks(name, kept, terminal)?;
         }
         let gives = self.chooser.gives();
         let line = format!(
@@ -860,6 +917,31 @@ impl<W: Work> AppSync<W> {
              as offline."
         );
         terminal.borrow_mut().log(LogLevel::Info, &line)
+    }
+
+    fn not_closed<T: Terminal>(
+        &mut self,
+        name: &str,
+        failure: &str,
+        terminal: &Rc<RefCell<T>>,
+    ) -> io::Result<()> {
+        let failure = one_line(failure);
+        let line = format!("The registration {name} was not closed: {failure}");
+        self.tell_once(name, "not_closed", &line, terminal)
+    }
+
+    /// Writes the marks after the one of `name` changed.
+    fn write_marks<T: Terminal>(
+        &mut self,
+        name: &str,
+        kept: &[Mark],
+        terminal: &Rc<RefCell<T>>,
+    ) -> io::Result<()> {
+        let Err(failure) = self.marks.write(kept) else {
+            return Ok(());
+        };
+        let line = format!("The mark of the registration {name} stays: {failure}");
+        self.tell_once(name, "mark_stays", &line, terminal)
     }
 
     /// Writes `line` unless the log has this failure of `name` already.

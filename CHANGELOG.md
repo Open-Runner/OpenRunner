@@ -7,6 +7,7 @@
 - Every job gets its own copy of the actions it uses. A job that changed a file of an action changed it for all later jobs before.
 - The copies of the actions in the work folders are removed when a job ends. They stayed for good before, so `cache_max_size` did not free their space.
 - A server that is connected to a center and does not read its answers can no longer fill the memory of the center.
+- A registration that the service adds for a GitHub App or a center while it stops or restarts is still closed when its repository is not chosen any more.
 
 ## [2.0.0] - 2027-01-01
 

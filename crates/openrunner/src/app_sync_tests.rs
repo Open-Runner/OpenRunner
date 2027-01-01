@@ -217,6 +217,47 @@ fn a_name_holds_only_the_characters_of_a_registration_name() {
     }
 }
 
+/// The process can end after an operation and before the look that started
+/// it has its mark. The next one finds what the operation left.
+#[test]
+fn a_change_that_no_look_saw_to_its_end_is_still_one_of_this_server() {
+    const NAME: &str = "example-host-repo-a";
+    let opening = mark(NAME, REPO_A, 0);
+    let was = closed(mark(NAME, REPO_A, 7));
+    let plan_of = |local: &[Local], marks: &[Mark]| plan(MACHINE, &[], local, marks);
+
+    // It was opened, with a new number or with the one that it took over.
+    for number in [7, 8] {
+        let plan = plan_of(
+            &[local(NAME, REPO_A, number)],
+            &[was.clone(), opening.clone()],
+        );
+        let opened = [mark(NAME, REPO_A, number)];
+        assert_eq!(
+            (&plan.kept[..], &plan.closes[..]),
+            (&opened[..], &opened[..])
+        );
+    }
+    // It was not opened, and the number of the closed one still counts.
+    let plan = plan_of(&[], &[was.clone(), opening.clone()]);
+    assert_eq!((plan.kept, plan.closes), (vec![was.clone()], vec![]));
+    // Its name leads to another repository, so somebody else added it.
+    let plan = plan_of(&[local(NAME, REPO_B, 8)], std::slice::from_ref(&opening));
+    assert_eq!((plan.kept, plan.closes), (vec![], vec![]));
+    // It cannot be read now.
+    let unread = Local {
+        name: NAME.to_owned(),
+        known: None,
+    };
+    let plan = plan_of(&[unread], std::slice::from_ref(&opening));
+    assert_eq!((plan.kept, plan.closes), (vec![opening], vec![]));
+
+    // The close did not come to its end.
+    let plan = plan_of(&[local(NAME, REPO_A, 7)], &[was]);
+    let opened = vec![mark(NAME, REPO_A, 7)];
+    assert_eq!((plan.kept, plan.closes), (opened.clone(), opened));
+}
+
 fn marks_in(dir: &TempDir, text: &str) -> Marks {
     let marks = Marks::new(dir.path().join("marks"));
     fs::write(&marks.path, text).unwrap();
@@ -315,6 +356,9 @@ struct Fake {
     /// The additions that took over the registration that GitHub lists.
     replaced: RefCell<Vec<String>>,
     closed: RefCell<Vec<String>>,
+    /// Whether nobody tells how an operation ended.
+    is_cut: Cell<bool>,
+    untold: RefCell<Vec<oneshot::Sender<Outcome>>>,
 }
 
 impl Fake {
@@ -331,6 +375,8 @@ impl Fake {
             added: RefCell::default(),
             replaced: RefCell::default(),
             closed: RefCell::default(),
+            is_cut: Cell::new(false),
+            untold: RefCell::default(),
         }
     }
 
@@ -351,6 +397,15 @@ impl Fake {
         let left = self.busy.get();
         self.busy.set(left.saturating_sub(1));
         left > 0
+    }
+
+    fn done(&self) -> oneshot::Receiver<Outcome> {
+        if !self.is_cut.get() {
+            return Fake::ended(State::Done, None);
+        }
+        let (reply, ended) = oneshot::channel();
+        self.untold.borrow_mut().push(reply);
+        ended
     }
 
     fn ended(state: State, failure: Option<&str>) -> oneshot::Receiver<Outcome> {
@@ -413,7 +468,7 @@ impl Work for &Fake {
         }
         self.register(name, url.as_str(), self.next_id.get());
         self.next_id.set(self.next_id.get() + 1);
-        Ok(Fake::ended(State::Done, None))
+        Ok(self.done())
     }
 
     fn close(&self, name: &str) -> Result<oneshot::Receiver<Outcome>, OperationError> {
@@ -428,7 +483,7 @@ impl Work for &Fake {
         if fs::read_dir(&dir).unwrap().next().is_none() {
             fs::remove_dir(&dir).unwrap();
         }
-        Ok(Fake::ended(State::Done, None))
+        Ok(self.done())
     }
 }
 
@@ -478,6 +533,12 @@ impl Machine {
     /// One look of a new process.
     async fn look(&self) -> Option<LastRead> {
         self.look_of(&mut self.sync()).await
+    }
+
+    /// A look that the end of the process cuts while it waits.
+    async fn cut_look(&self) {
+        let limit = Duration::from_secs(1);
+        tokio::time::timeout(limit, self.look()).await.unwrap_err();
     }
 
     async fn look_of(&self, sync: &mut AppSync<&Fake>) -> Option<LastRead> {
@@ -712,6 +773,48 @@ async fn a_registration_that_github_refuses_is_told_once_and_gets_no_mark() {
     let line = "The registration example-host-repo-a for the GitHub App was not added: the \
                 token\\nwas refused";
     assert_eq!(machine.warnings(), [line]);
+}
+
+/// The worker carries an operation out after the look that waits for it was
+/// dropped. What it did belongs to this server all the same.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_look_that_is_cut_leaves_no_registration_that_nobody_closes() {
+    let machine = Machine::new(&[Ok(Some(vec![REPO_A])), Ok(Some(vec![]))]);
+    machine.fake.is_cut.set(true);
+    machine.cut_look().await;
+    assert_eq!(machine.registrations(), ["example-host-repo-a"]);
+
+    // The next process, whose repository was taken out of the choice.
+    machine.cut_look().await;
+    assert_eq!(machine.registrations(), [] as [&str; 0]);
+
+    // Chosen again, it takes its row on GitHub over.
+    machine.fake.is_cut.set(false);
+    machine.fake.reads.replace([Ok(Some(vec![REPO_A]))].into());
+    machine.look().await.unwrap();
+    assert_eq!(*machine.fake.replaced.borrow(), ["example-host-repo-a 40"]);
+    let opened = [mark("example-host-repo-a", REPO_A, 41)];
+    assert_eq!(machine.marks().read().unwrap(), opened);
+    assert_eq!(machine.warnings(), [] as [String; 0]);
+}
+
+/// Without its mark nothing would ever close the registration.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn nothing_changes_while_the_marks_cannot_be_written() {
+    let machine = Machine::new(&[Ok(Some(vec![REPO_A]))]);
+    let mut sync = machine.sync();
+    sync.marks = Marks::new(machine.root.path().join("missing/marks"));
+    machine.look_of(&mut sync).await.unwrap();
+    assert_eq!(*machine.fake.added.borrow(), [] as [&str; 0]);
+
+    let opened = mark("example-host-repo-a", REPO_A, 7);
+    machine.fake.register(&opened.name, REPO_A, 7);
+    let mut kept = vec![opened.clone()];
+    let closing = sync.close(&opened, &mut kept, FAST, &machine.log);
+    closing.await.unwrap();
+    assert_eq!(*machine.fake.closed.borrow(), [] as [&str; 0]);
+    assert_eq!(kept, [opened]);
+    assert_eq!(machine.warnings().len(), 2, "{:?}", machine.warnings());
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
