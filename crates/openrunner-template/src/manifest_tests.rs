@@ -371,12 +371,19 @@ fn the_pairs_of_a_composite_step_can_come_from_an_expression() {
     let whole = yaml(" ${{ fromJSON(inputs.all) }}");
     let both = of(&[("A", "one"), ("B", "two")]);
     assert_eq!(step_pairs(&whole), [both.clone(), both]);
+    // The pairs take the place of the key.
+    let inserted = yaml("\n        C: three\n        ${{ insert }}: ${{ fromJSON(inputs.all) }}");
+    let three = of(&[("C", "three"), ("A", "one"), ("B", "two")]);
+    assert_eq!(step_pairs(&inserted), [three.clone(), three]);
+    let nested = yaml("\n        ${{ insert }}:\n          D: ${{ fromJSON(inputs.all).A }}");
+    let one = of(&[("D", "one")]);
+    assert_eq!(step_pairs(&nested), [one.clone(), one]);
 }
 
 /// A secret is not there for the steps of an action.
 #[test]
 fn an_expression_for_the_pairs_of_a_step_reads_only_what_a_step_may() {
-    for value in ["${{ secrets }}", "x ${{ secrets }}"] {
+    for value in ["${{ secrets }}", "{'${{ insert }}': '${{ secrets }}'}"] {
         let yaml = format!(
             "name: a\nruns:\n  using: composite\n  steps:\n    - run: x\n      shell: sh\n      env: {value}\n"
         );

@@ -68,6 +68,7 @@
 - Git follows no redirect while it has the token of a Gitea or Forgejo job, so the token goes to no other server.
 - JavaScript actions run in an Alpine job container also when `DOCKER_HOST` leads to the engine.
 - A step of a composite action can have one expression for its whole `env` or `with`.
+- The expression beside a `${{ insert }}` key is evaluated in an action and in a Gitea or Forgejo workflow.
 
 ## [2.0.0] - 2027-01-01
 

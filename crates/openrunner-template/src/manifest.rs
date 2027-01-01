@@ -873,16 +873,13 @@ pub(crate) fn parse_string_mapping(
     for (k, v) in pairs {
         let key_tok = parse_scalar(k, rule)?;
         let (final_key, val_tok) = match key_tok.value {
-            TokenValue::Insert => {
-                check_any(v)?;
-                (
-                    Token {
-                        value: TokenValue::Insert,
-                        position: k.position,
-                    },
-                    v.clone(),
-                )
-            }
+            TokenValue::Insert => (
+                Token {
+                    value: TokenValue::Insert,
+                    position: k.position,
+                },
+                parse_inserted(v, rule, what)?,
+            ),
             TokenValue::Expression(expr) => (
                 Token {
                     value: TokenValue::Expression(expr),
@@ -925,6 +922,20 @@ pub(crate) fn parse_string_mapping(
         value: TokenValue::Mapping(out),
         position: token.position,
     })
+}
+
+/// The value beside an `insert` key. Another one than a mapping is refused
+/// where the pairs are put in.
+fn parse_inserted(token: &Token, rule: ExprRule, what: &str) -> Result<Token, ManifestError> {
+    if matches!(token.value, TokenValue::Mapping(_)) {
+        return parse_string_mapping(token, rule, what);
+    }
+    check_any(token)?;
+    let rule = ExprRule {
+        allow_insert: false,
+        ..rule
+    };
+    parse_scalar(token, rule)
 }
 
 enum Segment {
