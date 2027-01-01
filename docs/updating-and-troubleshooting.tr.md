@@ -25,6 +25,8 @@ macOS `LaunchAgent` kurulumlarında `update` komutunun kullanıcı `data_dir` ve
 
 Windows'ta komutları yönetici olarak açtığınız PowerShell'de çalıştırın. Güncelleme `<data_dir>\versions\<sürüm>\openrunner.exe` dosyasını kurar ve `<data_dir>\versions\current` dizin junction'ını ona yönlendirir. Yeni process'in ID'si farklıdır, çünkü onu Windows servisi başlatır. Servisin kendi küçük process'i yeni sürüme, servis bir sonraki kez yeniden başlatıldığında geçer. `--force`, çalışan bir sürümün dosyasını değiştiremez.
 
+`openrunner update`, `C:\Program Files\OpenRunner` dizinindeki komutu da yeniler. Web arayüzünden, MCP'den veya `auto_update` ile gelen güncelleme yalnızca servisi değiştirir, çünkü servis bu dizine yazamaz. Komutu aynı sürüme getirmek için ardından `openrunner update` çalıştırın.
+
 ### İmza ve Binary Doğrulama Zinciri
 
 `bin_link` değişmeden önce `openrunner update` şu adımların tamamını doğrular:

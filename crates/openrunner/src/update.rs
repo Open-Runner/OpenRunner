@@ -66,6 +66,12 @@ pub enum UpdateError {
         #[source]
         source: io::Error,
     },
+    #[error("the service takes the new version, but the command {path} stays as it was: {source}")]
+    Command {
+        path: PathBuf,
+        #[source]
+        source: Box<UpdateError>,
+    },
     #[error("{0}")]
     Config(String),
     #[error("unsupported CPU architecture for self-update: {0}")]
@@ -198,6 +204,9 @@ pub struct Options {
     pub check_only: bool,
     pub target_version: Option<String>,
     pub force: bool,
+    /// The program of the command, when it is another file than the one of
+    /// the service and takes the new version too.
+    pub command: Option<PathBuf>,
 }
 
 #[derive(Debug, Deserialize)]
@@ -287,7 +296,23 @@ pub fn options_from_cli(
         check_only: line.has_flag("check"),
         target_version: arg_value(line, "version").map(str::to_owned),
         force: line.has_flag("force"),
+        command: own_command(&config.data_dir)?,
     })
+}
+
+/// The running program, when it is the copy that an administrator has outside
+/// the data directory. Jobs can change what is in that directory.
+///
+/// # Errors
+///
+/// Fails when the system does not tell where the program is.
+fn own_command(data_dir: &Path) -> Result<Option<PathBuf>, UpdateError> {
+    if !cfg!(windows) {
+        return Ok(None);
+    }
+    let program = std::env::current_exe()?;
+    let is_copy = program.ends_with(BINARY) && !program.starts_with(data_dir);
+    Ok(is_copy.then_some(program))
 }
 
 fn arg_value<'a>(line: &'a CommandLine, key: &str) -> Option<&'a str> {
@@ -515,7 +540,69 @@ async fn install_verified(
     }
     dir_guard.remove_if_created = false;
     sync_dir(&version_dir)?;
-    replace_symlink_atomic(&dest_bin, &link)
+    use_version(options, (&dest_bin, &link), (asset, &expected_sha))
+}
+
+/// Leads `link`, and with it the service, to the version `installed`, and
+/// brings the program of the command to it.
+fn use_version(
+    options: &Options,
+    (installed, link): (&Path, &Path),
+    signed: (&str, &str),
+) -> Result<(), UpdateError> {
+    replace_symlink_atomic(installed, link)?;
+    let Some(command) = &options.command else {
+        return Ok(());
+    };
+    replace_command(command, installed, signed).map_err(|error| UpdateError::Command {
+        path: command.clone(),
+        source: Box::new(error),
+    })
+}
+
+/// Puts the content of `installed` in the place of the program `command`. A
+/// job can write to `installed`, so the content counts only with the digest
+/// `sha` of `asset`.
+fn replace_command(
+    command: &Path,
+    installed: &Path,
+    (asset, sha): (&str, &str),
+) -> Result<(), UpdateError> {
+    let bytes = fs::read(installed).map_err(|e| io_err(installed, e))?;
+    let actual = hex_lower(digest(&SHA256, &bytes).as_ref());
+    if actual != sha {
+        return Err(UpdateError::ChecksumMismatch {
+            asset: asset.to_owned(),
+            expected: sha.to_owned(),
+            actual,
+        });
+    }
+    let dir = command.parent().unwrap_or(command);
+    let new = unique_temp_path(dir, ".openrunner.tmp");
+    let mut guard = TempPathGuard::new(new.clone());
+    let mut file = open_exec_temp(&new)?;
+    file.write_all(&bytes)
+        .and_then(|()| file.sync_all())
+        .map_err(|e| io_err(&new, e))?;
+    drop(file);
+    // The system lets a program that runs take another name, but it refuses
+    // to replace or delete it. The next update deletes it.
+    let old = command.with_added_extension("old");
+    remove_if_present(&old)?;
+    fs::rename(command, &old).map_err(|e| io_err(command, e))?;
+    if let Err(source) = fs::rename(&new, command) {
+        fs::rename(&old, command).map_err(|e| io_err(command, e))?;
+        return Err(io_err(command, source));
+    }
+    guard.disarm();
+    sync_dir(dir)
+}
+
+fn remove_if_present(path: &Path) -> Result<(), UpdateError> {
+    match fs::remove_file(path) {
+        Err(error) if error.kind() != io::ErrorKind::NotFound => Err(io_err(path, error)),
+        _ => Ok(()),
+    }
 }
 
 /// Whether the file `path`, which could not be replaced, is the one to install

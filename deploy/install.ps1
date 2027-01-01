@@ -195,10 +195,19 @@ function Set-Junction([string]$Link, [string]$Target) {
     [void](New-Item -ItemType Junction -Path $Link -Target $Target)
 }
 
-function Set-CommandLink([string]$Link, [string]$Target) {
-    [void](New-Item -ItemType Directory -Force -Path (Split-Path -Parent $Link))
-    Remove-Link $Link 'SymbolicLink'
-    [void](New-Item -ItemType SymbolicLink -Path $Link -Target $Target)
+# The administrator runs this file, so it is no link into the data directory,
+# where jobs can write.
+function Install-Command([string]$Target) {
+    $item = Get-Item -LiteralPath $Target -Force -ErrorAction SilentlyContinue
+    if ($null -ne $item -and $item.LinkType -eq 'SymbolicLink') {
+        $item.Delete()
+        $item = $null
+    }
+    if ($null -ne $item) {
+        # A program that runs can take another name, but nothing replaces it.
+        Move-Item -LiteralPath $Target -Destination "$Target.old" -Force
+    }
+    Install-Binary $Target
 }
 
 function Write-DefaultConfig([string]$Path, [string]$BinLink) {
@@ -391,7 +400,7 @@ function Install-OpenRunner {
     }
     Invoke-Step "install $versions\$Version\openrunner.exe" { Install-Binary "$versions\$Version\openrunner.exe" }
     Invoke-Step "junction $link -> $versions\$Version" { Set-Junction $link "$versions\$Version" }
-    Invoke-Step "link $BinDir\openrunner.exe -> $binLink" { Set-CommandLink "$BinDir\openrunner.exe" $binLink }
+    Invoke-Step "install $BinDir\openrunner.exe" { Install-Command "$BinDir\openrunner.exe" }
     if (Test-Path -LiteralPath $config) {
         Write-Output "config already exists, keeping: $config"
     } else {

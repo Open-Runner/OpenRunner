@@ -4,8 +4,9 @@
 #![cfg(test)]
 
 use std::fs::{self, File};
+use std::os::windows::fs::symlink_file;
 use std::path::{Path, PathBuf};
-use std::process::{Command, Output};
+use std::process::{Command, Output, Stdio};
 
 use openrunner_windows::identity;
 use openrunner_windows::readers::Grant;
@@ -137,6 +138,54 @@ fn an_installation_has_the_links_the_config_and_no_other_reader() {
             "{name}"
         );
     }
+    // Jobs run as the service, and the administrator runs this program.
+    let command = r"bin\openrunner.exe";
+    assert!(
+        !machine
+            .accounts(command)
+            .contains(&NETWORK_SERVICE.to_owned())
+    );
+}
+
+/// An installation of an earlier version had a link into the data directory.
+#[test]
+fn a_program_that_a_job_changes_is_not_the_one_of_the_command() {
+    let machine = Machine::new();
+    machine.install(&["-Version", "1.0.0"]);
+    let command = machine.path("bin").join("openrunner.exe");
+    let service = machine
+        .path("data")
+        .join(r"versions\current\openrunner.exe");
+    fs::remove_file(&command).unwrap();
+    symlink_file(&service, &command).unwrap();
+    machine.install(&["-Version", "1.0.0"]);
+    assert!(!fs::symlink_metadata(&command).unwrap().is_symlink());
+    fs::write(&service, b"of a job").unwrap();
+    assert_eq!(machine.command(), b"first");
+}
+
+#[test]
+fn a_command_that_runs_is_replaced() {
+    let machine = Machine::new();
+    fs::copy(env!("CARGO_BIN_EXE_openrunner"), machine.path("new.exe")).unwrap();
+    machine.install(&["-Version", "1.0.0"]);
+    let mut running = Command::new(machine.path("bin").join("openrunner.exe"))
+        .arg("run")
+        .env("OPENRUNNER_CONFIG", machine.path("none.toml"))
+        .env("OPENRUNNER_DATA_DIR", machine.path("served"))
+        .env("RUNNER_TOOL_CACHE", machine.path("tools"))
+        .stdout(Stdio::null())
+        .stderr(Stdio::null())
+        .spawn()
+        .unwrap();
+    fs::write(machine.path("new.exe"), b"second").unwrap();
+    let output = machine.run(&["-Apply", "-Version", "1.1.0"]);
+    let ran = running.try_wait().unwrap().is_none();
+    running.kill().unwrap();
+    running.wait().unwrap();
+    assert!(ran);
+    assert!(output.status.success(), "{output:?}");
+    assert_eq!(machine.command(), b"second");
 }
 
 #[test]

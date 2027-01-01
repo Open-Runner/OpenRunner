@@ -25,6 +25,8 @@ An installation from a `.deb` or `.rpm` package or with Homebrew uses the same c
 
 On Windows, run the commands in PowerShell as an administrator. An update installs `<data_dir>\versions\<version>\openrunner.exe` and points the directory junction `<data_dir>\versions\current` to it. The new process has another process ID, because the Windows service starts it. The small process of the service itself changes to the new version at the next restart of the service. `--force` cannot replace the file of a version that runs.
 
+`openrunner update` also replaces the command in `C:\Program Files\OpenRunner`. An update from the web interface, MCP or `auto_update` changes only the service, because the service cannot write there. Run `openrunner update` afterwards to bring the command to the same version.
+
 ### Signature and Binary Verification Chain
 
 Before touching `bin_link`, `openrunner update` performs every check below:

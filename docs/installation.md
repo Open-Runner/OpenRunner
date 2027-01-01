@@ -290,7 +290,7 @@ Run every `openrunner` command as an administrator, because other users cannot r
 1. Refuses a data or config directory that contains files of another account.
 2. Gives access to the data and config directories only to the service account, `SYSTEM`, and the administrators. All files below them inherit this access.
 3. Installs the binary at `<data_dir>\versions\<version>\openrunner.exe` and points the directory junction `<data_dir>\versions\current` to it.
-4. Links `C:\Program Files\OpenRunner\openrunner.exe` to that binary and adds the directory to `PATH`. Only administrators can write there.
+4. Installs a second copy at `C:\Program Files\OpenRunner\openrunner.exe` for your commands and adds the directory to `PATH`. Only administrators can write there, so no job can change the program that you run as an administrator.
 5. Writes a starter `config.toml` if there is none.
 6. Installs the service `openrunner` with a delayed automatic start. Windows starts the service again after a failure.
 7. Sets `PSExecutionPolicyPreference=RemoteSigned` for the service. Windows 10 and 11 run no PowerShell script by default, so every `run` step without a `shell` would fail otherwise. The setting does not change PowerShell outside the jobs.

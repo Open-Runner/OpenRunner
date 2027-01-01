@@ -139,6 +139,7 @@ impl Updates {
             check_only: false,
             target_version,
             force: false,
+            command: None,
         })
     }
 }

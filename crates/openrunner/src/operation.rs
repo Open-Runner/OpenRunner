@@ -986,9 +986,10 @@ fn update_code(error: &UpdateError) -> &'static str {
         | UpdateError::NotMachO
         | UpdateError::NotPe => "not_trusted",
         UpdateError::Io { .. } | UpdateError::LinkIsDirectory(_) => "not_installed",
-        UpdateError::Config(_) | UpdateError::UnsupportedArch(_) | UpdateError::Terminal(_) => {
-            "internal"
-        }
+        UpdateError::Config(_)
+        | UpdateError::UnsupportedArch(_)
+        | UpdateError::Command { .. }
+        | UpdateError::Terminal(_) => "internal",
     }
 }
 

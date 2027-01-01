@@ -290,7 +290,7 @@ Bütün `openrunner` komutlarını yönetici olarak çalıştırın, çünkü di
 1. Başka bir hesabın dosyalarını içeren veri veya config dizinini reddeder.
 2. Veri ve config dizinlerine yalnızca servis hesabının, `SYSTEM`'in ve yöneticilerin erişmesine izin verir. Altlarındaki bütün dosyalar bu izni devralır.
 3. Binary'yi `<data_dir>\versions\<sürüm>\openrunner.exe` yoluna kurar ve `<data_dir>\versions\current` dizin junction'ını ona yönlendirir.
-4. `C:\Program Files\OpenRunner\openrunner.exe` symlink'ini bu binary'ye bağlar ve dizini `PATH`'e ekler. Bu dizine yalnızca yöneticiler yazabilir.
+4. Sizin komutlarınız için `C:\Program Files\OpenRunner\openrunner.exe` yoluna ikinci bir kopya kurar ve dizini `PATH`'e ekler. Bu dizine yalnızca yöneticiler yazabilir. Böylece hiçbir job, yönetici olarak çalıştırdığınız programı değiştiremez.
 5. `config.toml` yoksa bir başlangıç dosyası yazar.
 6. `openrunner` servisini gecikmeli otomatik başlatma ile kurar. Bir hatadan sonra Windows servisi yeniden başlatır.
 7. Servis için `PSExecutionPolicyPreference=RemoteSigned` ayarlar. Windows 10 ve 11 varsayılan olarak PowerShell script'i çalıştırmaz. Bu ayar olmasa `shell` belirtmeyen her `run` adımı hata verir. Ayar, job'ların dışındaki PowerShell'i değiştirmez.

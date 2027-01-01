@@ -392,6 +392,7 @@ fn default_opts(layout: &TempLayout, url: String) -> Options {
         check_only: false,
         target_version: None,
         force: false,
+        command: None,
     }
 }
 
@@ -813,6 +814,71 @@ async fn a_windows_update_takes_only_a_windows_executable() {
     updated_on_windows(&layout, &binary).await.unwrap();
     assert_eq!(fs::read(&installed).unwrap(), binary);
     assert_eq!(linked_binary(&layout.bin_link), installed);
+}
+
+/// An administrator runs the copy, and jobs can write where the service has
+/// its program.
+#[tokio::test(flavor = "current_thread")]
+async fn an_update_also_replaces_the_copy_that_the_administrator_runs() {
+    let signer = sample_signer();
+    let tls = TlsMock::start().await;
+    let payload = fake_elf(b"v0.1.1");
+    mount_valid_release(&tls, &signer, "v0.1.1", &payload).await;
+    let layout = setup_installed_v010();
+    let dir = layout.data_dir.with_file_name("programs");
+    let command = dir.join(BINARY);
+    fs::create_dir(&dir).unwrap();
+    fs::write(&command, "old").unwrap();
+    let mut options = default_opts(&layout, tls.url("/releases"));
+    options.command = Some(command.clone());
+    options.force = true;
+    for _ in 0..2 {
+        let mut terminal = TestTerminal::default();
+        let client = trust_client(&tls);
+        run_with_key(&client, &options, &signer.pub_b64, &mut terminal)
+            .await
+            .unwrap();
+        assert_eq!(fs::read(&command).unwrap(), payload);
+        assert_eq!(fs::read_dir(&dir).unwrap().count(), 2);
+    }
+}
+
+#[test]
+fn a_program_that_a_job_changed_does_not_become_the_command() {
+    let dir = tempfile::tempdir().unwrap();
+    let (command, installed) = (dir.path().join(BINARY), dir.path().join("installed"));
+    fs::write(&command, "old").unwrap();
+    fs::write(&installed, "of a job").unwrap();
+    let signed = hex_lower(digest(&SHA256, b"signed").as_ref());
+    let refused = replace_command(&command, &installed, ("asset", &signed));
+    assert!(matches!(refused, Err(UpdateError::ChecksumMismatch { .. })));
+    assert_eq!(fs::read(&command).unwrap(), b"old");
+    assert_eq!(fs::read_dir(dir.path()).unwrap().count(), 2);
+}
+
+/// `openrunner update` runs from the file that it replaces.
+#[cfg(windows)]
+#[test]
+fn the_command_is_replaced_while_it_runs() {
+    use std::process::{Command, Stdio};
+    let system = std::env::var("SystemRoot").unwrap();
+    let dir = tempfile::tempdir().unwrap();
+    let (command, installed) = (dir.path().join(BINARY), dir.path().join("installed"));
+    fs::copy(format!(r"{system}\System32\cmd.exe"), &command).unwrap();
+    fs::write(&installed, "new").unwrap();
+    // It waits for the input that this test holds.
+    let mut program = Command::new(&command)
+        .args(["/D", "/C", "set /p line="])
+        .stdin(Stdio::piped())
+        .stdout(Stdio::null())
+        .spawn()
+        .unwrap();
+    let sha = hex_lower(digest(&SHA256, b"new").as_ref());
+    let replaced = replace_command(&command, &installed, ("asset", &sha));
+    drop(program.stdin.take());
+    program.wait().unwrap();
+    replaced.unwrap();
+    assert_eq!(fs::read(&command).unwrap(), b"new");
 }
 
 /// The file of a program that runs cannot be replaced: the same version can
