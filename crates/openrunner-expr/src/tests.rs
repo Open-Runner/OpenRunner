@@ -805,6 +805,85 @@ fn from_json_refuses_a_text_that_is_nested_deeper_than_64_levels() {
     }
 }
 
+/// Measured with Newtonsoft.Json 13.0.3 and the reader settings of the runner.
+#[test]
+fn from_json_reads_a_number_or_a_word_to_its_end() {
+    for text in [
+        "1.2.3",
+        "2024-01-05",
+        "3f2a",
+        "truely",
+        "nullable",
+        "true1",
+        "falsey",
+        "undefinedx",
+        "NaNx",
+        "Infinityx",
+        "-Infinityx",
+        "-Inf",
+        "08",
+        "-0x10",
+        "0x",
+        "0xg",
+        "0x1.5",
+        "-",
+        "+1",
+        "1e",
+        "1e+",
+        "01.5",
+        "00.5",
+        "true/2",
+        "1x",
+        "1_000",
+        "0x10000000000000000",
+        "07777777777777777777777",
+        "[1.2.3]",
+        "[truex]",
+        "{a:08}",
+        "1\"a\"",
+        "1#",
+        "5-",
+        "5+5",
+        "1f",
+        "1.5f",
+        "1\u{e9}",
+        "[1)",
+    ] {
+        let read = outcome_of_text("fromJSON(text)", text.to_owned());
+        assert_eq!(read["error"], "JsonReaderException", "{text}: {read:?}");
+    }
+    for (text, number) in [
+        ("010", "8"),
+        ("00", "0"),
+        ("-010", "-10"),
+        ("-08", "-8"),
+        ("0X1f", "31"),
+        ("1.", "1"),
+        ("-1.", "-1"),
+        (".5", "0.5"),
+        ("-.5", "-0.5"),
+        ("1E+5", "100000"),
+        ("0e1", "0"),
+        ("0.", "0"),
+        ("1e400", "Infinity"),
+        ("-1e400", "-Infinity"),
+        ("1/2", "1"),
+        ("1/*x*/", "1"),
+        ("1)", "1"),
+        ("1,2", "1"),
+        ("1\u{a0}2", "1"),
+        ("0xffffffffffffffff", "-1"),
+        ("01777777777777777777777", "-1"),
+    ] {
+        let read = outcome_of_text("format('{0}', fromJSON(text))", text.to_owned());
+        assert_eq!(read["string"], number, "{text}: {read:?}");
+    }
+    for text in ["true", "true]", "true,", "true/*x*/", "true\u{a0}2"] {
+        let read = outcome_of_text("fromJSON(text)", text.to_owned());
+        assert_eq!(read["string"], "true", "{text}: {read:?}");
+    }
+}
+
 /// One thread serves every job, so a large object must not hold it.
 #[test]
 fn from_json_reads_an_object_with_many_keys_in_time_with_its_length() {

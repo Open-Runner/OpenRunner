@@ -53,6 +53,7 @@
 - The metric `openrunner_jobs_total` has the new result `skipped`. Before, a Gitea or Forgejo job whose `if` was false counted as canceled.
 - The log line of a job that lost its lock has the level `error`.
 - The log of a center names the server whose connection ended, and the cause.
+- `fromJSON` refuses a number or a word with more characters after it, such as `1.2.3` or `truely`, and reads a number with a zero before it as the official runner does.
 
 ## [2.0.0] - 2027-01-01
 

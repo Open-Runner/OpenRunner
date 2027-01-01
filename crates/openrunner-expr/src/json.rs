@@ -315,6 +315,33 @@ struct JsonReader<'a> {
     depth: usize,
 }
 
+const fn is_of_number(found: char) -> bool {
+    found.is_ascii_hexdigit() || matches!(found, '-' | '+' | '.' | 'x' | 'X')
+}
+
+/// The value of `text`, whose characters are all ones of a number. A zero
+/// before other digits makes it a whole number with the base 8, and one before
+/// an `x` with the base 16; both give the bits of a signed one.
+fn number_of(text: &str) -> Option<f64> {
+    let whole = text.strip_prefix('0');
+    let whole = whole.filter(|rest| !rest.is_empty() && !rest.starts_with(['.', 'e', 'E']));
+    let Some(octal) = whole else {
+        return text.parse().ok();
+    };
+    let (digits, radix) = match octal.strip_prefix(['x', 'X']) {
+        Some(digits) => (digits, 16),
+        None => (octal, 8),
+    };
+    // A sign is no digit here.
+    let bits = Some(digits).filter(|digits| !digits.starts_with('+'));
+    let bits = u64::from_str_radix(bits?, radix).ok()?;
+    #[expect(
+        clippy::cast_precision_loss,
+        reason = "JSON integers convert via double"
+    )]
+    Some(bits.cast_signed() as f64)
+}
+
 fn json_error(message: impl Into<String>) -> EvalError {
     EvalError::InvalidJson(message.into())
 }
@@ -376,7 +403,7 @@ impl JsonReader<'_> {
             Some(b'{') => self.nested(Self::parse_object),
             Some(b'[') => self.nested(Self::parse_array),
             Some(quote @ (b'"' | b'\'')) => self.parse_string(quote).map(JVal::Str),
-            Some(b'0'..=b'9') => self.parse_number(),
+            Some(b'0'..=b'9' | b'.') => self.parse_number(),
             Some(first) => self.parse_literal(first),
         }
     }
@@ -404,9 +431,8 @@ impl JsonReader<'_> {
             b'u' => self.parse_keyword("undefined", JVal::Undefined),
             b'N' => self.parse_keyword("NaN", JVal::Num(f64::NAN)),
             b'I' => self.parse_keyword("Infinity", JVal::Num(f64::INFINITY)),
-            b'-' if self.bytes[self.pos..].starts_with(b"-Infinity") => {
-                self.pos += "-Infinity".len();
-                Ok(JVal::Num(f64::NEG_INFINITY))
+            b'-' if self.bytes.get(self.pos + 1) == Some(&b'I') => {
+                self.parse_keyword("-Infinity", JVal::Num(f64::NEG_INFINITY))
             }
             b'-' => self.parse_number(),
             other => Err(json_error(format!(
@@ -416,10 +442,23 @@ impl JsonReader<'_> {
         }
     }
 
+    /// Whether a word may end here: the text is over, or a space, a comment or
+    /// the next part of an array or object follows.
+    fn is_at_end_of_word(&self) -> bool {
+        let rest = &self.bytes[self.pos..];
+        rest.starts_with(b"//")
+            || rest.starts_with(b"/*")
+            || self
+                .next_char()
+                .is_none_or(|next| next.is_whitespace() || matches!(next, ',' | ']' | '}'))
+    }
+
     fn parse_keyword(&mut self, word: &str, value: JVal) -> Result<JVal, EvalError> {
         if self.src[self.pos..].starts_with(word) {
             self.pos += word.len();
-            return Ok(value);
+            if self.is_at_end_of_word() {
+                return Ok(value);
+            }
         }
         Err(json_error(format!(
             "Unexpected token while parsing '{word}'."
@@ -581,85 +620,25 @@ impl JsonReader<'_> {
             .map_err(|_| json_error("Invalid hex digit in unicode escape."))
     }
 
+    /// Reads every character that a number may hold, and one of any other kind
+    /// must end a value.
     fn parse_number(&mut self) -> Result<JVal, EvalError> {
-        if self.bytes[self.pos..].starts_with(b"0x") || self.bytes[self.pos..].starts_with(b"0X") {
-            return self.parse_hex_number();
-        }
         let start = self.pos;
-        if self.peek() == Some(b'-') {
-            self.pos += 1;
-        }
-        let int_len = self.take_digits();
-        if int_len == 0 {
-            return Err(json_error("Invalid number literal."));
-        }
-        self.take_fraction()?;
-        self.take_exponent()?;
-        let num_str = &self.src[start..self.pos];
-        let val: f64 = num_str
-            .parse()
-            .map_err(|_| json_error("Invalid floating point number."))?;
-        if val.is_infinite() {
-            return Err(json_error("JSON integer or float overflowed double."));
-        }
-        Ok(JVal::Num(val))
-    }
-
-    fn parse_hex_number(&mut self) -> Result<JVal, EvalError> {
-        self.pos += 2;
-        let start = self.pos;
-        while let Some(b) = self.peek() {
-            if b.is_ascii_hexdigit() {
+        while let Some(found) = self.next_char() {
+            if is_of_number(found) {
                 self.pos += 1;
-            } else {
+            } else if found.is_whitespace() || matches!(found, ',' | '}' | ']' | ')' | '/') {
                 break;
-            }
-        }
-        if self.pos == start {
-            return Err(json_error("Invalid hex integer."));
-        }
-        let parsed = i64::from_str_radix(&self.src[start..self.pos], 16)
-            .map_err(|_| json_error("Hex integer overflow."))?;
-        #[expect(
-            clippy::cast_precision_loss,
-            reason = "JSON integers convert via double"
-        )]
-        Ok(JVal::Num(parsed as f64))
-    }
-
-    fn take_digits(&mut self) -> usize {
-        let start = self.pos;
-        while let Some(b) = self.peek() {
-            if b.is_ascii_digit() {
-                self.pos += 1;
             } else {
-                break;
+                return Err(json_error(format!(
+                    "Unexpected character encountered while parsing number: {found}."
+                )));
             }
         }
-        self.pos - start
-    }
-
-    fn take_fraction(&mut self) -> Result<(), EvalError> {
-        if self.peek() == Some(b'.') {
-            self.pos += 1;
-            if self.take_digits() == 0 {
-                return Err(json_error("Expected digit after decimal point."));
-            }
-        }
-        Ok(())
-    }
-
-    fn take_exponent(&mut self) -> Result<(), EvalError> {
-        if matches!(self.peek(), Some(b'e' | b'E')) {
-            self.pos += 1;
-            if matches!(self.peek(), Some(b'+' | b'-')) {
-                self.pos += 1;
-            }
-            if self.take_digits() == 0 {
-                return Err(json_error("Expected digit in exponent."));
-            }
-        }
-        Ok(())
+        let text = &self.src[start..self.pos];
+        number_of(text)
+            .map(JVal::Num)
+            .ok_or_else(|| json_error(format!("Input string '{text}' is not a valid number.")))
     }
 }
 
