@@ -23,13 +23,19 @@ const STATUS: &str = "first line\nerror\n";
 
 /// A process that serves `data_dir` and gives `answer` to one request. It is
 /// there for commands once this returns, and its work ends with the request.
-pub(crate) async fn answering(data_dir: &Path, answer: &str) -> impl Future<Output = [u8; 7]> {
+pub(crate) async fn answering(
+    data_dir: &Path,
+    first: &str,
+    second: Option<&str>,
+) -> impl Future<Output = [u8; 7]> {
     let mut socket = ControlSocket::bind(data_dir).await.unwrap();
     async move {
-        let mut client = socket.accept().await.unwrap();
         let mut request = [0; 7];
-        client.read_exact(&mut request).await.unwrap();
-        client.write_all(answer.as_bytes()).await.unwrap();
+        for answer in [Some(first), second].into_iter().flatten() {
+            let mut client = socket.accept().await.unwrap();
+            client.read_exact(&mut request).await.unwrap();
+            client.write_all(answer.as_bytes()).await.unwrap();
+        }
         request
     }
 }
@@ -211,7 +217,7 @@ async fn a_status_request_is_answered_and_reloads_nothing() {
 #[tokio::test(flavor = "current_thread")]
 async fn a_process_that_does_not_know_the_request_is_called_an_older_version() {
     let service = Service::new(Some(""), &[]);
-    let older = answering(service.dir.path(), "").await;
+    let older = answering(service.dir.path(), "", None).await;
     let (_, (result, shown)) = tokio::join!(older, service.ask(Request::Status));
     let error = result.unwrap_err().to_string();
     assert!(error.contains("older version"), "{error}");
@@ -779,4 +785,27 @@ async fn no_one_answers_a_command_after_the_process_ended() {
         matches!(result, Err(RequestError::NoProcess { .. })),
         "{result:?}"
     );
+}
+
+/// A command has another environment than the service.
+#[tokio::test(flavor = "current_thread")]
+async fn the_process_tells_which_settings_its_environment_sets() {
+    let env = [
+        ("OPENRUNNER_FORK_PULL_REQUESTS", "true"),
+        ("OPENRUNNER_REGISTRATION_LIMITS", ""),
+        ("OPENRUNNER_MCP_TOKEN_HASH", "a-secret-hash"),
+        ("PATH", "/usr/bin"),
+    ];
+    let service = Service::new(Some("log_level = \"info\""), &env);
+    let (result, shown) = service
+        .while_running(async {
+            sleep(Duration::from_millis(50)).await;
+            service.ask(Request::Locked).await
+        })
+        .await;
+    assert!(result.unwrap());
+    let lines: Vec<_> = shown.lines().collect();
+    assert_eq!(lines.len(), 3, "{shown}");
+    assert!(lines[0].starts_with("fork_pull_requests\t"), "{shown}");
+    assert_eq!(lines[1..], ["mcp_token_hash\t-", "registration_limits\t-"]);
 }

@@ -28,7 +28,7 @@ use crate::command::Terminal;
 use crate::config::{Config, ConfigError, LogFormat, LogLevel};
 use crate::configure::Host;
 use crate::followed::{Followed, States};
-use crate::settings::{Applies, changed};
+use crate::settings::{Applies, changed, from_environment};
 use crate::setup::{CurrentSettings, JobSettings};
 
 /// The wait between two looks at the config file and the registrations.
@@ -49,6 +49,8 @@ pub const SOCKET: &str = "control.sock";
 pub enum Request {
     Reload,
     Status,
+    /// The settings that the environment of the process sets.
+    Locked,
 }
 
 impl Request {
@@ -58,6 +60,7 @@ impl Request {
         match self {
             Self::Reload => *b"reload\n",
             Self::Status => *b"status\n",
+            Self::Locked => *b"locked\n",
         }
     }
 }
@@ -252,11 +255,22 @@ impl Reloader {
         let answer = match request {
             Request::Reload => answer(&self.reload_now(terminal).await?),
             Request::Status => format!("{DONE}\n{}", status()),
+            Request::Locked => self.locked(),
         };
         match within(CLIENT_LIMIT, client.write_all(answer.as_bytes())).await {
             Ok(()) => Ok(()),
             Err(error) => write_client_error(&error, terminal),
         }
+    }
+
+    /// A line for each setting that an environment variable of this process
+    /// sets: its key and the value in use, with a tab between them.
+    fn locked(&self) -> String {
+        let locked = from_environment(&self.config, &self.in_use.jobs.get().env);
+        let lines = locked
+            .into_iter()
+            .map(|(key, value)| format!("{key}\t{value}\n"));
+        std::iter::once(format!("{DONE}\n")).chain(lines).collect()
     }
 
     /// Reloads for the one who asks for it and writes the report.
@@ -450,7 +464,7 @@ async fn read_request(client: io::Result<Client>) -> io::Result<(Request, Client
     let mut client = client?;
     let mut sent = Request::Reload.bytes();
     within(CLIENT_LIMIT, client.read_exact(&mut sent)).await?;
-    [Request::Reload, Request::Status]
+    [Request::Reload, Request::Status, Request::Locked]
         .into_iter()
         .find(|request| request.bytes() == sent)
         .map(|request| (request, client))

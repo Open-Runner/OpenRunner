@@ -3,7 +3,9 @@
 //! checked as one from the web interface is, and a running service takes it
 //! at once.
 
+use std::collections::{BTreeMap, BTreeSet};
 use std::io;
+use std::path::Path;
 
 use serde_json::Value as Json;
 
@@ -40,6 +42,20 @@ pub enum SetError {
     Terminal(#[from] io::Error),
 }
 
+/// What the environment of the service that serves `data_dir` sets: each key
+/// with the value in use. Nothing when no service runs, and when the one that
+/// runs is too old to tell or does not answer; the reload after a change says
+/// that.
+pub async fn of_service(data_dir: &Path) -> BTreeMap<String, String> {
+    let Ok((true, lines)) = reload::send(data_dir, Request::Locked).await else {
+        return BTreeMap::new();
+    };
+    let lines = lines.lines().filter_map(|line| line.split_once('\t'));
+    lines
+        .map(|(key, value)| (key.to_owned(), value.to_owned()))
+        .collect()
+}
+
 /// Writes a line for each setting: its key, its value and when a change of it
 /// holds. The own values of the registrations follow.
 ///
@@ -49,8 +65,16 @@ pub enum SetError {
 pub fn show<T: Terminal>(store: &SettingsStore, terminal: &mut T) -> Result<(), SetError> {
     let view = store.view(Vec::new())?;
     let settings = view.settings.iter().map(setting_row);
+    let of_service = store.of_service();
     let own = view.registrations.iter().flat_map(registration_rows);
-    let rows: Vec<_> = settings.chain(own).collect();
+    // The running service does not use these values of the file.
+    let own = own.filter(|(field, _)| !of_service.iter().any(|(of, _)| of == field));
+    let own = own.map(|(_, row)| row);
+    let replaced: BTreeSet<_> = of_service.iter().map(|(_, setting)| *setting).collect();
+    let replaced = replaced
+        .into_iter()
+        .map(|setting| vec![setting.to_owned(), NO_VALUE.to_owned(), set_by(setting)]);
+    let rows: Vec<_> = settings.chain(own).chain(replaced).collect();
     Ok(terminal.write(&columns(&rows))?)
 }
 
@@ -107,16 +131,23 @@ fn check_registration(config: &Config, name: &str) -> Result<(), SetError> {
     }
 }
 
+fn set_by(setting: &str) -> String {
+    format!("set by {}", env_name(setting))
+}
+
 fn setting_row(setting: &SettingView) -> Vec<String> {
     let note = if setting.locked {
-        format!("set by {}", env_name(setting.key))
+        set_by(setting.key)
     } else {
         when(setting.applies).to_owned()
     };
     vec![setting.key.to_owned(), value_text(&setting.value), note]
 }
 
-fn registration_rows(registration: &RegistrationView) -> impl Iterator<Item = Vec<String>> {
+/// The own values of `registration`, each with its field and its row.
+fn registration_rows(
+    registration: &RegistrationView,
+) -> impl Iterator<Item = (&'static str, Vec<String>)> {
     let name = &registration.name;
     let values = [
         ("cpus", registration.cpus.as_deref()),
@@ -137,7 +168,8 @@ fn registration_rows(registration: &RegistrationView) -> impl Iterator<Item = Ve
     let variables = variables.map(|variable| ("extra_env", variable));
     values.chain(variables).map(move |(field, value)| {
         let key = format!("{field} --registration {name}");
-        vec![key, value.to_owned(), when(Applies::NewJobs).to_owned()]
+        let row = vec![key, value.to_owned(), when(Applies::NewJobs).to_owned()];
+        (field, row)
     })
 }
 
@@ -152,7 +184,7 @@ fn when(applies: Applies) -> &'static str {
 }
 
 /// `value` as `set` takes it.
-fn value_text(value: &Json) -> String {
+pub(crate) fn value_text(value: &Json) -> String {
     let text = match value {
         Json::Null => String::new(),
         Json::String(text) => text.clone(),

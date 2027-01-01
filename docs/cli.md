@@ -173,7 +173,7 @@ The requests use the proxy variables and the certificates of the environment in 
 
 ## `openrunner settings`
 
-Lists the settings of the config file: the name, the value, and when a change of it is used. A setting that an environment variable sets shows the name of the variable instead. The values of the single registrations follow. The command has no options and works while the service is stopped.
+Lists the settings of the config file: the name, the value, and when a change of it is used. A setting that an environment variable sets shows the name of the variable instead. This includes the variables of a running service, and the value is then the one that the service uses. The values of the single registrations follow. The command has no options and works while the service is stopped.
 
 ```sh
 sudo -u openrunner openrunner settings

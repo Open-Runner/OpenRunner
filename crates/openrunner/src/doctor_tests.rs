@@ -165,7 +165,7 @@ impl Machine {
     async fn report_with_service(&self) -> Report {
         let answer = format!("ok\n{RUNNING}\napi  connected  idle\n");
         let data = self.path("data");
-        let service = answering(&data, &answer).await;
+        let service = answering(&data, &answer, None).await;
         tokio::join!(service, self.report()).1
     }
 

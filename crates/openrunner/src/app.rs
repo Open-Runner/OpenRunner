@@ -321,13 +321,15 @@ fn use_settings<T: Terminal>(
     mut terminal: T,
 ) -> Result<u8, AppError> {
     let config = load_config(config_path, env)?;
-    let store = SettingsStore::for_command(config_path, env, &config);
+    let runtime = runtime()?;
+    let of_service = runtime.block_on(settings_command::of_service(&config.data_dir));
+    let store = SettingsStore::for_command(config_path, env, &config).with_service(of_service);
     if line.has_command(cli::SETTINGS) {
         settings_command::show(&store, &mut terminal)?;
         return Ok(0);
     }
     let set = settings_command::set(&store, &config, line, &mut terminal);
-    Ok(exit_code(runtime()?.block_on(set)?))
+    Ok(exit_code(runtime.block_on(set)?))
 }
 
 /// `doctor`: the exit code tells whether no check found an error.

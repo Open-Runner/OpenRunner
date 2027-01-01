@@ -22,6 +22,8 @@ use crate::config::{
 };
 use crate::files::{self, FileError, MAX_FILE_BYTES};
 use crate::restart::{StartCheck, StartError};
+use crate::serve::one_line;
+use crate::settings_command::value_text;
 
 /// How long an answer waits for the change to be in use. The process takes
 /// it later too.
@@ -502,6 +504,9 @@ pub struct SettingsStore {
     started: Config,
     check: StartCheck,
     reload: mpsc::Sender<oneshot::Sender<()>>,
+    /// What the environment of a running service sets, with the values in
+    /// use. Only a command has it, since it runs with another environment.
+    of_service: BTreeMap<String, String>,
     save: fn(&Path, &[u8]) -> Result<(), FileError>,
 }
 
@@ -539,8 +544,26 @@ impl SettingsStore {
             started,
             check,
             reload,
+            of_service: BTreeMap::new(),
             save: files::write_private,
         }
+    }
+
+    /// Locks the settings that the environment of the running service sets:
+    /// each key with the value in use.
+    #[must_use]
+    pub fn with_service(mut self, of_service: BTreeMap<String, String>) -> Self {
+        self.of_service = of_service;
+        self
+    }
+
+    /// The values of the registrations that the running service takes from
+    /// its environment, each with its setting. The file tells others.
+    #[must_use]
+    pub fn of_service(&self) -> Vec<(&'static str, &'static str)> {
+        let mut fields = REGISTRATION_FIELDS.to_vec();
+        fields.retain(|(_, setting)| self.of_service.contains_key(*setting));
+        fields
     }
 
     /// The settings of the file, with the registrations `names` beside the
@@ -733,7 +756,7 @@ impl SettingsStore {
     /// not.
     #[must_use]
     pub fn is_locked(&self, setting: &str) -> bool {
-        lookup(&self.env, &env_name(setting)).is_some()
+        self.of_service.contains_key(setting) || lookup(&self.env, &env_name(setting)).is_some()
     }
 
     fn settings_of(&self, config: &Config) -> Vec<SettingView> {
@@ -745,7 +768,10 @@ impl SettingsStore {
                 key: setting.key,
                 kind: form.kind,
                 applies: setting.applies,
-                value: (form.show)(config),
+                value: match self.of_service.get(setting.key) {
+                    Some(value) => json!(value),
+                    None => (form.show)(config),
+                },
                 locked: self.is_locked(setting.key),
             })
             .collect()
@@ -796,6 +822,23 @@ impl SettingsStore {
         }
         Ok(())
     }
+}
+
+/// The settings that `env` sets, each with its value in `config`. One that the
+/// admin does not see has no value here.
+#[must_use]
+pub fn from_environment(config: &Config, env: &[(String, String)]) -> Vec<(&'static str, String)> {
+    let settings = SETTINGS.iter().map(|setting| {
+        let shown = setting.form.as_ref().map(|form| (form.show)(config));
+        (setting.key, shown.unwrap_or_default())
+    });
+    let of_registrations: BTreeSet<_> = REGISTRATION_FIELDS.iter().map(|(_, key)| *key).collect();
+    let of_registrations = of_registrations.into_iter().map(|key| (key, Json::Null));
+    settings
+        .chain(of_registrations)
+        .filter(|(key, _)| lookup(env, &env_name(key)).is_some())
+        .map(|(key, value)| (key, one_line(&value_text(&value))))
+        .collect()
 }
 
 /// The setting `key` that the admin sees.

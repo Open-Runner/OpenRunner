@@ -86,8 +86,19 @@ impl Machine {
         self.run_with(words, &[])
     }
 
-    /// A service that gives `answer` to one request; returns the request.
+    /// A service without a variable that gives `answer` to the request after
+    /// the one for its variables; returns that request.
     fn service(&self, answer: &'static str) -> JoinHandle<[u8; 7]> {
+        self.service_with("ok\n", Some(answer))
+    }
+
+    /// A service that tells `locked` about its variables and gives `answer`
+    /// to the next request, if one may come; returns the last request.
+    fn service_with(
+        &self,
+        locked: &'static str,
+        answer: Option<&'static str>,
+    ) -> JoinHandle<[u8; 7]> {
         let data = self.data();
         let (ready, is_ready) = mpsc::channel();
         let service = thread::spawn(move || {
@@ -96,7 +107,7 @@ impl Machine {
                 .build()
                 .unwrap();
             runtime.block_on(async {
-                let asked = answering(&data, answer).await;
+                let asked = answering(&data, locked, answer).await;
                 ready.send(()).unwrap();
                 timeout(CLIENT_LIMIT, asked).await.unwrap()
             })
@@ -289,4 +300,49 @@ fn a_service_that_does_not_take_the_change_fails_the_command() {
     assert!(error.contains("the change is saved"), "{error}");
     assert!(written.contains("Saved"), "{written}");
     assert!(machine.text().contains("log_level = \"warn\""));
+}
+
+/// The variables of the service are in its unit, where this command does not
+/// see them. The service goes on with them, whatever the file tells.
+#[test]
+fn a_setting_that_a_variable_of_the_service_sets_is_not_changed() {
+    let machine = Machine::new("fork_pull_requests = false\n");
+    let before = machine.text();
+    let locked = "ok\nfork_pull_requests\ttrue\nregistration_limits\t-\n";
+    for words in [
+        vec!["set", "fork_pull_requests", "false"],
+        vec!["set", "cpus", "", "--registration", "gone"],
+    ] {
+        let service = machine.service_with(locked, None);
+        let (code, _) = machine.run(&words);
+        assert_eq!(&service.join().unwrap(), b"locked\n");
+        let error = code.unwrap_err().to_string();
+        assert!(error.contains("environment variable"), "{error}");
+        assert_eq!(machine.text(), before);
+    }
+}
+
+#[test]
+fn the_list_shows_the_values_that_the_service_uses() {
+    let text =
+        "fork_pull_requests = false\n[registrations.a]\ncpus = \"2\"\nexecution_mode = \"host\"\n";
+    let machine = Machine::new(text);
+    let locked = "ok\nfork_pull_requests\ttrue\nregistration_limits\t-\n";
+    let service = machine.service_with(locked, None);
+    let (code, written) = machine.run(&["settings"]);
+    service.join().unwrap();
+    assert_eq!(code.unwrap(), 0);
+    assert_eq!(
+        row(&written, "fork_pull_requests"),
+        "fork_pull_requests true set by OPENRUNNER_FORK_PULL_REQUESTS"
+    );
+    assert_eq!(
+        row(&written, "registration_limits"),
+        "registration_limits - set by OPENRUNNER_REGISTRATION_LIMITS"
+    );
+    assert_eq!(row(&written, "cpus"), "");
+    assert_eq!(
+        row(&written, "execution_mode --registration a"),
+        "execution_mode --registration a host for new jobs"
+    );
 }

@@ -173,7 +173,7 @@ Her denetim bir satır yazar. Satır `ok`, `warning`, `error` veya `skipped` ile
 
 ## `openrunner settings`
 
-Config dosyasındaki ayarları listeler. Her ayarın adı, değeri ve değişikliğinin ne zaman uygulandığı yazılır. Ayarı bir environment variable belirliyorsa bunun yerine değişkenin adı görünür. Listenin sonunda tek tek kayıtlara ait değerler yer alır. Komutun seçeneği yoktur ve servis kapalıyken de çalışır.
+Config dosyasındaki ayarları listeler. Her ayarın adı, değeri ve değişikliğinin ne zaman uygulandığı yazılır. Ayarı bir environment variable belirliyorsa bunun yerine değişkenin adı görünür. Çalışan servisin değişkenleri de buna dahildir. Bu durumda değer olarak servisin kullandığı değer yazılır. Listenin sonunda tek tek kayıtlara ait değerler yer alır. Komutun seçeneği yoktur ve servis kapalıyken de çalışır.
 
 ```sh
 sudo -u openrunner openrunner settings
