@@ -63,6 +63,7 @@
 - A Gitea or Forgejo job gets an action of another server from the shared cache only when that server gives it to everybody. Before, a job could read a private action whose commit it knew.
 - The label of the containers of a registration is longer, so two registrations of a server with thousands of them cannot remove the containers of each other.
 - An action can be as large as `cache_max_size`, and at least 512 MiB. Before, 512 MiB was the limit for every action, and the error did not name the setting.
+- macOS gives the service 90 seconds to end its jobs at a stop. Before, the system killed it after 5 seconds. Run the install script or the Homebrew upgrade once to get the new setting.
 
 ## [2.0.0] - 2027-01-01
 

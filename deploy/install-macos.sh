@@ -271,6 +271,8 @@ write_launchagent_plist() {
   <true/>
   <key>KeepAlive</key>
   <true/>
+  <key>ExitTimeOut</key>
+  <integer>90</integer>
   <key>ProcessType</key>
   <string>Interactive</string>
   <key>StandardOutPath</key>
@@ -305,7 +307,7 @@ reload_launchagent() {
     # until it is gone.
     local waited=0
     while launchctl print "${domain}/${LABEL}" >/dev/null 2>&1; do
-        [[ "$waited" -lt 60 ]] || die "the old agent did not end within 60 seconds: ${domain}/${LABEL}"
+        [[ "$waited" -lt 100 ]] || die "the old agent did not end within 100 seconds: ${domain}/${LABEL}"
         sleep 1
         waited=$((waited + 1))
     done

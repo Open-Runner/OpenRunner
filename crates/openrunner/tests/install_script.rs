@@ -498,6 +498,18 @@ fn the_macos_agent_and_its_jobs_are_not_throttled() {
     );
 }
 
+/// A step has 10 s to end, and the service then completes its job. By default
+/// the system kills the service after 5 s.
+#[test]
+fn the_macos_agent_has_the_time_to_end_its_jobs() {
+    let target = Target::new();
+    let output = target.run_macos();
+    assert!(output.status.success(), "{}", stderr(&output));
+    let plist = read(&target.path("agents/agent.plist"));
+    let value = plist.split_once("<key>ExitTimeOut</key>").unwrap().1;
+    assert!(value.trim_start().starts_with("<integer>90</integer>"));
+}
+
 #[test]
 fn an_install_without_the_option_writes_neither_file() {
     let target = Target::new();

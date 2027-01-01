@@ -97,7 +97,7 @@ stop_service() {
     launchctl bootout "$service"
     local waited=0
     while is_loaded; do
-        [[ "$waited" -lt 60 ]] || die "the service did not end within 60 seconds: $service"
+        [[ "$waited" -lt 100 ]] || die "the service did not end within 100 seconds: $service"
         sleep 1
         waited=$((waited + 1))
     done
