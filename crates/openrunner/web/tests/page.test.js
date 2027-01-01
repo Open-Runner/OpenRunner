@@ -16,6 +16,7 @@ import { LineReader, Outline, styled } from "../log_lines.js";
 import { markdown } from "../markdown.js";
 import { reasonOf, sorted } from "../now.js";
 import { latest, told } from "../operation.js";
+import { linesOf, secretOf, ssoFailureOf, ssoState } from "../access.js";
 import { canUpdate, updateEach } from "../fleet.js";
 import { askedFrom, chosenOf, requestOf, textFor, together } from "../registrations.js";
 import { entriesOf, matches } from "../search.js";
@@ -1235,4 +1236,38 @@ test("the button of the theme always changes what is shown", () => {
   for (const [chosen, isDark, next] of cases) {
     assert.equal(nextTheme(chosen, isDark), next, `${chosen} ${isDark}`);
   }
+});
+
+test("only a known reason of a failed SSO login is told", () => {
+  // The names that the server puts into the address.
+  for (const reason of ["not_allowed", "no_email", "cancelled", "expired", "failed"]) {
+    assert.equal(ssoFailureOf(`?sso=${reason}`), `sso.${reason}`);
+  }
+  for (const query of ["", "?sso=", "?sso=other", "?sso=constructor", "?code=a"]) {
+    assert.equal(ssoFailureOf(query), null, query);
+  }
+});
+
+test("the list of who may sign in has one entry for each line", () => {
+  assert.deepEqual(linesOf(" example.com \n\na@example.org, b@example.org;"), [
+    "example.com",
+    "a@example.org",
+    "b@example.org",
+  ]);
+  assert.deepEqual(linesOf(" \n"), []);
+});
+
+test("an empty client secret keeps the saved one and a typed one replaces it", () => {
+  assert.equal(secretOf("", true), null);
+  assert.equal(secretOf("", false), "");
+  assert.equal(secretOf("new", true), "new");
+});
+
+test("the SSO row names what the admin has to do first", () => {
+  const access = { sso: null, sso_is_broken: false, redirect: "https://runner.example.com/sso/callback" };
+  assert.deepEqual(ssoState(access), ["access.sso.off"]);
+  assert.deepEqual(ssoState({ ...access, redirect: null }), ["access.sso.no_url"]);
+  assert.deepEqual(ssoState({ ...access, sso_is_broken: true }), ["access.sso.broken"]);
+  const sso = { issuer: "https://sso.example.com" };
+  assert.deepEqual(ssoState({ ...access, sso }), ["access.sso.on", sso]);
 });

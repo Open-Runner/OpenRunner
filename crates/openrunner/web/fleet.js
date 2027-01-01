@@ -1,6 +1,7 @@
 /** The page of all servers, and the code with which another one joins. */
 
-import { get, post } from "./api.js";
+import { askWithWord, readyToChange } from "./access.js";
+import { get, post, report } from "./api.js";
 import { ask } from "./ask.js";
 import { el, icon, refresh, show } from "./dom.js";
 import { gather, places } from "./servers.js";
@@ -9,66 +10,32 @@ import { ago, dateTime, errorText, t } from "./texts.js";
 const WAIT = 3000;
 
 /** The steps for the other server, with the code that it asks for. */
-function codeSteps({ code, url }, close) {
+function codeSteps({ code, url }) {
   const line = (text) => el("code", { class: "command" }, text);
-  return [
-    el("p", {}, el("strong", {}, t("servers.add"))),
-    ...(url
-      ? [
-          el("p", {}, t("servers.code.command")),
-          line(`openrunner join ${url}`),
-          el("p", {}, t("servers.code.code")),
-          line(code),
-          el("p", { class: "muted" }, t("servers.code.about")),
-        ]
-      : [el("p", { class: "notice" }, t("servers.code.no_url"))]),
-    el(
-      "div",
-      { class: "ask-buttons" },
-      el("button", { type: "button", class: "button primary", on: { click: close } }, t("servers.code.done")),
-    ),
-  ];
+  return url
+    ? [
+        el("p", {}, t("servers.code.command")),
+        line(`openrunner join ${url}`),
+        el("p", {}, t("servers.code.code")),
+        line(code),
+        el("p", { class: "muted" }, t("servers.code.about")),
+      ]
+    : [el("p", { class: "notice" }, t("servers.code.no_url"))];
 }
 
-/** Asks for the password of this page and shows the code then. */
-function askForCode(signal) {
-  const failure = el("p", { class: "failure", role: "alert", hidden: true });
-  const attributes = { id: "code-password", type: "password", autocomplete: "current-password" };
-  const password = el("input", { ...attributes, required: true });
-  const button = el("button", { class: "button primary" }, t("servers.code.make"));
-  const close = () => dialog.close();
-  const submit = async (event) => {
-    event.preventDefault();
-    failure.hidden = true;
-    button.disabled = true;
-    try {
-      const answer = await post("/api/servers/code", { password: password.value });
-      dialog.replaceChildren(el("div", { class: "code-steps" }, ...codeSteps(answer, close)));
-    } catch (error) {
-      failure.textContent = errorText(error.code);
-      failure.hidden = false;
-      button.disabled = false;
-      password.select();
+/** Asks for the word of the reader and shows the code then. */
+async function askForCode(signal) {
+  try {
+    const access = await readyToChange(signal, "servers");
+    if (access) {
+      const send = async (password) => codeSteps(await post("/api/servers/code", { password }));
+      askWithWord({ title: t("servers.add"), action: t("servers.code.make"), send, access }, signal);
     }
-  };
-  const back = el("button", { type: "button", class: "button", on: { click: close } }, t("ask.back"));
-  const dialog = el(
-    "dialog",
-    { class: "ask", "aria-label": t("servers.add") },
-    el(
-      "form",
-      { on: { submit } },
-      el("p", {}, el("strong", {}, t("servers.add"))),
-      el("label", { for: "code-password" }, t("servers.code.password")),
-      password,
-      failure,
-      el("div", { class: "ask-buttons" }, back, button),
-    ),
-  );
-  dialog.addEventListener("close", () => dialog.remove());
-  signal.addEventListener("abort", close, { once: true });
-  document.body.append(dialog);
-  dialog.showModal();
+  } catch (error) {
+    if (!signal.aborted) {
+      report(error);
+    }
+  }
 }
 
 /** The button that starts to add a server; `kind` is its look. */
@@ -113,7 +80,6 @@ export function canUpdate({ status, operation }) {
   return Boolean(status.new_version && status.can_update && !status.restarting && operation?.state !== "running");
 }
 
-/** Shows every server. */
 /** Starts the update of each place with `start` and tells which ones refused it. */
 export async function updateEach(started, start) {
   const answers = await Promise.allSettled(started.map(start));
@@ -122,6 +88,7 @@ export async function updateEach(started, start) {
   );
 }
 
+/** Shows every server. */
 export function fleetView(root, signal) {
   const list = el("ul", { class: "rows" });
   const failures = el("div", {});

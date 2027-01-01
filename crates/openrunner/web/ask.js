@@ -5,12 +5,13 @@ import { t } from "./texts.js";
 
 /**
  * Resolves to whether the reader chose `action`. The way back has the focus
- * first; Escape takes it too, and so does `signal`.
+ * first; Escape takes it too, and so does `signal`. `kind` is the look of the
+ * button for `action`.
  */
-export function ask(question, action, signal) {
+export function ask(question, action, signal, kind = "button danger") {
   return new Promise((resolve) => {
-    const button = (kind, text, answer) =>
-      el("button", { type: "button", class: kind, on: { click: () => dialog.close(answer) } }, text);
+    const button = (look, text, answer) =>
+      el("button", { type: "button", class: look, on: { click: () => dialog.close(answer) } }, text);
     const dialog = el(
       "dialog",
       { class: "ask", "aria-labelledby": "question" },
@@ -19,7 +20,7 @@ export function ask(question, action, signal) {
         "div",
         { class: "ask-buttons" },
         button("button", t("ask.back"), ""),
-        button("button danger", action, "yes"),
+        button(kind, action, "yes"),
       ),
     );
     dialog.addEventListener("close", () => {

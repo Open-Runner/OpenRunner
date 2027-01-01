@@ -5,7 +5,7 @@ import { el, icon } from "./dom.js";
 import { placeOf } from "./jobs.js";
 import { together } from "./registrations.js";
 import { HERE, places } from "./servers.js";
-import { groupOf, SETTINGS } from "./settings.js";
+import { ACCESS, groupOf, SETTINGS } from "./settings.js";
 import { settingName, t } from "./texts.js";
 
 /** The results that are shown at most. */
@@ -62,6 +62,12 @@ export function entriesOf(status, choices) {
       text: settingName(key),
       also: key,
       href: `#/settings?${new URLSearchParams({ group: groupOf(key), key })}`,
+    })),
+    ...["password", "sso.title", "mcp"].map((name) => ({
+      kind: "setting",
+      text: t(`access.${name}`),
+      also: t("settings.group.access"),
+      href: `#/settings?${new URLSearchParams({ group: ACCESS })}`,
     })),
   ];
 }

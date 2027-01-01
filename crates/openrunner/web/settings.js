@@ -1,5 +1,6 @@
 /** The settings: the values of the config file and of each registration. */
 
+import { accessPart } from "./access.js";
 import { get, put, repeat, report } from "./api.js";
 import { ask } from "./ask.js";
 import { el, loading, replaceAddress, show } from "./dom.js";
@@ -38,6 +39,9 @@ const GROUPS = [
   ["log", ["log_level", "log_format"]],
   ["files", ["data_dir", "bin_link"]],
 ];
+
+/** The group of the login, which has no settings of the config file. */
+export const ACCESS = "access";
 
 /** The settings that a group names. */
 export const SETTINGS = GROUPS.flatMap(([, keys]) => keys);
@@ -324,6 +328,8 @@ class Form {
     t("settings.reload"),
   );
   #button = el("button", { class: "button primary" }, t("settings.save"));
+  /** The part of the page with the settings that one button saves. */
+  #fields;
 
   /** `page` shows another state and ends the questions with its signal. */
   constructor(view, page) {
@@ -334,6 +340,14 @@ class Form {
       ...grouped(view.settings).map(([group, settings]) => this.#group(group, settings)),
       ...view.registrations.map((registration) => this.#registration(registration)),
     ];
+    this.#fields = el(
+      "fieldset",
+      { class: "settings", disabled: !view.writable },
+      ...parts,
+      el("p", { class: "muted settings-note" }, t("settings.running_jobs")),
+      view.writable && el("div", { class: "settings-bar" }, this.#failure, buttons),
+    );
+    const access = this.#groups.size > 0 && page.place.isHere && this.#access();
     this.element = el(
       "form",
       {
@@ -348,13 +362,8 @@ class Form {
         "div",
         { class: this.#groups.size > 0 && "settings-parts" },
         this.#groups.size > 0 && this.#menu(),
-        el(
-          "fieldset",
-          { class: "settings", disabled: !view.writable },
-          ...parts,
-          el("p", { class: "muted settings-note" }, t("settings.running_jobs")),
-          view.writable && el("div", { class: "settings-bar" }, this.#failure, buttons),
-        ),
+        this.#fields,
+        access,
       ),
     );
     this.#choose(page.group);
@@ -372,6 +381,7 @@ class Form {
       part.hidden = name !== chosen;
       button.setAttribute("aria-pressed", String(name === chosen));
     }
+    this.#fields.hidden = chosen === ACCESS;
     this.#page.group = chosen;
   }
 
@@ -410,6 +420,13 @@ class Form {
     return waiting.length > 0 && el("p", { class: "notice" }, text(), " ", link());
   }
 
+  /** The login of this page, whose changes are saved one by one. */
+  #access() {
+    const part = accessPart(this.#page.signal);
+    this.#entry(ACCESS, part);
+    return part;
+  }
+
   #group(group, settings) {
     const rows = settings.map((setting) => {
       const id = `setting-${setting.key}`;
@@ -417,15 +434,20 @@ class Form {
       this.#settings.set(setting.key, made);
       return settingRow(id, setting, made);
     });
-    const name = t(`settings.group.${group}`);
-    const part = el("section", {}, el("h2", {}, name), ...rows);
+    const part = el("section", {}, el("h2", {}, t(`settings.group.${group}`)), ...rows);
+    this.#entry(group, part);
+    return part;
+  }
+
+  /** Adds `part` to the menu as the group `group`. */
+  #entry(group, part) {
     const click = () => {
       this.#choose(group);
       replaceAddress(this.#page.place.href(`/settings?${new URLSearchParams({ group })}`));
     };
-    const button = el("button", { type: "button", class: "chip", on: { click } }, name);
+    const text = t(`settings.group.${group}`);
+    const button = el("button", { type: "button", class: "chip", on: { click } }, text);
     this.#groups.set(group, { part, button });
-    return part;
   }
 
   /** The values of one registration. */

@@ -1,5 +1,6 @@
 /** The frame of the page: the login, the top bar and the choice of the view. */
 
+import { ssoFailureOf } from "./access.js";
 import { accountsView } from "./accounts.js";
 import { get, post } from "./api.js";
 import { ask } from "./ask.js";
@@ -58,6 +59,11 @@ let created = answerOf(location.search);
 let chosen = hasChosen(location.search);
 /** A text that the notice shows until the reader goes to another view. */
 let lasting = null;
+/** Why a login through the provider failed, until the page has told it. */
+let ssoFailure = ssoFailureOf(location.search);
+if (ssoFailure) {
+  history.replaceState(null, "", location.pathname);
+}
 if (created || chosen) {
   history.replaceState(null, "", `${location.pathname}#/accounts`);
 }
@@ -158,7 +164,33 @@ function logo(size) {
   return el("img", { src: "/favicon.svg", alt: "", width: size, height: size });
 }
 
-function loginPage() {
+/** Whether the server lets people in through a provider. */
+async function hasSso() {
+  try {
+    return (await get("/api/sso")).is_on;
+  } catch (error) {
+    say(errorText(error.code));
+    return false;
+  }
+}
+
+/** The way in through the provider, above the one with the password. */
+function ssoLogin(failure) {
+  const click = async () => {
+    button.disabled = true;
+    try {
+      location.assign((await post("/api/sso/start", {})).address);
+    } catch (error) {
+      failure.textContent = errorText(error.code);
+      failure.hidden = false;
+      button.disabled = false;
+    }
+  };
+  const button = el("button", { type: "button", class: "button primary", on: { click } }, t("login.sso"));
+  return [button, el("p", { class: "login-or" }, el("span", {}, t("login.or")))];
+}
+
+async function loginPage() {
   view.abort();
   bar.abort();
   dropSecret();
@@ -166,6 +198,7 @@ function loginPage() {
   draw = loginPage;
   say(null);
   nameTab(t("login.submit"));
+  const isSso = await hasSso();
   const user = el("input", { name: "user", autocomplete: "username", required: true });
   const password = el("input", {
     name: "password",
@@ -173,7 +206,7 @@ function loginPage() {
     autocomplete: "current-password",
     required: true,
   });
-  const button = el("button", { class: "button primary" }, t("login.submit"));
+  const button = el("button", { class: isSso ? "button" : "button primary" }, t("login.submit"));
   const failure = el("p", { class: "failure", role: "alert", hidden: true });
   const submit = async (event) => {
     event.preventDefault();
@@ -196,13 +229,21 @@ function loginPage() {
     { class: "login", on: { submit } },
     logo(64),
     el("h1", {}, t("login.title")),
+    isSso && ssoLogin(failure),
     el("label", {}, t("login.user"), user),
     el("label", {}, t("login.password"), password),
     failure,
     button,
   );
+  if (ssoFailure) {
+    failure.textContent = t(ssoFailure);
+    failure.hidden = false;
+    ssoFailure = null;
+  }
   show(app, el("main", { class: "login-page" }, notice, form, switches()));
-  user.focus();
+  if (!isSso) {
+    user.focus();
+  }
 }
 
 async function signOut() {
@@ -379,6 +420,11 @@ async function enter(user) {
   chosen = false;
   keepServers(await get("/api/servers"));
   frame(user);
+  if (ssoFailure) {
+    lasting = t(ssoFailure);
+    ssoFailure = null;
+    say(lasting);
+  }
   if (answer) {
     await connect(answer);
   } else if (wantsRead) {
