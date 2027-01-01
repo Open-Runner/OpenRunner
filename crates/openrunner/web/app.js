@@ -194,7 +194,7 @@ function loginPage() {
   const form = el(
     "form",
     { class: "login", on: { submit } },
-    logo(48),
+    logo(64),
     el("h1", {}, t("login.title")),
     el("label", {}, t("login.user"), user),
     el("label", {}, t("login.password"), password),

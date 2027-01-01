@@ -628,8 +628,14 @@ input:not([type="checkbox"]) {
   gap: 18px;
 }
 
+.login > img {
+  justify-self: center;
+}
+
 .login h1 {
+  justify-content: center;
   margin: 0 0 6px;
+  text-align: center;
 }
 
 .login label {
