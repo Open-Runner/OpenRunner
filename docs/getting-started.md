@@ -142,6 +142,10 @@ jobs:
       - run: echo "Running on ${{ runner.os }} ${{ runner.arch }}"
 ```
 
+## 6. Move Your Own Workflows
+
+Change `runs-on` in your workflows to `[self-hosted, openrunner]`. If you are not sure what else a job needs, let your AI coding agent do it: the [OpenRunner skill](agent-skill.md) reads the project, tells you what would break, makes the changes, and proves them with a real run.
+
 ## Next Steps
 
 - Review [Configuration](configuration.md) to tune `execution_mode`, `cache_max_size`, or `metrics_listen`.

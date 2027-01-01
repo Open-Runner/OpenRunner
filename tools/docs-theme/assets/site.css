@@ -371,6 +371,11 @@ body {
   line-height: 1.65;
 }
 
+/* Plain text is read as a sentence, so it has no part to scroll to. */
+.md-typeset .language-text > pre > code {
+  white-space: pre-wrap;
+}
+
 .md-typeset .tabbed-block > .highlight:first-child > pre > code {
   border-radius: 12px;
 }
@@ -420,7 +425,7 @@ body {
 
 .md-typeset .tabbed-labels > label > a {
   display: block;
-  padding: 6px 14px;
+  padding: 6px 12px;
   color: inherit;
   text-decoration: none;
 }

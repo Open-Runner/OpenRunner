@@ -99,7 +99,7 @@ Farklı sistemlerde sunucularınız varsa sistemi de yazın, örneğin `[self-ho
 
 ## Kodlama Agent'ları için Plugin
 
-Plugin, GitHub, Gitea veya Forgejo'daki bir repository'nin Actions job'larını OpenRunner sunucunuza taşıyan bir skill ekler. Plugin'i kurun, repository'yi agent'ınızda açın ve job'ları OpenRunner'a taşımasını isteyin.
+Plugin, GitHub, Gitea veya Forgejo'daki bir repository'nin Actions job'larını OpenRunner sunucunuza taşıyan bir skill ekler. Plugin'i kurun, repository'yi agent'ınızda açın ve job'ları OpenRunner'a taşımasını isteyin. Skill'in attığı her adımı [rehber](https://openrunner.keremgok.tr/tr/agent-skill/) anlatır.
 
 | Agent              | Kurulum                                                                                                          | Güncelleme                                                                               |
 |--------------------|------------------------------------------------------------------------------------------------------------------|------------------------------------------------------------------------------------------|

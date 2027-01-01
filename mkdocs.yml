@@ -56,6 +56,7 @@ markdown_extensions:
   - pymdownx.details
   - pymdownx.highlight:
       anchor_linenums: true
+      pygments_lang_class: true
   - pymdownx.inlinehilite
   - pymdownx.superfences
   - pymdownx.tabbed:
@@ -100,6 +101,7 @@ plugins:
             Home: Ana Sayfa
             Setup: Kurulum
             Quick Start: Hızlı Başlangıç
+            Skill for AI Agents: Yapay Zekâ için Skill
             Installation: Ayrıntılı Kurulum
             Updating and Troubleshooting: Güncelleme ve Sorun Giderme
             Use: Kullanım
@@ -122,6 +124,7 @@ nav:
   - Home: index.md
   - Setup:
       - Quick Start: getting-started.md
+      - Skill for AI Agents: agent-skill.md
       - Installation: installation.md
       - Updating and Troubleshooting: updating-and-troubleshooting.md
   - Use:

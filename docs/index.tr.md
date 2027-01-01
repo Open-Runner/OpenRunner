@@ -57,6 +57,8 @@ Workflow bir sonraki çalışmada sizin makinenizde başlar.
 runs-on: [self-hosted, openrunner]
 ```
 
+Bu adımı yapay zekâ agent'ınız sizin yerinize yapabilir: [skill'i](agent-skill.tr.md) kurun ve job'larınızı taşımasını isteyin.
+
 ## Devam edin
 
 - [Web Arayüzü ve MCP](web-interface.tr.md): job'ları tarayıcıdan izleyin

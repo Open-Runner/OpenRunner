@@ -142,6 +142,10 @@ jobs:
       - run: echo "Running on ${{ runner.os }} ${{ runner.arch }}"
 ```
 
+## 6. Kendi Workflow'larınızı Taşıyın
+
+Workflow'larınızdaki `runs-on` değerini `[self-hosted, openrunner]` yapın. Bir job'ın başka neye ihtiyaç duyduğundan emin değilseniz bu işi yapay zekâ agent'ınıza bırakın: [OpenRunner skill'i](agent-skill.tr.md) projeyi okur, neyin bozulacağını söyler, değişiklikleri yapar ve gerçek bir çalışmayla kanıtlar.
+
 ## Sonraki Adımlar
 
 - `execution_mode`, `cache_max_size` veya `metrics_listen` ayarları için [Yapılandırma](configuration.tr.md) sayfasını inceleyin.

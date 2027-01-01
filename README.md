@@ -99,7 +99,7 @@ With servers of different systems, name the system too, for example `[self-hoste
 
 ## Plugin for Coding Agents
 
-The plugin adds a skill that moves the Actions jobs of a repository on GitHub, Gitea or Forgejo onto your OpenRunner server. Install it, open the repository in your agent, and ask the agent to move its jobs to OpenRunner.
+The plugin adds a skill that moves the Actions jobs of a repository on GitHub, Gitea or Forgejo onto your OpenRunner server. Install it, open the repository in your agent, and ask the agent to move its jobs to OpenRunner. The [guide](https://openrunner.keremgok.tr/agent-skill/) shows each step that the skill takes.
 
 | Agent              | Install                                                                                                      | Updates                                                                                 |
 |--------------------|--------------------------------------------------------------------------------------------------------------|-----------------------------------------------------------------------------------------|

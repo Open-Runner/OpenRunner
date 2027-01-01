@@ -57,6 +57,8 @@ The next run of the workflow starts on your machine.
 runs-on: [self-hosted, openrunner]
 ```
 
+Your AI coding agent can do this step for you: install the [skill](agent-skill.md) and ask it to move your jobs.
+
 ## Go on
 
 - [Web Interface and MCP](web-interface.md): follow the jobs in the browser
