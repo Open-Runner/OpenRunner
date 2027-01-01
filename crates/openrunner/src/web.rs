@@ -52,7 +52,7 @@ use crate::member;
 use crate::operation::{Operation, OperationError};
 use crate::restart::RestartError;
 use crate::serve::turned;
-use crate::settings::{EXTRA_ENV, SettingsError};
+use crate::settings::{EXTRA_ENV, SettingsChange, SettingsError};
 use crate::sso;
 use crate::web_page::{
     self, Asset, LANGUAGE_COOKIE, Language, Preferences, THEME_COOKIE, Theme, asset,
@@ -1220,14 +1220,10 @@ async fn for_center(asked: Value, manager: &Manager) -> Result<Value, Refusal> {
 
 /// Whether the change of settings `change` names the environment of the
 /// jobs. That can start any program on the host, also through a hook, so
-/// only this server itself may change it.
+/// only this server itself may change it. What is no change is refused when it
+/// is carried out.
 pub(crate) fn changes_programs(change: &Value) -> bool {
-    let registrations = change["registrations"].as_object();
-    registrations.is_some_and(|registrations| {
-        registrations
-            .values()
-            .any(|values| values.get(EXTRA_ENV).is_some())
-    })
+    SettingsChange::deserialize(change).is_ok_and(|change| change.names_environment())
 }
 
 /// The operation that `start` starts with the body of `request`.

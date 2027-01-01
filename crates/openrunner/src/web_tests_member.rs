@@ -311,6 +311,23 @@ async fn a_center_cannot_change_the_environment_or_the_app_of_a_member() {
                     let expected = json!({ "error": "local_only", "key": "extra_env" });
                     assert_eq!((status, body), (409, expected));
                 }
+                // The values of a change can also stand in a list.
+                let program = json!({ "a": { "extra_env": "BASH_ENV=/tmp/x" } });
+                let listed = json!([settings["revision"], {}, program]);
+                let asked = server
+                    .request(Method::PUT, &format!("/api/servers/{id}/settings"))
+                    .header(header::ORIGIN, server.own_origin())
+                    .header(header::COOKIE, &cookie)
+                    .header(header::CONTENT_TYPE, "application/json")
+                    .body(listed.to_string());
+                let (status, _, body) = send(asked).await;
+                let expected = json!({ "error": "local_only", "key": "extra_env" });
+                assert_eq!((status, body), (409, expected));
+                let asked = json!({ "name": "change_settings", "arguments": listed });
+                let caller = server.center.caller(&id).unwrap();
+                let told = caller.call(crate::mcp_tools::TOOL, asked).await;
+                let told = told.unwrap().unwrap();
+                assert_eq!(told["answer"]["error"], "local_only", "{told}");
                 assert_eq!(fs::read_to_string(&config).unwrap(), "label = \"kept\"\n");
                 for path in [
                     "github-app/connect",

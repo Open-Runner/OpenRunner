@@ -476,6 +476,14 @@ pub struct SettingsChange {
     registrations: BTreeMap<String, BTreeMap<String, Option<String>>>,
 }
 
+impl SettingsChange {
+    /// Whether it names the environment of the jobs, also to remove it.
+    pub(crate) fn names_environment(&self) -> bool {
+        let mut registrations = self.registrations.values();
+        registrations.any(|values| values.contains_key(EXTRA_ENV))
+    }
+}
+
 /// The config file of a serving process, or of a command.
 pub struct SettingsStore {
     path: PathBuf,
