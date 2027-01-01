@@ -372,6 +372,14 @@ impl Manager {
         Ok(address?)
     }
 
+    /// Ends what a sign-in opened and what needs none after it: the form that
+    /// connects an account of GitHub, and the code for another server. The
+    /// one who opened them may be the reason why the sign-in changes.
+    pub fn end_open_ways(&self) {
+        self.connecting.end();
+        self.center.end_code();
+    }
+
     /// The form of the page whose address ends with `secret`.
     #[must_use]
     pub fn connect_page(&self, secret: &str) -> Option<Form> {

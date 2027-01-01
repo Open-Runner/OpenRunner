@@ -210,7 +210,7 @@ Web arayüzü kapalıysa sunucuda şunları yapın:
 
 MCP server'ın adresi `<web arayüzünün adresi>/mcp` biçimindedir. Örneğin `http://127.0.0.1:8090/mcp` veya `https://runner.example.com/mcp`. [SSH tüneli ve reverse proxy](#web-arayuzune-girme) bu adreste de aynı şekilde çalışır.
 
-Token'ı kaybederseniz aynı yolla yenisini oluşturun. Eski token o anda geçersiz olur.
+Token'ı kaybederseniz aynı yolla yenisini oluşturun. Eski token o anda geçersiz olur. Şifre, token veya SSO ayarları değişince, GitHub hesabı bağlamak için açılmış adres ve başka bir sunucu için üretilmiş kod da geçersiz olur.
 
 ### İstemciyi Bağlama
 

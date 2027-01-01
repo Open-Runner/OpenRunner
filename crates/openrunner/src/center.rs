@@ -283,6 +283,11 @@ impl Center {
         Ok(code)
     }
 
+    /// Ends the code that is out.
+    pub fn end_code(&self) {
+        self.code.take();
+    }
+
     fn is_code(&self, given: &str) -> bool {
         let known = self.code.borrow();
         known

@@ -1,6 +1,10 @@
 //! The login of the web interface as the page and a stranger reach it.
 
 use super::*;
+use crate::app_connect::Created;
+use crate::center::{CenterError, Join};
+use crate::operation::OperationError;
+use crate::password::PasswordHash;
 use crate::sso::tests::{Idp, PERSON, SECRET};
 
 const ACCESS: &str = "/api/access";
@@ -312,6 +316,110 @@ async fn a_person_who_leaves_the_list_is_signed_out_at_once() {
         assert_eq!(send(remove.header(header::COOKIE, &admin)).await.0, 200);
         assert_eq!(server.stored()[1], None);
         assert_eq!(server.get(ACCESS, &admin).await.1["sso"], Value::Null);
+    })
+    .await;
+}
+
+/// What a sign-in opened and what needs none after it: the page that connects
+/// an account of GitHub, and the code for another server.
+struct Ways {
+    secret: String,
+    state: String,
+    code: String,
+}
+
+impl Server {
+    fn ways(&self) -> Ways {
+        let address = self.manager.start_connect_page(URL, None).unwrap();
+        let secret = address.rsplit_once('/').unwrap().1.to_owned();
+        let form = self.manager.connect_page(&secret).unwrap();
+        let state = form.action.rsplit_once("state=").unwrap().1.to_owned();
+        let code = self.center.make_code().unwrap();
+        Ways {
+            secret,
+            state,
+            code,
+        }
+    }
+
+    /// Whether `ways` are good, each as the one who has it uses it.
+    fn are_open(&self, ways: &Ways) -> [bool; 3] {
+        let created = Created {
+            code: "x".to_owned(),
+            state: ways.state.clone(),
+        };
+        let join = Join {
+            code: ways.code.clone(),
+            // A name that no server may have keeps the code good.
+            name: String::new(),
+        };
+        // A good answer of GitHub ends the page.
+        let page = self.manager.connect_page(&ways.secret);
+        let connected = self.manager.finish_connect(created);
+        let joined = self.center.join(&join);
+        [
+            page.is_some(),
+            !matches!(connected, Err(OperationError::State)),
+            !matches!(joined, Err(CenterError::Code)),
+        ]
+    }
+}
+
+/// Somebody who had the old password, token or place on the list may have
+/// opened them.
+#[tokio::test(flavor = "current_thread")]
+async fn a_change_of_the_sign_in_ends_what_the_old_one_opened() {
+    Server::run(async |server| {
+        let idp = server.with_sso(&["example.com"]).await;
+        let start = config();
+        let login = |password: &str| {
+            let admin = format!("web_admin_user = \"{USER}\"\n");
+            let hash = format!("web_admin_password_hash = \"{password}\"\n");
+            [format!("web_url = \"{URL}\"\n"), admin, hash].concat()
+        };
+        let hash = start.web_admin_password_hash.unwrap().to_string();
+        let token = format!("mcp_token_hash = \"{}\"\n", start.mcp_token_hash.unwrap());
+        let file = server.root.path().join(CONFIG);
+        fs::write(&file, login(&hash) + &token).unwrap();
+        let cookie = server.cookie().await;
+        let ask = async |path: &str, password: &str, body: Value| {
+            let mut body = body;
+            body["password"] = json!(password);
+            let asked = server.ask(path, &body).header(header::COOKIE, &cookie);
+            send(asked).await.0
+        };
+
+        let ways = server.ways();
+        server.reload();
+        assert_eq!(ask(REMOVE_MCP, "wrong", json!({})).await, 403);
+        assert_eq!(ask(REMOVE_SSO, "wrong", json!({})).await, 403);
+        let list = idp.change(&["example.org"]);
+        // Nothing changed. The answer of GitHub starts the operation, so it
+        // is not given here.
+        assert!(server.manager.connect_page(&ways.secret).is_some());
+
+        assert_eq!(ask(SET_SSO, PASSWORD, json!({ "sso": list })).await, 200);
+        assert_eq!(server.are_open(&ways), [false; 3], "another list");
+        let ways = server.ways();
+        assert_eq!(ask(REMOVE_SSO, PASSWORD, json!({})).await, 200);
+        assert_eq!(server.are_open(&ways), [false; 3], "no provider");
+        let ways = server.ways();
+        assert_eq!(ask(SET_MCP, PASSWORD, json!({})).await, 200);
+        server.reload();
+        assert_eq!(server.are_open(&ways), [false; 3], "another token");
+
+        // The file is changed by hand.
+        let ways = server.ways();
+        fs::write(&file, login(&hash)).unwrap();
+        server.reload();
+        assert_eq!(server.are_open(&ways), [false; 3], "no token");
+        let ways = server.ways();
+        let other = PasswordHash::new(NEW_PASSWORD).unwrap().to_string();
+        fs::write(&file, login(&other)).unwrap();
+        server.reload();
+        assert_eq!(server.are_open(&ways), [false; 3], "another password");
+        let ways = server.ways();
+        assert_eq!(server.are_open(&ways), [true; 3]);
     })
     .await;
 }

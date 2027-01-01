@@ -399,6 +399,11 @@ pub async fn serve<T: Terminal>(
     let (log_lines, mut told) = mpsc::unbounded_channel();
     let (links, mut linked) = mpsc::unbounded_channel();
     let center = Rc::clone(manager.center());
+    // The access lives longer than the operations of the manager may.
+    let ways = Rc::downgrade(&manager);
+    access.on_change(move || {
+        ways.upgrade().inspect(|manager| manager.end_open_ways());
+    });
     // They count apart from the connections of browsers. There are at most
     // as many as members, since a new one of a member ends its old one.
     let mut members = JoinSet::new();

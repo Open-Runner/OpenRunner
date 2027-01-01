@@ -210,7 +210,7 @@ Without the web interface, do this on the server:
 
 The address is `<address of the web interface>/mcp`, for example `http://127.0.0.1:8090/mcp` or `https://runner.example.com/mcp`. The [SSH tunnel and the reverse proxy](#opening-the-web-interface) work for it in the same way.
 
-To replace a lost token, make a new one in the same way. The old token then stops working.
+To replace a lost token, make a new one in the same way. The old token then stops working. A change of the password, the token, or the SSO settings also ends an open address that connects a GitHub account and the code for another server.
 
 ### Connecting a Client
 

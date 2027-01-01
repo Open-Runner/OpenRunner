@@ -109,6 +109,8 @@ pub struct Access {
     mcp_token: RefCell<Option<TokenHash>>,
     open: RefCell<Vec<Session>>,
     sso: OnceCell<Sso>,
+    /// Hears that the login or the token changed.
+    changed: OnceCell<Box<dyn Fn()>>,
     /// Lets one password be checked at a time, so that logins take one
     /// processor at most.
     checking: Arc<Mutex<()>>,
@@ -123,6 +125,7 @@ impl Access {
             mcp_token: RefCell::new(config.mcp_token_hash.clone()),
             open: RefCell::default(),
             sso: OnceCell::new(),
+            changed: OnceCell::new(),
             checking: Arc::default(),
         }
     }
@@ -131,6 +134,12 @@ impl Access {
     /// counts.
     pub fn use_sso(&self, sso: Sso) {
         self.sso.set(sso).ok();
+    }
+
+    /// Calls `hear` after each change of the login of the admin or of the
+    /// token for MCP. Only the first call counts.
+    pub fn on_change(&self, hear: impl Fn() + 'static) {
+        self.changed.set(Box::new(hear)).ok();
     }
 
     /// The login provider; none in a process that has no web interface.
@@ -143,13 +152,18 @@ impl Access {
     /// every session of the admin.
     pub fn update(&self, config: &Config) {
         self.url.replace(config.web_url.clone());
-        self.mcp_token.replace(config.mcp_token_hash.clone());
+        let token = config.mcp_token_hash.clone();
+        let old_token = self.mcp_token.replace(token.clone());
         let credentials = config.credentials();
-        if *self.credentials.borrow() != credentials {
+        let is_new_login = *self.credentials.borrow() != credentials;
+        if is_new_login {
             self.open
                 .borrow_mut()
                 .retain(|session| !session.is_of_admin());
             self.credentials.replace(credentials);
+        }
+        if is_new_login || old_token != token {
+            self.changed.get().inspect(|hear| hear());
         }
     }
 

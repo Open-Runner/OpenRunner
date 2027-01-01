@@ -170,6 +170,7 @@ pub(super) async fn answer(
         AccessPath::Sso => set_sso(request, asker).await,
         AccessPath::RemoveMcpToken | AccessPath::RemoveSso => remove(path, request, asker).await,
     }?;
+    site.manager.end_open_ways();
     site.log(
         LogLevel::Info,
         format!("{} changed the login of the web interface", user.name),
