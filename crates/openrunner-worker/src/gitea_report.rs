@@ -228,22 +228,34 @@ impl GiteaSender {
     }
 
     /// Every new line, and the state after each part of them: only the state
-    /// tells the server which step the lines belong to.
+    /// tells the server which step the lines belong to. It is sent also when
+    /// the lines are refused, because only its answer tells that the server
+    /// ended the task, and such a server takes no line any more.
     async fn send_news(&self) -> Result<(), QueueError> {
         loop {
             self.progress.borrow_mut().waiting_since = None;
-            let part = self.read().await?;
-            let is_cut = part.is_cut;
-            if !part.rows.is_empty() {
-                self.send_part(part, false).await?;
-            }
+            let sent = self.send_next().await;
             if self.progress.borrow().needs_report() {
-                self.send_running().await?;
+                let told = self.send_running().await;
+                // The refused lines are the cause that is reported.
+                if sent.is_ok() {
+                    told?;
+                }
             }
-            if !is_cut || self.ended.get() != TaskResult::Unspecified {
+            if !sent? || self.ended.get() != TaskResult::Unspecified {
                 return Ok(());
             }
         }
+    }
+
+    /// The next part of the new lines; whether there is more to read already.
+    async fn send_next(&self) -> Result<bool, QueueError> {
+        let part = self.read().await?;
+        let is_cut = part.is_cut;
+        if !part.rows.is_empty() {
+            self.send_part(part, false).await?;
+        }
+        Ok(is_cut)
     }
 
     async fn send_rest(&self) -> Result<(), QueueError> {

@@ -12,6 +12,7 @@
 - The token of a Forgejo job is no longer sent to `data.forgejo.org`, or to another server that the administrator chose for the actions. Only the server of the job gets it.
 - `fromJSON` refuses a text that is nested deeper than 64 levels, as the official runner does. Such a text, for example in an issue comment, could end the service and all its jobs before.
 - `fromJSON` of an object with many keys, and a step that writes many outputs, no longer stop the service and all its jobs for seconds to minutes.
+- A Gitea or Forgejo job that the server ended for its time stops here too. It could run on before, because the refused log kept OpenRunner from hearing the end.
 
 ## [2.0.0] - 2027-01-01
 

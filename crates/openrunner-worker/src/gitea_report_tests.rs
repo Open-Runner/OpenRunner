@@ -400,6 +400,34 @@ async fn a_running_task_tells_no_result_and_hears_its_end_once() {
     assert_eq!(bench.server.last_state()["result"], "RESULT_CANCELLED");
 }
 
+/// A server that ends a task for its time archives the log, so every later
+/// line is refused. Only the answer to a state tells the end.
+#[tokio::test(flavor = "current_thread")]
+async fn a_task_whose_log_is_refused_still_tells_its_state_and_hears_its_end() {
+    let bench = Bench::new().await;
+    let mut timeline = bench.timeline();
+    let mut step = timeline.step(FIRST, "First").unwrap();
+    timeline.start(&mut step);
+    bench.sender().send_news().await.unwrap();
+    bench.server.with(|server| server.sealed = true);
+
+    // The server takes no line, but it has to know that the task is alive.
+    timeline.output(&mut step, "one").unwrap();
+    let states = bench.server.with(|server| server.states.len());
+    let error = bench.sender().send_news().await.unwrap_err();
+    assert!(error.to_string().contains("archived"), "{error}");
+    assert_eq!(bench.server.with(|server| server.states.len()), states + 1);
+    assert!(bench.ended.borrow().is_empty());
+
+    bench
+        .server
+        .with(|server| server.result = Some("RESULT_FAILURE"));
+    timeline.output(&mut step, "two").unwrap();
+    bench.sender().send_news().await.unwrap_err();
+    assert_eq!(*bench.ended.borrow(), [TaskResult::Failure]);
+    assert_eq!(bench.server.contents(), [] as [String; 0]);
+}
+
 #[tokio::test(flavor = "current_thread")]
 async fn a_server_that_lost_the_log_gets_no_gap() {
     let bench = Bench::new().await;
