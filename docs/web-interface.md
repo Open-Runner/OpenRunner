@@ -76,8 +76,8 @@ People can sign in with the account of their organization. It works with each pr
 
 You need the [public address with HTTPS](#through-a-reverse-proxy-with-https) in `web_url`, because the provider sends the browser back to it.
 
-1. Open **Settings**, then **Sign-in**, and select **Set up SSO**. The window shows the redirect URI, for example `https://runner.example.com/sso/callback`.
-2. At your provider, register a web application with this redirect URI. The provider gives you a client ID and a client secret.
+1. Open **Settings**, then **Sign-in**, and select **Set up SSO**. The window shows the redirect URI, for example `https://runner.example.com/sso/callback`, and the back-channel logout URL.
+2. At your provider, register a web application with this redirect URI. When the provider has a field for a back-channel logout URL, [type the second address there](#signing-out-with-sso). The provider gives you a client ID and a client secret.
 3. Type the address of the provider, the client ID, and the client secret into the window:
 
     | Provider           | Address of the provider                              |
@@ -95,10 +95,22 @@ You need the [public address with HTTPS](#through-a-reverse-proxy-with-https) in
 The login page then shows **Sign in with SSO** above the password. You do not restart the service.
 
 - **Rights**: Everyone who signs in can do all that the admin can do. The service log names each person who signs in.
-- **Sessions**: A session ends 12 hours after the login. It ends at once when you take the person off the list or turn SSO off.
+- **Sessions**: A session ends 12 hours after the login. It ends at once when you take the person off the list or turn SSO off, and when the provider [tells of a sign-out](#signing-out-with-sso).
 - **Password**: The password stays as the second way in, for the time when the provider does not work.
 - **Groups**: The list has only addresses and domains. Groups of the provider are not read.
 - **Verified addresses**: The provider must tell that it verified the address. Microsoft Entra ID does not tell it, so there only the address of one tenant is accepted, whose addresses your own admin sets. At Google, a private account with the address of your company is refused. Authentik calls every address not verified until you [change that](https://docs.goauthentik.io/add-secure-apps/providers/oauth2/verify-email-address/).
+
+### Signing Out with SSO
+
+When a person signs out at the provider, or an admin there ends the session or disables the account, the provider can tell the service at once. The session of the web interface ends then. Without this, it can stay open for up to 12 hours.
+
+Type the back-channel logout URL, for example `https://runner.example.com/sso/backchannel-logout`, into the settings of the application at the provider. The provider must reach this address. You can add it to an application that is already registered, and you change nothing on the server.
+
+- The provider must sign its message with `RS256`, which is the default of OpenID Connect. The service refuses a message without a right signature, and one without the time at which it ends (`exp`).
+- Keycloak calls the field **Backchannel logout URL**.
+- The documents of Google and Microsoft Entra ID name no back-channel logout. There, the session ends after 12 hours or when you take the person off the list.
+- When you turn SSO off, also remove the address at the provider, because it can report each refused message as an error.
+- With `log_level = "debug"`, the service log tells why a message was refused.
 
 ### Confirming a Change
 

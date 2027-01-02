@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aws_lc_rs::constant_time::verify_slices_are_equal;
+use openrunner_protocol::oidc::logout::ProviderSession;
 use tokio::sync::{Mutex, Semaphore};
 use tokio::time::Instant;
 
@@ -53,6 +54,8 @@ enum Opener {
     Admin,
     Person {
         person: Person,
+        /// The session at the provider, which can end before this one.
+        origin: ProviderSession,
         since: Instant,
         /// When the person signed in again to confirm a change.
         confirmed: Option<Instant>,
@@ -233,14 +236,20 @@ impl Access {
         self.open_session(Opener::Admin).map(Some)
     }
 
-    /// The token of a new session of `person`, whom the login provider named.
+    /// The token of a new session of `person`, whom the login provider named
+    /// with the session `origin`.
     ///
     /// # Errors
     ///
     /// Fails when the system gives no random bytes.
-    pub fn sign_in(&self, person: Person) -> Result<String, PasswordError> {
+    pub fn sign_in(
+        &self,
+        person: Person,
+        origin: ProviderSession,
+    ) -> Result<String, PasswordError> {
         self.open_session(Opener::Person {
             person,
+            origin,
             since: Instant::now(),
             confirmed: None,
         })
@@ -248,17 +257,21 @@ impl Access {
 
     /// Takes a new login of `person` as the word of the one who uses the
     /// session with the digest `id`, and tells whether it is the same person.
+    /// The session belongs to `origin` then, because a new login can open a
+    /// new session at the provider.
     #[must_use]
-    pub fn confirm(&self, id: &[u8], person: &Person) -> bool {
+    pub fn confirm(&self, id: &[u8], person: &Person, origin: ProviderSession) -> bool {
         let mut open = self.open.borrow_mut();
         self.end_unused(&mut open);
         let opener = open.iter_mut().find(|session| session.id == id);
         match opener.map(|session| &mut session.opener) {
             Some(Opener::Person {
                 person: known,
+                origin: known_origin,
                 confirmed,
                 ..
             }) if known == person => {
+                *known_origin = origin;
                 *confirmed = Some(Instant::now());
                 true
             }
@@ -406,6 +419,23 @@ impl Access {
             };
             may_stay && !session.left().is_zero()
         });
+    }
+
+    /// Ends each session that came from the session `ended` at the login
+    /// provider, and tells whose they were. None of the admin is one.
+    pub fn end_from(&self, ended: &ProviderSession) -> Vec<String> {
+        let mut people = Vec::new();
+        self.open.borrow_mut().retain(|session| {
+            let Opener::Person { person, origin, .. } = &session.opener else {
+                return true;
+            };
+            let has_ended = ended.covers(origin);
+            if has_ended {
+                people.push(person.email.clone());
+            }
+            !has_ended
+        });
+        people
     }
 
     /// Ends the session of `token`.

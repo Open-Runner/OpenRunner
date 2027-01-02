@@ -16,6 +16,7 @@ const REMOVE_SSO: &str = "/api/access/sso/remove";
 const CONFIRM: &str = "/api/access/confirm";
 const START: &str = "/api/sso/start";
 const STATE: &str = "/api/sso";
+const NOTICE: &str = "/sso/backchannel-logout";
 const HOST: &str = "runner.example.com";
 const NEW_PASSWORD: &str = "another long password";
 
@@ -63,11 +64,22 @@ impl Server {
 
     /// Starts a login with `path`, signs `email` in and comes back.
     async fn through(&self, idp: &Idp, path: &str, email: &str, cookie: &str) -> Back {
+        self.named(idp, path, (email, &json!({})), cookie).await
+    }
+
+    /// As [`Self::through`], with more claims in the ID token.
+    async fn named(
+        &self,
+        idp: &Idp,
+        path: &str,
+        (email, claims): (&str, &Value),
+        cookie: &str,
+    ) -> Back {
         let asked = self.outside(path, &json!({ "place": "settings" }), cookie);
         let (status, headers, body) = send(asked).await;
         assert_eq!(status, 200, "{body}");
         let address = body["address"].as_str().unwrap();
-        let query = idp.sign_in(address, email, &json!({})).await;
+        let query = idp.sign_in(address, email, claims).await;
         let set = cookies(&headers);
         let ticket = set.iter().find(|one| one.contains("-sso="));
         self.back(&query, ticket.unwrap()).await
@@ -78,6 +90,23 @@ impl Server {
         let (page, mut set) = self.through(idp, START, PERSON, "").await;
         assert_eq!((page.as_str(), set.len()), ("/", 1));
         set.remove(0)
+    }
+
+    /// The cookie of a session of `email` that came from the session `sid` of
+    /// `account` at the provider.
+    async fn person_of(&self, idp: &Idp, email: &str, sid: &str, account: &str) -> String {
+        let claims = json!({ "sid": sid, "sub": account });
+        let (_, mut set) = self.named(idp, START, (email, &claims), "").await;
+        set.remove(0)
+    }
+
+    /// What the provider sends from server to server.
+    fn told(&self, form: &str) -> RequestBuilder {
+        let told = self
+            .request(Method::POST, NOTICE)
+            .header(header::HOST, HOST);
+        told.header(header::CONTENT_TYPE, "application/x-www-form-urlencoded")
+            .body(form.to_owned())
     }
 
     /// Takes the lines that the web server wrote as warnings.
@@ -462,6 +491,8 @@ async fn the_page_sees_the_settings_but_no_secret() {
         });
         assert_eq!(shown["sso"], expected);
         assert_eq!(shown["redirect"], "https://runner.example.com/sso/callback");
+        let notice = "https://runner.example.com/sso/backchannel-logout";
+        assert_eq!(shown["logout_notice"], notice);
         assert_eq!(shown["admin"], USER);
         assert!(!shown.to_string().contains(SECRET), "{shown}");
         assert!(!shown.to_string().contains("pbkdf2"), "{shown}");
@@ -481,6 +512,85 @@ async fn without_an_outside_address_no_provider_can_be_set() {
         let asked = asked.header(header::COOKIE, server.cookie().await);
         assert_eq!(refusal(asked).await, refused_with(409, "no_web_url"));
         assert_eq!(server.stored()[1], None);
+    })
+    .await;
+}
+
+/// `OpenID` Connect Back-Channel Logout 1.0, 2.7 and 2.8.
+#[tokio::test(flavor = "current_thread")]
+async fn a_sign_out_at_the_provider_ends_the_session_it_names() {
+    Server::run(async |server| {
+        let idp = server.with_sso(&["example.com"]).await;
+        let admin = server.cookie().await;
+        let first = server.person_of(&idp, PERSON, "s1", "account-1").await;
+        let second = server.person_of(&idp, PERSON, "s2", "account-1").await;
+        let other = server
+            .person_of(&idp, "other@example.com", "s3", "account-2")
+            .await;
+        let all = [&admin, &first, &second, &other];
+        let open = async || {
+            let mut open = Vec::new();
+            for cookie in all {
+                open.push(server.session(cookie).await.0 == 200);
+            }
+            open
+        };
+        let tell = async |changed: Value| {
+            let form = format!("more=x&logout_token={}", idp.notice(&changed));
+            send(server.told(&form)).await.0
+        };
+        assert_eq!(tell(json!({})).await, 200);
+        assert_eq!(open().await, [true, false, true, true]);
+        // A repeated notice and one of a session that was never here.
+        assert_eq!(tell(json!({})).await, 200);
+        assert_eq!(tell(json!({ "sid": "s9" })).await, 200);
+        assert_eq!(open().await, [true, false, true, true]);
+        assert_eq!(tell(json!({ "sid": null })).await, 200);
+        assert_eq!(open().await, [true, false, false, true]);
+    })
+    .await;
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn what_the_provider_did_not_sign_ends_no_session() {
+    Server::run(async |server| {
+        let off = refused_with(404, "not_found");
+        assert_eq!(refusal(server.told("logout_token=a")).await, off);
+        let idp = server.with_sso(&["example.com"]).await;
+        let person = server.person_of(&idp, PERSON, "s1", "account-1").await;
+        let right = idp.notice(&json!({}));
+        let (signed, signature) = right.rsplit_once('.').unwrap();
+        let unsigned = format!("{signed}.");
+        let changed = idp.notice(&json!({ "aud": "other" }));
+        let bad = refused_with(400, "bad_request");
+        for form in [
+            String::new(),
+            "logout_token=".to_owned(),
+            format!("token={right}"),
+            format!("logout_token={right}&logout_token={right}"),
+            format!("logout_token={unsigned}"),
+            format!("logout_token={signed}x.{signature}"),
+            format!("logout_token={changed}"),
+        ] {
+            assert_eq!(refusal(server.told(&form)).await, bad, "{form}");
+        }
+        let long = format!("logout_token={}", "a".repeat(MAX_BODY));
+        let long = refusal(server.told(&long)).await;
+        assert_eq!(long, refused_with(413, "too_large"));
+
+        let form = format!("logout_token={right}");
+        let as_json = server.request(Method::POST, NOTICE);
+        let as_json = as_json.header(header::CONTENT_TYPE, "application/json");
+        assert_eq!(refusal(as_json.body(form.clone())).await, bad);
+        let page = server.told(&form).header(header::ORIGIN, URL);
+        assert_eq!(refusal(page).await, refused_with(403, "wrong_origin"));
+        let host = server.request(Method::POST, NOTICE);
+        let host = host.header(header::HOST, "evil.test").body(form);
+        assert_eq!(refusal(host).await, refused_with(403, "unknown_host"));
+        let read = server.request(Method::GET, NOTICE);
+        assert_eq!(refusal(read).await, refused_with(405, "wrong_method"));
+        assert_eq!(server.session(&person).await.0, 200);
+        assert_eq!(server.warnings(), "");
     })
     .await;
 }

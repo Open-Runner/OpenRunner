@@ -864,11 +864,11 @@ async fn answer_mcp(request: Request<Incoming>, site: &Site) -> Result<Answer, R
     Ok(answer)
 }
 
-/// Refuses what a page sends to a path of the members: a server is no
+/// Refuses what a page sends to a path of other servers: a server is no
 /// browser and names no origin.
-fn check_member<B>(request: &Request<B>, site: &Site) -> Result<(), Refusal> {
+fn check_server<B>(request: &Request<B>, site: &Site) -> Result<(), Refusal> {
     check_host(request.headers(), site)?;
-    // Without a login no code was ever given out.
+    // Without a login no server has anything to do here.
     if !site.access.has_login() {
         return Err(NOT_FOUND);
     }
@@ -880,7 +880,7 @@ fn check_member<B>(request: &Request<B>, site: &Site) -> Result<(), Refusal> {
 
 /// Takes a server that brings a code of this center as a member.
 async fn join(request: Request<Incoming>, site: &Site) -> Result<Answer, Refusal> {
-    check_member(&request, site)?;
+    check_server(&request, site)?;
     check_method(&request, "POST")?;
     let join: Join = read_as(request).await?;
     serialized(Ok(site.manager.center().join(&join)?))
@@ -888,7 +888,7 @@ async fn join(request: Request<Incoming>, site: &Site) -> Result<Answer, Refusal
 
 /// Lets the member with the token of the request leave.
 fn leave(request: &Request<Incoming>, site: &Site) -> Result<Answer, Refusal> {
-    check_member(request, site)?;
+    check_server(request, site)?;
     check_method(request, "POST")?;
     let token = bearer(request.headers()).ok_or(NO_MEMBER)?;
     let center = site.manager.center();
@@ -902,7 +902,7 @@ fn leave(request: &Request<Incoming>, site: &Site) -> Result<Answer, Refusal> {
 
 /// Changes the connection of a member with its token to a websocket.
 fn link(mut request: Request<Incoming>, site: &Site) -> Result<Answer, Refusal> {
-    check_member(&request, site)?;
+    check_server(&request, site)?;
     check_method(&request, "GET")?;
     let token = bearer(request.headers()).ok_or(NO_MEMBER)?;
     let member = match site.manager.center().known(token)? {
@@ -930,6 +930,7 @@ async fn route(request: Request<Incoming>, site: &Site) -> Result<Answer, Refusa
         center::JOIN_PATH => return join(request, site).await,
         center::LINK_PATH => return link(request, site),
         center::LEAVE_PATH => return leave(&request, site),
+        sso::NOTICE => return paths::hear(request, site).await,
         _ => {}
     }
     check_source(&request, site)?;
@@ -1483,10 +1484,24 @@ async fn read_as<T: DeserializeOwned>(request: Request<impl Sent>) -> Result<T, 
 }
 
 async fn read_json(request: Request<impl Sent>) -> Result<Bytes, Refusal> {
-    let kind = only_value(request.headers(), &header::CONTENT_TYPE).unwrap_or_default();
-    let kind = kind.split(';').next().unwrap_or_default().trim();
-    if !kind.eq_ignore_ascii_case("application/json") {
-        return Err(NOT_JSON);
+    read_kind(request, "application/json", NOT_JSON).await
+}
+
+/// The body of a request that is an HTML form.
+async fn read_form(request: Request<impl Sent>) -> Result<Bytes, Refusal> {
+    read_kind(request, "application/x-www-form-urlencoded", BAD_REQUEST).await
+}
+
+/// The body of `request`, which `other` refuses when it is not of `kind`.
+async fn read_kind(
+    request: Request<impl Sent>,
+    kind: &str,
+    other: Refusal,
+) -> Result<Bytes, Refusal> {
+    let named = only_value(request.headers(), &header::CONTENT_TYPE).unwrap_or_default();
+    let named = named.split(';').next().unwrap_or_default().trim();
+    if !named.eq_ignore_ascii_case(kind) {
+        return Err(other);
     }
     match Limited::new(request.into_body(), MAX_BODY).collect().await {
         Ok(body) => Ok(body.to_bytes()),

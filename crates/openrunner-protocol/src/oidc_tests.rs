@@ -40,6 +40,7 @@ fn provider(issuer: &str) -> Provider {
         authorization: Url::parse("https://sso.example.com/authorize?tenant=one").unwrap(),
         token: Url::parse("https://sso.example.com/token").unwrap(),
         userinfo: None,
+        keys: None,
         proof: Proof::Basic,
         tells_login_time: false,
         names_itself: false,
@@ -380,7 +381,7 @@ async fn exchanged(
     methods: &[&str],
     secret: Option<&str>,
 ) -> (
-    Result<String, OidcError>,
+    Result<Login, OidcError>,
     HashMap<String, String>,
     Option<String>,
 ) {
@@ -438,7 +439,7 @@ async fn a_code_is_exchanged_with_the_proof_that_the_provider_takes() {
 
     let (email, sent, proof) =
         exchanged(&["client_secret_post", "client_secret_basic"], Some(SECRET)).await;
-    assert_eq!(email.unwrap(), "person@example.com");
+    assert_eq!(email.unwrap().email, "person@example.com");
     assert_eq!(sent, fields(&[]));
     let pair = STANDARD.encode("openrunner-panel:client+secret%2Ffor%3Atests");
     assert_eq!(proof, Some(format!("Basic {pair}")));
@@ -493,7 +494,7 @@ async fn a_refused_code_and_an_answer_without_a_token_name_nobody() {
 
 /// The address of a person for an ID token with the changes of `changed`, at a
 /// provider that tells `more` at its userinfo endpoint.
-async fn with_userinfo(changed: &Value, more: ResponseTemplate) -> Result<String, OidcError> {
+async fn with_userinfo(changed: &Value, more: ResponseTemplate) -> Result<Login, OidcError> {
     let tls = TlsMock::start().await;
     let body = told(&tls, &json!({ "userinfo_endpoint": tls.url("/userinfo") }));
     let found = discovered(&tls, ResponseTemplate::new(200).set_body_json(body)).await?;
@@ -520,11 +521,11 @@ async fn an_address_that_the_id_token_leaves_out_comes_from_the_userinfo() {
     let missing = json!({ "email": null, "email_verified": null });
     for changed in [missing.clone(), json!({ "email_verified": null })] {
         let email = with_userinfo(&changed, told(right.clone())).await;
-        assert_eq!(email.unwrap(), "other@example.com", "{changed}");
+        assert_eq!(email.unwrap().email, "other@example.com", "{changed}");
     }
     // A complete ID token needs no second answer.
     let email = with_userinfo(&json!({}), ResponseTemplate::new(500)).await;
-    assert_eq!(email.unwrap(), "person@example.com");
+    assert_eq!(email.unwrap().email, "person@example.com");
 
     for (key, value) in [
         ("sub", json!("account-2")),
@@ -566,5 +567,25 @@ async fn a_confirmation_needs_the_time_of_the_login_when_the_provider_can_tell_i
         assert!(read(&provider, &json!({}), None).is_ok());
         let timed = json!({ "auth_time": NOW - 10 });
         assert!(read(&provider, &timed, Some(NOW - 20)).is_ok());
+    }
+}
+
+/// The session comes from the ID token, also when the address does not
+/// (`OpenID` Connect Back-Channel Logout 1.0, 2.1). A login needs none.
+#[tokio::test(flavor = "current_thread")]
+async fn a_login_tells_the_session_at_the_provider() {
+    let more = json!({ "sub": "account-1", "sid": "other", "email": "a@example.com",
+        "email_verified": true });
+    for (sid, expected) in [
+        (json!("session-1"), Some("session-1")),
+        (Value::Null, None),
+        (json!(7), None),
+    ] {
+        let changed = json!({ "sid": sid, "email": null });
+        let more = ResponseTemplate::new(200).set_body_json(more.clone());
+        let login = with_userinfo(&changed, more).await.unwrap();
+        assert_eq!(login.email, "a@example.com");
+        assert_eq!(login.session.id.as_deref(), expected, "{changed}");
+        assert_eq!(login.session.account.as_deref(), Some("account-1"));
     }
 }

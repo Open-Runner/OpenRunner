@@ -7,7 +7,10 @@ use std::fmt;
 use aws_lc_rs::encoding::AsDer as _;
 use aws_lc_rs::rand::SystemRandom;
 use aws_lc_rs::rsa::{KeyPair, KeySize};
-use aws_lc_rs::signature::{RSA_PKCS1_SHA256, RSA_PSS_SHA256, RsaEncoding};
+use aws_lc_rs::signature::{
+    RSA_PKCS1_2048_8192_SHA256, RSA_PKCS1_SHA256, RSA_PSS_SHA256, RsaEncoding,
+    RsaPublicKeyComponents,
+};
 use base64::Engine as _;
 use base64::engine::general_purpose::STANDARD as BASE64;
 
@@ -123,6 +126,19 @@ impl PublicKey {
             BASE64.encode(&self.modulus),
             BASE64.encode(&self.exponent)
         )
+    }
+
+    /// Whether `signature` is the one of `message` with
+    /// [`SigningAlgorithm::Rs256`]. No key below [`MIN_KEY_BITS`] stands for
+    /// anything.
+    #[must_use]
+    pub fn verifies(&self, message: &[u8], signature: &[u8]) -> bool {
+        let key = RsaPublicKeyComponents {
+            n: der::strip_leading_zeros(&self.modulus),
+            e: der::strip_leading_zeros(&self.exponent),
+        };
+        key.verify(&RSA_PKCS1_2048_8192_SHA256, message, signature)
+            .is_ok()
     }
 }
 

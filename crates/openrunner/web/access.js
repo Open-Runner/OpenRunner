@@ -229,12 +229,13 @@ function ssoDialog(access, done, signal) {
     await post("/api/access/sso", { password, sso });
     done();
   };
-  const redirect = el("div", { class: "field" }, el("p", {}, text("redirect")), line(access.redirect));
+  const address = (name, value) => el("div", { class: "field" }, el("p", {}, text(name)), line(value));
+  const addresses = [address("redirect", access.redirect), address("logout_notice", access.logout_notice)];
   const named = { issuer, client_id: client, client_secret: secret, allowed };
   const names = Object.fromEntries(
     Object.entries(named).map(([name, { control }]) => [name, { name: text(name), control }]),
   );
-  const parts = [redirect, issuer.element, client.element, secret.element, allowed.element];
+  const parts = [...addresses, issuer.element, client.element, secret.element, allowed.element];
   askWithWord({ title: text("title"), action: text("save"), parts, names, send, access }, signal);
 }
 

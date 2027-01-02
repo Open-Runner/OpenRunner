@@ -11,6 +11,7 @@ use std::fmt;
 use std::io;
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
+use std::sync::Arc;
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
 use aws_lc_rs::aead::{AES_256_GCM, Aad, NONCE_LEN, Nonce, RandomizedNonceKey};
@@ -19,14 +20,22 @@ use aws_lc_rs::rand;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use openrunner_protocol::github::Secret;
+use openrunner_protocol::oidc::logout::ProviderSession;
 use openrunner_protocol::oidc::{self, Attempt, OidcError, Provider, Registered};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
+use tokio::sync::Mutex;
+use tokio::task::JoinError;
 use tokio::time::Instant;
 
 use crate::files::{self, FileError};
 use crate::password::PasswordError;
 use crate::token;
+
+#[path = "sso_logout.rs"]
+mod logout;
+
+pub use logout::NOTICE;
 
 const FILE: &str = "sso.json";
 
@@ -74,6 +83,8 @@ pub enum SsoError {
     Random(#[from] PasswordError),
     #[error("the secrets of the login cannot be protected")]
     Seal,
+    #[error(transparent)]
+    Task(#[from] JoinError),
 }
 
 /// The settings as the file holds them.
@@ -272,6 +283,8 @@ pub struct Person {
 #[derive(Debug, PartialEq, Eq)]
 pub struct Done {
     pub person: Person,
+    /// The session that the person has at the provider.
+    pub session: ProviderSession,
     pub purpose: Purpose,
 }
 
@@ -315,6 +328,7 @@ pub struct Sso {
     /// Whether there is a file that cannot be used.
     is_broken: Cell<bool>,
     provider: RefCell<Option<(Provider, Instant)>>,
+    keys: Arc<Mutex<logout::Known>>,
 }
 
 impl Sso {
@@ -340,6 +354,7 @@ impl Sso {
             settings: RefCell::new(settings.map(Rc::new)),
             is_broken: Cell::new(failure.is_some()),
             provider: RefCell::default(),
+            keys: Arc::default(),
         };
         Ok((sso, failure))
     }
@@ -460,7 +475,7 @@ impl Sso {
         let redirect = format!("{origin}{CALLBACK}");
         let secret = settings.client_secret.clone().map(Secret::new);
         let client = registered(&settings, secret.as_ref(), &redirect);
-        let email = provider
+        let login = provider
             .exchange(&self.http, &client, &ticket.attempt(), &code, now)
             .await?;
         // The admin may have changed the settings in the meantime.
@@ -468,15 +483,16 @@ impl Sso {
         if !current.is_same_client(&settings) {
             return Err(SsoError::Changed);
         }
-        if !current.allows(&email) {
-            return Err(SsoError::NotAllowed(email));
+        if !current.allows(&login.email) {
+            return Err(SsoError::NotAllowed(login.email));
         }
         Ok(Done {
             person: Person {
-                email,
+                email: login.email,
                 issuer: current.issuer.clone(),
                 client_id: current.client_id.clone(),
             },
+            session: login.session,
             purpose: ticket.purpose,
         })
     }

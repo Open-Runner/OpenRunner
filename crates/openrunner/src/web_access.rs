@@ -8,12 +8,13 @@ use std::time::SystemTime;
 
 use hyper::body::Incoming;
 use hyper::{Request, StatusCode};
+use openrunner_protocol::oidc::OidcError;
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::{
     Answer, BAD_REQUEST, FILE_CHANGED, INVALID_SETTING, Refusal, Site, WRONG_PASSWORD, cookie,
-    json_answer, read_as, set_cookie, set_cookie_for, text_answer,
+    json_answer, read_as, read_form, set_cookie, set_cookie_for, text_answer,
 };
 use crate::access::{Access, User, Word};
 use crate::config::LogLevel;
@@ -94,7 +95,8 @@ impl From<SsoError> for Refusal {
             | SsoError::NotAllowed(_)
             | SsoError::File(_)
             | SsoError::Random(_)
-            | SsoError::Seal => Self::internal(&error),
+            | SsoError::Seal
+            | SsoError::Task(_) => Self::internal(&error),
         }
     }
 }
@@ -293,6 +295,7 @@ fn shown(user: &User, site: &Site) -> Answer {
         "sso": settings,
         "sso_is_broken": sso.is_some_and(Sso::is_broken),
         "redirect": access.url().map(|url| format!("{url}{}", sso::CALLBACK)),
+        "logout_notice": access.url().map(|url| format!("{url}{}", sso::NOTICE)),
     }))
 }
 
@@ -381,6 +384,43 @@ pub(super) async fn finish(request: &Request<Incoming>, site: &Site) -> Result<A
     Ok(answer)
 }
 
+/// Takes what the provider tells from server to server about a person who
+/// signed out there (`OpenID` Connect Back-Channel Logout 1.0). A right notice
+/// is answered as such also when no session is open any more, because the
+/// provider repeats it otherwise.
+pub(super) async fn hear(request: Request<Incoming>, site: &Site) -> Result<Answer, Refusal> {
+    super::check_server(&request, site)?;
+    super::check_method(&request, "POST")?;
+    let sso = site.access.sso().filter(|sso| sso.settings().is_some());
+    let sso = sso.ok_or(super::NOT_FOUND)?;
+    let form = read_form(request).await?;
+    let token = only_field(&form, "logout_token").ok_or(BAD_REQUEST)?;
+    let ended = match sso.ended(&token, SystemTime::now()).await {
+        Ok(ended) => ended,
+        Err(SsoError::Provider(reason @ OidcError::Notice(_))) => {
+            // Everybody can send one.
+            let line = format!("A notice of a sign-out was refused: {reason}");
+            site.log(LogLevel::Debug, &line);
+            return Err(BAD_REQUEST);
+        }
+        Err(error) => return Err(error.into()),
+    };
+    for email in site.access.end_from(&ended) {
+        let line = format!("{email} was signed out by the login provider");
+        site.log(LogLevel::Info, &line);
+    }
+    Ok(json_answer(&json!({})))
+}
+
+/// The value of the field `name`, when `form` has it once.
+fn only_field(form: &[u8], name: &str) -> Option<String> {
+    let mut values = url::form_urlencoded::parse(form).filter(|(known, _)| known == name);
+    match (values.next(), values.next()) {
+        (Some((_, value)), None) => Some(value.into_owned()),
+        _ => None,
+    }
+}
+
 /// The page to go on with, and the token of the session that the login
 /// opened.
 async fn finished(
@@ -395,16 +435,20 @@ async fn finished(
     let done = sso
         .finish(&origin, query, ticket, SystemTime::now())
         .await?;
-    let Done { person, purpose } = done;
+    let Done {
+        person,
+        session: origin,
+        purpose,
+    } = done;
     match purpose {
         Purpose::SignIn => {
             let line = format!("{} signed in through the login provider", person.email);
-            let token = access.sign_in(person)?;
+            let token = access.sign_in(person, origin)?;
             site.log(LogLevel::Info, &line);
             Ok(("/", Some(token)))
         }
         Purpose::Confirm { session, place } => {
-            if !access.confirm(&session, &person) {
+            if !access.confirm(&session, &person, origin) {
                 return Err(SsoError::Ticket);
             }
             let page = match place {
@@ -418,7 +462,6 @@ async fn finished(
 
 /// The name of `error` for the page.
 const fn reason(error: &SsoError) -> &'static str {
-    use openrunner_protocol::oidc::OidcError;
     match error {
         SsoError::NotAllowed(_) => "not_allowed",
         SsoError::Provider(OidcError::NoEmail | OidcError::Unverified) => "no_email",

@@ -1,6 +1,10 @@
 //! Expected requests and refusals come from `OpenID` Connect Core 1.0
-//! (3.1.2), RFC 6749 (4.1.2) and RFC 9207 (2.4).
+//! (3.1.2), RFC 6749 (4.1.2), RFC 9207 (2.4) and `OpenID` Connect Back-Channel
+//! Logout 1.0 (2.4, 2.6).
 
+use std::sync::OnceLock;
+
+use openrunner_protocol::key::{RunnerKey, SigningAlgorithm};
 use openrunner_testkit::TlsMock;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -15,6 +19,12 @@ pub(crate) const ORIGIN: &str = "https://runner.example.com";
 pub(crate) const PERSON: &str = "person@example.com";
 const CLIENT: &str = "openrunner-panel";
 pub(crate) const SECRET: &str = "client-secret-for-tests";
+
+/// A key of the provider. The second one is for a change of the key.
+fn key(number: usize) -> &'static RunnerKey {
+    static KEYS: [OnceLock<RunnerKey>; 2] = [OnceLock::new(), OnceLock::new()];
+    KEYS[number].get_or_init(|| RunnerKey::generate().unwrap())
+}
 
 /// A login provider on this machine.
 pub(crate) struct Idp {
@@ -36,6 +46,7 @@ impl Idp {
                 "issuer": idp.tls.url(realm),
                 "authorization_endpoint": idp.tls.url("/authorize"),
                 "token_endpoint": idp.tls.url("/token"),
+                "jwks_uri": idp.tls.url("/keys"),
             });
             for (name, value) in more.as_object().unwrap() {
                 told[name] = value.clone();
@@ -45,7 +56,62 @@ impl Idp {
             let mock = Mock::given(method("GET")).and(path(at));
             mock.respond_with(answer).mount(idp.tls.server()).await;
         }
+        idp.publish(0).await;
         idp
+    }
+
+    /// Publishes the key `number`; the newest one counts.
+    async fn publish(&self, number: usize) {
+        let public = key(number).public_key();
+        let jwk = json!({
+            "kty": "RSA", "use": "sig", "kid": format!("key-{number}"),
+            "n": URL_SAFE_NO_PAD.encode(public.modulus),
+            "e": URL_SAFE_NO_PAD.encode(public.exponent),
+        });
+        let answer = ResponseTemplate::new(200).set_body_json(json!({ "keys": [jwk] }));
+        self.answer_keys(answer, u8::try_from(5 - number).unwrap())
+            .await;
+    }
+
+    /// Answers a request for the keys with `answer`. The lowest `priority`
+    /// counts.
+    async fn answer_keys(&self, answer: ResponseTemplate, priority: u8) {
+        let mock = Mock::given(method("GET")).and(path("/keys"));
+        let mock = mock.respond_with(answer).with_priority(priority);
+        mock.mount(self.tls.server()).await;
+    }
+
+    /// The requests that reached `at`.
+    pub(crate) async fn asked(&self, at: &str) -> usize {
+        let requests = self.tls.server().received_requests().await.unwrap();
+        requests.iter().filter(|one| one.url.path() == at).count()
+    }
+
+    /// The logout token for the session `s1` of `account-1`, with the changes
+    /// of `changed`; null removes.
+    pub(crate) fn notice(&self, changed: &Value) -> String {
+        self.notice_by(0, changed)
+    }
+
+    fn notice_by(&self, number: usize, changed: &Value) -> String {
+        let now = seconds(SystemTime::now());
+        let mut claims = json!({
+            "iss": self.issuer(), "aud": CLIENT, "iat": now, "exp": now + 120, "jti": "one",
+            "sid": "s1", "sub": "account-1",
+            "events": { "http://schemas.openid.net/event/backchannel-logout": {} },
+        });
+        for (name, value) in changed.as_object().unwrap() {
+            if value.is_null() {
+                claims.as_object_mut().unwrap().remove(name);
+            } else {
+                claims[name] = value.clone();
+            }
+        }
+        let header = json!({ "alg": "RS256", "typ": "logout+jwt", "kid": format!("key-{number}") });
+        let part = |value: &Value| URL_SAFE_NO_PAD.encode(value.to_string());
+        let signed = format!("{}.{}", part(&header), part(&claims));
+        let signature = key(number).sign(SigningAlgorithm::Rs256, signed.as_bytes());
+        format!("{signed}.{}", URL_SAFE_NO_PAD.encode(signature.unwrap()))
     }
 
     pub(crate) fn issuer(&self) -> String {
@@ -312,9 +378,7 @@ impl Login {
     }
 
     async fn asked(&self) -> usize {
-        let requests = self.idp.tls.server().received_requests().await.unwrap();
-        let to_token = requests.iter().filter(|one| one.url.path() == "/token");
-        to_token.count()
+        self.idp.asked("/token").await
     }
 }
 
@@ -327,11 +391,16 @@ async fn a_person_of_the_list_comes_back_with_the_purpose_of_the_login() {
             place: Place::Servers,
         },
     ] {
-        let login = Login::of(purpose.clone(), "Person@Example.com", &json!({})).await;
+        let claims = json!({ "sid": "s1", "sub": "account-1" });
+        let login = Login::of(purpose.clone(), "Person@Example.com", &claims).await;
         assert!(!login.cookie.contains(SECRET));
         let done = login.finish(&login.query, &login.cookie, Duration::ZERO);
         let expected = Done {
             person: person(&login.sso, PERSON),
+            session: ProviderSession {
+                id: Some("s1".to_owned()),
+                account: Some("account-1".to_owned()),
+            },
             purpose,
         };
         assert_eq!(done.await.unwrap(), expected);
@@ -461,4 +530,109 @@ async fn only_a_confirmation_needs_a_new_login_at_the_provider() {
         .finish(&login.query, &login.cookie, Duration::ZERO)
         .await;
     assert!(done.is_ok(), "{done:?}");
+}
+
+async fn ended(sso: &Sso, token: &str) -> Result<ProviderSession, SsoError> {
+    sso.ended(token, SystemTime::now()).await
+}
+
+/// Lets the time after which the provider may be asked again pass.
+async fn wait(time: Duration) {
+    tokio::time::pause();
+    tokio::time::advance(time).await;
+    tokio::time::resume();
+}
+
+const MINUTE: Duration = Duration::from_mins(1);
+
+fn is_refused<T>(heard: &Result<T, SsoError>) -> bool {
+    matches!(heard, Err(SsoError::Provider(OidcError::Notice(_))))
+}
+
+/// Everybody can send a token, and none may make this server ask the
+/// provider more than once in a minute.
+#[tokio::test(flavor = "current_thread")]
+async fn the_keys_of_the_provider_are_read_once_in_a_minute_whoever_asks() {
+    let (idp, dir) = (Idp::start().await, TempDir::new().unwrap());
+    let sso = idp.sso(dir.path(), &["example.com"]).await;
+    // What is wrong without a look at the signature asks nobody.
+    for changed in [
+        json!({ "iss": "https://evil.test" }),
+        json!({ "aud": "other" }),
+        json!({ "exp": 1 }),
+    ] {
+        assert!(is_refused(&ended(&sso, &idp.notice(&changed)).await));
+    }
+    assert_eq!(idp.asked("/keys").await, 0);
+
+    for _ in 0..3 {
+        let forged = idp.notice_by(1, &json!({}));
+        assert!(is_refused(&ended(&sso, &forged).await));
+    }
+    assert!(ended(&sso, &idp.notice(&json!({}))).await.is_ok());
+    assert_eq!(idp.asked("/keys").await, 1);
+
+    // The provider changes its key.
+    idp.publish(1).await;
+    let new = idp.notice_by(1, &json!({}));
+    assert!(is_refused(&ended(&sso, &new).await));
+    wait(MINUTE).await;
+    assert!(ended(&sso, &new).await.is_ok());
+    assert!(is_refused(&ended(&sso, &idp.notice(&json!({}))).await));
+    assert_eq!(idp.asked("/keys").await, 2);
+}
+
+/// A key that the provider withdrew is good for an hour at most.
+#[tokio::test(flavor = "current_thread")]
+async fn a_withdrawn_key_proves_nothing_after_an_hour() {
+    let (idp, dir) = (Idp::start().await, TempDir::new().unwrap());
+    let sso = idp.sso(dir.path(), &["example.com"]).await;
+    let old = idp.notice(&json!({}));
+    assert!(ended(&sso, &old).await.is_ok());
+    idp.publish(1).await;
+    wait(MINUTE * 60).await;
+    assert!(is_refused(&ended(&sso, &old).await));
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_provider_that_gives_no_keys_is_asked_again_only_after_a_minute() {
+    let (idp, dir) = (Idp::start().await, TempDir::new().unwrap());
+    let sso = idp.sso(dir.path(), &["example.com"]).await;
+    idp.answer_keys(ResponseTemplate::new(503), 1).await;
+    let token = idp.notice(&json!({}));
+    let failed = ended(&sso, &token).await;
+    assert!(
+        matches!(failed, Err(SsoError::Provider(OidcError::Http(_)))),
+        "{failed:?}"
+    );
+    assert!(is_refused(&ended(&sso, &token).await));
+    assert_eq!(idp.asked("/keys").await, 1);
+}
+
+/// Somebody who always hangs up must not use up the turn of the provider.
+#[tokio::test(flavor = "current_thread")]
+async fn a_sender_that_hangs_up_does_not_stop_the_reading_of_the_keys() {
+    let (idp, dir) = (Idp::start().await, TempDir::new().unwrap());
+    let sso = idp.sso(dir.path(), &["example.com"]).await;
+    let forged = idp.notice_by(1, &json!({}));
+    let gone = tokio::time::timeout(Duration::from_millis(1), ended(&sso, &forged)).await;
+    assert!(gone.is_err(), "{gone:?}");
+    assert!(ended(&sso, &idp.notice(&json!({}))).await.is_ok());
+    assert_eq!(idp.asked("/keys").await, 1);
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn a_notice_of_another_client_or_without_settings_ends_nothing() {
+    let (idp, dir) = (Idp::start().await, TempDir::new().unwrap());
+    let sso = idp.sso(dir.path(), &["example.com"]).await;
+    let token = idp.notice(&json!({}));
+    let mut next = idp.change(&["example.com"]);
+    next["client_id"] = json!("another");
+    let (heard, saved) = tokio::join!(ended(&sso, &token), sso.save(change(next)));
+    saved.unwrap();
+    assert!(heard.is_err(), "{heard:?}");
+    assert!(is_refused(&ended(&sso, &token).await));
+    sso.remove().unwrap();
+    let off = ended(&sso, &token).await;
+    assert!(matches!(off, Err(SsoError::Off)), "{off:?}");
 }

@@ -3,7 +3,8 @@
 //!
 //! The ID token comes from the token endpoint itself over TLS, so the
 //! certificate of that server stands for the signature of the token (`OpenID`
-//! Connect Core 1.0, 3.1.3.7, number 6), and no key of the provider is read.
+//! Connect Core 1.0, 3.1.3.7, number 6). Only [`logout`] reads the keys of
+//! the provider.
 
 use std::time::{Duration, SystemTime, UNIX_EPOCH};
 
@@ -20,6 +21,11 @@ use url::{Url, form_urlencoded};
 use crate::github::Secret;
 use crate::http::{self, HttpError};
 use crate::oauth::{FORM, form};
+
+#[path = "oidc_logout.rs"]
+pub mod logout;
+
+use logout::ProviderSession;
 
 /// How much the clocks of the two servers may differ.
 const SKEW: u64 = 60;
@@ -62,6 +68,8 @@ pub enum OidcError {
     Configuration(&'static str),
     #[error("the provider gave no usable ID token: {0}")]
     Token(&'static str),
+    #[error("the logout token cannot be used: {0}")]
+    Notice(&'static str),
     #[error("the provider did not ask for the login again")]
     Stale,
     #[error("the ID token does not tell when the person signed in (auth_time)")]
@@ -88,6 +96,8 @@ pub struct Provider {
     token: Url,
     /// Where the provider tells more about a person.
     userinfo: Option<Url>,
+    /// Where the provider publishes the keys with which it signs.
+    keys: Option<Url>,
     proof: Proof,
     /// Whether its ID tokens can tell when the person signed in. Google and
     /// GitLab never do; at Microsoft the admin turns it on.
@@ -123,6 +133,7 @@ struct Configuration {
     authorization_endpoint: String,
     token_endpoint: String,
     userinfo_endpoint: Option<String>,
+    jwks_uri: Option<String>,
     token_endpoint_auth_methods_supported: Option<Vec<String>>,
     claims_supported: Option<Vec<String>>,
     #[serde(default)]
@@ -144,8 +155,19 @@ struct Claims {
     iat: f64,
     nonce: Option<String>,
     auth_time: Option<f64>,
+    /// The session at the provider. A login does not need it, so a wrong
+    /// type refuses none.
+    sid: Option<Value>,
     #[serde(flatten)]
     person: Person,
+}
+
+/// A login that the provider confirmed.
+#[derive(Debug)]
+pub struct Login {
+    /// The e-mail address of the person, in lower case.
+    pub email: String,
+    pub session: ProviderSession,
 }
 
 /// What the ID token or the userinfo endpoint tells about a person.
@@ -197,9 +219,9 @@ pub async fn discover(client: &Client, issuer: &str) -> Result<Provider, OidcErr
     if told.issuer.trim_end_matches('/') != issuer.trim_end_matches('/') {
         return Err(OidcError::Configuration("it is for another issuer"));
     }
+    let plain = |address: &str| Url::parse(address).ok().filter(is_plain_https);
     let endpoint = |address: &str| {
-        let url = Url::parse(address).ok().filter(is_plain_https);
-        url.ok_or(OidcError::Configuration("an endpoint has no https address"))
+        plain(address).ok_or(OidcError::Configuration("an endpoint has no https address"))
     };
     Ok(Provider {
         authorization: endpoint(&told.authorization_endpoint)?,
@@ -209,6 +231,8 @@ pub async fn discover(client: &Client, issuer: &str) -> Result<Provider, OidcErr
             .as_deref()
             .map(endpoint)
             .transpose()?,
+        // A login does not need it, so a wrong address refuses none.
+        keys: told.jwks_uri.as_deref().and_then(plain),
         proof: proof(told.token_endpoint_auth_methods_supported.as_deref())?,
         tells_login_time: told
             .claims_supported
@@ -290,8 +314,8 @@ impl Provider {
         url.into()
     }
 
-    /// Exchanges the `code` that ended the login `attempt` for the e-mail
-    /// address of the person, in lower case.
+    /// Exchanges the `code` that ended the login `attempt` for what the
+    /// provider tells about the person.
     ///
     /// # Errors
     ///
@@ -304,7 +328,7 @@ impl Provider {
         attempt: &Attempt,
         code: &str,
         now: SystemTime,
-    ) -> Result<String, OidcError> {
+    ) -> Result<Login, OidcError> {
         let mut fields = vec![
             ("grant_type", "authorization_code"),
             ("code", code),
@@ -330,8 +354,19 @@ impl Provider {
         let token = told.id_token.ok_or(OidcError::Token("there is none"))?;
         let claims = claims(&token)?;
         self.check(&claims, client.id, attempt, now)?;
+        let session = ProviderSession {
+            id: claims
+                .sid
+                .as_ref()
+                .and_then(Value::as_str)
+                .map(str::to_owned),
+            account: claims.person.sub.clone(),
+        };
         let person = self.known(http, claims.person, told.access_token).await?;
-        self.email(&person)
+        Ok(Login {
+            email: self.email(&person)?,
+            session,
+        })
     }
 
     /// `person` of an ID token, or what the userinfo endpoint tells when the

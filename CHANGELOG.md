@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Added
+- A sign-out at the SSO provider ends the session of the web interface at once, also when an admin there ends the session or disables the account. It could stay open for up to 12 hours before. To use it, type the new back-channel logout URL from **Settings**, **Sign-in**, into the application at your provider.
+
 ### Fixed
 - A sign-in with SSO is refused when the provider says that it names itself in its answer (`iss`, RFC 9207) and the answer has no name. The code of the sign-in is not used then.
 

@@ -76,8 +76,8 @@ Kişiler kurumlarının hesabıyla giriş yapabilir. Google Workspace, Microsoft
 
 Sağlayıcı tarayıcıyı `web_url` adresine geri gönderir. Bu yüzden önce [HTTPS ile genel adresi](#https-sunan-bir-reverse-proxy-ile) ayarlayın.
 
-1. **Ayarlar** sayfasında **Giriş** bölümünü açın ve **SSO'yu ayarla** düğmesine basın. Pencere redirect URI'yi gösterir, örneğin `https://runner.example.com/sso/callback`.
-2. Sağlayıcınızda bu redirect URI ile bir web uygulaması kaydedin. Sağlayıcı size bir client ID ve bir client secret verir.
+1. **Ayarlar** sayfasında **Giriş** bölümünü açın ve **SSO'yu ayarla** düğmesine basın. Pencere redirect URI'yi, örneğin `https://runner.example.com/sso/callback` adresini, ve back-channel logout URL'yi gösterir.
+2. Sağlayıcınızda bu redirect URI ile bir web uygulaması kaydedin. Sağlayıcıda back-channel logout URL için bir alan varsa [ikinci adresi oraya yazın](#sso-ile-cks). Sağlayıcı size bir client ID ve bir client secret verir.
 3. Sağlayıcının adresini, client ID'yi ve client secret'ı pencereye yazın:
 
     | Sağlayıcı          | Sağlayıcının adresi                                  |
@@ -95,10 +95,22 @@ Sağlayıcı tarayıcıyı `web_url` adresine geri gönderir. Bu yüzden önce [
 Giriş sayfasında şifrenin üstünde **SSO ile giriş yap** düğmesi görünür. Servisi yeniden başlatmanız gerekmez.
 
 - **Yetki**: Giriş yapan herkes yöneticinin yapabildiği her şeyi yapabilir. Servis log'u giriş yapan her kişiyi yazar.
-- **Oturum**: Oturum, girişten 12 saat sonra kapanır. Kişiyi listeden çıkardığınızda veya SSO'yu kapattığınızda hemen kapanır.
+- **Oturum**: Oturum, girişten 12 saat sonra kapanır. Kişiyi listeden çıkardığınızda, SSO'yu kapattığınızda veya sağlayıcı [çıkışı bildirdiğinde](#sso-ile-cks) hemen kapanır.
 - **Şifre**: Şifreyle giriş ikinci yol olarak kalır. Sağlayıcı çalışmadığında onu kullanırsınız.
 - **Gruplar**: Listede yalnızca adresler ve domain'ler bulunur. Sağlayıcıdaki gruplar okunmaz.
 - **Doğrulanmış adres**: Sağlayıcının, adresi doğruladığını bildirmesi gerekir. Microsoft Entra ID bunu bildirmez. Bu yüzden orada yalnızca tek bir tenant'ın adresi kabul edilir, çünkü o tenant'taki adresleri kendi yöneticiniz belirler. Google'da şirket adresinizle açılmış kişisel bir hesap reddedilir. Authentik, siz [bunu değiştirene kadar](https://docs.goauthentik.io/add-secure-apps/providers/oauth2/verify-email-address/) her adresi doğrulanmamış olarak bildirir.
+
+### SSO ile Çıkış
+
+Kişi sağlayıcıda çıkış yaptığında veya oradaki yönetici oturumu sonlandırıp hesabı kapattığında, sağlayıcı bunu servise hemen bildirebilir. Web arayüzündeki oturum o anda kapanır. Bildirim olmazsa oturum 12 saate kadar açık kalabilir.
+
+Back-channel logout URL'yi, örneğin `https://runner.example.com/sso/backchannel-logout` adresini, sağlayıcıdaki uygulamanın ayarlarına yazın. Sağlayıcının bu adrese ulaşabilmesi gerekir. Adresi önceden kaydettiğiniz bir uygulamaya da ekleyebilirsiniz. Sunucuda hiçbir şeyi değiştirmezsiniz.
+
+- Sağlayıcı bildirimi `RS256` ile imzalamalıdır. OpenID Connect'in varsayılanı budur. Servis, imzası doğru olmayan veya bitiş zamanını (`exp`) taşımayan bildirimi reddeder.
+- Keycloak'ta bu alanın adı **Backchannel logout URL**'dir.
+- Google ve Microsoft Entra ID'nin belgelerinde back-channel logout bulunmaz. Orada oturum, 12 saat sonra veya kişiyi listeden çıkardığınızda kapanır.
+- SSO'yu kapattığınızda adresi sağlayıcıdan da silin. Sağlayıcı, reddedilen her bildirimi hata olarak gösterebilir.
+- `log_level = "debug"` ayarıyla servis log'u, bildirimin neden reddedildiğini yazar.
 
 ### Bir Değişikliği Onaylama
 
