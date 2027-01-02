@@ -56,6 +56,8 @@ pub enum SsoError {
     Value(&'static str),
     #[error("the login was not started here or took too long")]
     Ticket,
+    #[error("the answer of the provider does not name it (iss), although it says that it does")]
+    NoIssuer,
     #[error("the person ended the login at the provider")]
     Cancelled,
     #[error("the provider answered with the error {0}")]
@@ -454,9 +456,7 @@ impl Sso {
     ) -> Result<Done, SsoError> {
         let settings = self.settings().ok_or(SsoError::Off)?;
         let ticket = self.opened(cookie).ok_or(SsoError::Ticket)?;
-        let returned = Returned::of(query).ok_or(SsoError::Ticket)?;
-        let code = checked(&ticket, returned, &settings, now)?;
-        let provider = self.provider(&settings).await?;
+        let (provider, code) = self.answered(&ticket, query, &settings, now).await?;
         let redirect = format!("{origin}{CALLBACK}");
         let secret = settings.client_secret.clone().map(Secret::new);
         let client = registered(&settings, secret.as_ref(), &redirect);
@@ -479,6 +479,27 @@ impl Sso {
             },
             purpose: ticket.purpose,
         })
+    }
+
+    /// The provider and the code of its answer `query` to the login of
+    /// `ticket`.
+    async fn answered(
+        &self,
+        ticket: &Ticket,
+        query: &str,
+        settings: &Settings,
+        now: SystemTime,
+    ) -> Result<(Provider, String), SsoError> {
+        let returned = Returned::of(query).ok_or(SsoError::Ticket)?;
+        let is_named = returned.issuer.is_some();
+        let code = checked(ticket, returned, settings, now)?;
+        let provider = self.provider(settings).await?;
+        // An answer without the name can come from another provider, which
+        // would get the code then (RFC 9207, 2.4).
+        if provider.names_itself && !is_named {
+            return Err(SsoError::NoIssuer);
+        }
+        Ok((provider, code))
     }
 
     async fn provider(&self, settings: &Settings) -> Result<Provider, SsoError> {

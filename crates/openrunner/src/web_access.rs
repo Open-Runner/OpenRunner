@@ -88,6 +88,7 @@ impl From<SsoError> for Refusal {
                 ..Self::new(StatusCode::BAD_GATEWAY, "sso_provider")
             },
             SsoError::Ticket
+            | SsoError::NoIssuer
             | SsoError::Cancelled
             | SsoError::Refusal(_)
             | SsoError::NotAllowed(_)

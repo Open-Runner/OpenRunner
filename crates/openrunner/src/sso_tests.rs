@@ -23,15 +23,23 @@ pub(crate) struct Idp {
 
 impl Idp {
     pub(crate) async fn start() -> Self {
+        Self::telling(&json!({})).await
+    }
+
+    /// One that tells `more` about itself.
+    pub(crate) async fn telling(more: &Value) -> Self {
         let idp = Self {
             tls: TlsMock::start().await,
         };
         for realm in ["/realm", "/other"] {
-            let told = json!({
+            let mut told = json!({
                 "issuer": idp.tls.url(realm),
                 "authorization_endpoint": idp.tls.url("/authorize"),
                 "token_endpoint": idp.tls.url("/token"),
             });
+            for (name, value) in more.as_object().unwrap() {
+                told[name] = value.clone();
+            }
             let at = format!("{realm}/.well-known/openid-configuration");
             let answer = ResponseTemplate::new(200).set_body_json(told);
             let mock = Mock::given(method("GET")).and(path(at));
@@ -281,7 +289,11 @@ struct Login {
 
 impl Login {
     async fn of(purpose: Purpose, email: &str, changed: &Value) -> Self {
-        let (idp, dir) = (Idp::start().await, TempDir::new().unwrap());
+        Self::at(Idp::start().await, purpose, email, changed).await
+    }
+
+    async fn at(idp: Idp, purpose: Purpose, email: &str, changed: &Value) -> Self {
+        let dir = TempDir::new().unwrap();
         let sso = idp.sso(dir.path(), &["example.com"]).await;
         let begun = sso.begin(ORIGIN, purpose, SystemTime::now()).await.unwrap();
         let query = idp.sign_in(&begun.address, email, changed).await;
@@ -365,6 +377,26 @@ async fn an_answer_that_does_not_belong_to_the_login_is_refused_before_the_code_
     assert_eq!(login.asked().await, 0);
     let named = format!("{query}&iss={}", login.idp.issuer());
     assert!(login.finish(&named, cookie, Duration::ZERO).await.is_ok());
+}
+
+/// RFC 9207, 2.4 and 3: the configuration tells whether the name must be there.
+#[tokio::test(flavor = "current_thread")]
+async fn a_provider_that_says_it_names_itself_must_do_so_before_the_code_is_used() {
+    const TOLD: &str = "authorization_response_iss_parameter_supported";
+    let idp = Idp::telling(&json!({ TOLD: true })).await;
+    let login = Login::at(idp, Purpose::SignIn, PERSON, &json!({})).await;
+    let refused = login.finish(&login.query, &login.cookie, Duration::ZERO);
+    let refused = refused.await;
+    assert!(matches!(refused, Err(SsoError::NoIssuer)), "{refused:?}");
+    assert_eq!(login.asked().await, 0);
+    let named = format!("{}&iss={}", login.query, login.idp.issuer());
+    let done = login.finish(&named, &login.cookie, Duration::ZERO).await;
+    assert!(done.is_ok(), "{done:?}");
+
+    let idp = Idp::telling(&json!({ TOLD: false })).await;
+    let login = Login::at(idp, Purpose::SignIn, PERSON, &json!({})).await;
+    let done = login.finish(&login.query, &login.cookie, Duration::ZERO);
+    assert!(done.await.is_ok());
 }
 
 #[tokio::test(flavor = "current_thread")]

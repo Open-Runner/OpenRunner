@@ -92,6 +92,9 @@ pub struct Provider {
     /// Whether its ID tokens can tell when the person signed in. Google and
     /// GitLab never do; at Microsoft the admin turns it on.
     tells_login_time: bool,
+    /// Whether each answer that it sends a browser back with names it
+    /// (RFC 9207, 3).
+    pub names_itself: bool,
 }
 
 /// The client that the admin registered at the provider. One without a secret
@@ -122,6 +125,8 @@ struct Configuration {
     userinfo_endpoint: Option<String>,
     token_endpoint_auth_methods_supported: Option<Vec<String>>,
     claims_supported: Option<Vec<String>>,
+    #[serde(default)]
+    authorization_response_iss_parameter_supported: bool,
 }
 
 #[derive(Deserialize)]
@@ -208,6 +213,7 @@ pub async fn discover(client: &Client, issuer: &str) -> Result<Provider, OidcErr
         tells_login_time: told
             .claims_supported
             .is_some_and(|claims| claims.iter().any(|claim| claim == "auth_time")),
+        names_itself: told.authorization_response_iss_parameter_supported,
         issuer: told.issuer,
     })
 }

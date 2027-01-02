@@ -42,6 +42,7 @@ fn provider(issuer: &str) -> Provider {
         userinfo: None,
         proof: Proof::Basic,
         tells_login_time: false,
+        names_itself: false,
     }
 }
 

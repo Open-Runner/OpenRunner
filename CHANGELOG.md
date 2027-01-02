@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- A sign-in with SSO is refused when the provider says that it names itself in its answer (`iss`, RFC 9207) and the answer has no name. The code of the sign-in is not used then.
+
 ## [2.1.0] - 2027-01-02
 
 ### Fixed
