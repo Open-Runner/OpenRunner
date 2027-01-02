@@ -25,6 +25,9 @@ jobs:
   changes:
     name: Detect changed areas
     runs-on: ubuntu-24.04
+    permissions:
+      contents: read
+      actions: read
     outputs:
       rust: ${{ steps.diff.outputs.rust }}
       capture: ${{ steps.diff.outputs.capture }}
@@ -34,13 +37,20 @@ jobs:
           fetch-depth: 0
           persist-credentials: false
       - id: diff
-        name: Compare with the base commit
+        name: Compare with the last tested commit
         env:
-          BASE: ${{ github.event_name == 'pull_request' && github.event.pull_request.base.sha || github.event.before }}
+          GH_TOKEN: ${{ github.token }}
+          BASE: ${{ github.event.pull_request.base.sha }}
         run: |
           set -euo pipefail
-          # A new branch or a force push has no usable base: check everything.
-          if [ -z "$BASE" ] || ! git cat-file -e "${BASE}^{commit}" 2>/dev/null; then
+          # A new push cancels the run of the one before, and a run can fail.
+          # So the changes since the last run that ended well are all untested.
+          if [ "$GITHUB_EVENT_NAME" = push ]; then
+            BASE=$(gh api "repos/$GITHUB_REPOSITORY/actions/workflows/ci.yml/runs?branch=$GITHUB_REF_NAME&event=push&status=success&per_page=1" \
+              --jq '.workflow_runs[0].head_sha // ""')
+          fi
+          # A first run or a force push has no usable base: check everything.
+          if [ -z "$BASE" ] || ! git merge-base --is-ancestor "$BASE" "$GITHUB_SHA" 2>/dev/null; then
             files=ALL
           else
             files=$(git diff --name-only "$BASE" "$GITHUB_SHA")
