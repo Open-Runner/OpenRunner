@@ -8,6 +8,9 @@
 :root {
   --sans: Geist, system-ui, -apple-system, "Segoe UI", Roboto, sans-serif;
   --mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  /* The heights of the top bar and of the menu below the page; app.js keeps them. */
+  --top: 64px;
+  --menu: 0px;
   color-scheme: light;
   --in-light: block;
   --in-dark: none;
@@ -136,8 +139,10 @@
   color: var(--on-accent);
 }
 
+/* The bars at the top and at the bottom do not cover what has the focus. */
 html {
   scrollbar-gutter: stable;
+  scroll-padding-top: calc(var(--top) + 8px);
 }
 
 body {
@@ -1295,7 +1300,7 @@ fieldset {
 
 .settings-menu {
   position: sticky;
-  top: 80px;
+  top: calc(var(--top) + 16px);
   display: grid;
   align-self: start;
   gap: 2px;
@@ -1432,9 +1437,9 @@ fieldset {
   margin-bottom: 12px;
 }
 
-/* The bars at the top and at the bottom do not cover what has the focus. */
+/* The bar with the button does not cover what has the focus. */
 .settings :is(input, select, textarea) {
-  scroll-margin: 90px 0 140px;
+  scroll-margin: 20px 0 84px;
 }
 
 .settings-buttons {
@@ -1566,13 +1571,9 @@ fieldset {
   list-style: none;
 }
 
-.step {
-  scroll-margin-top: 72px;
-}
-
 .step-head {
   position: sticky;
-  top: 64px;
+  top: var(--top);
   z-index: 1;
   display: flex;
   align-items: center;
@@ -1958,6 +1959,10 @@ fieldset {
 
 /* The menu is at the thumb, and a line of steps has only the name that counts. */
 @media (max-width: 800px) {
+  html {
+    scroll-padding-bottom: calc(var(--menu) + 8px);
+  }
+
   .top {
     flex-wrap: wrap;
     height: auto;
@@ -1994,7 +1999,7 @@ fieldset {
   }
 
   .content {
-    padding: 12px 16px 110px;
+    padding: 12px 16px calc(var(--menu) + 54px);
   }
 
   h1 {
@@ -2060,20 +2065,12 @@ fieldset {
     align-self: center;
   }
 
-  .step-head {
-    top: 112px;
-  }
-
-  .step {
-    scroll-margin-top: 120px;
-  }
-
   .setting {
     grid-template-columns: minmax(0, 1fr);
   }
 
   .settings-bar {
-    bottom: 56px;
+    bottom: var(--menu);
   }
 
   .line {

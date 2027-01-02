@@ -410,6 +410,21 @@ function account(user, signal) {
 /** Ends what listens for the top bar that is shown. */
 let bar = new AbortController();
 
+/**
+ * Keeps the heights of the top bar and of the menu for the styles until
+ * `signal` ends it, because both grow when their content needs more lines.
+ */
+function keepHeights(top, menu, signal) {
+  const { style } = document.documentElement;
+  const watch = new ResizeObserver(() => {
+    style.setProperty("--top", `${top.offsetHeight}px`);
+    style.setProperty("--menu", `${menu.offsetHeight}px`);
+  });
+  watch.observe(top);
+  watch.observe(menu);
+  signal.addEventListener("abort", () => watch.disconnect(), { once: true });
+}
+
 /** The top bar and the view for the signed in `user`. */
 function frame(user) {
   wasSignedIn = true;
@@ -419,16 +434,18 @@ function frame(user) {
   // It takes the focus when the reader goes to another view.
   const main = el("main", { id: "main", tabindex: "-1" });
   const links = [...MENU, lastEntry()].map(([href, key]) => el("a", { href }, t(key)));
+  const menu = el("nav", { class: "menu", "aria-label": t("menu.label") }, ...links);
   const top = el(
     "header",
     { class: "top" },
     el("a", { class: "brand", href: "#/" }, logo(28), "OpenRunner"),
-    el("nav", { class: "menu", "aria-label": t("menu.label") }, ...links),
+    menu,
     searchField(bar.signal),
     switches(),
     account(user, bar.signal),
   );
   show(app, top, el("div", { class: "content" }, notice, main));
+  keepHeights(top, menu, bar.signal);
   const follow = followAddress(() => {
     const focused = main.contains(document.activeElement) && document.activeElement.id;
     route(main, links);
