@@ -19,7 +19,7 @@ For a registration on a Gitea or Forgejo server, the label of the job decides wh
 | Job with `services:` (without `container:`)  | Promoted to `default_image` + service containers on a shared Docker network | Refused in `Initialize containers`                                                                                               | Runs in `default_image` + service containers |
 | Docker registry or Dockerfile action         | Runs via `docker build` / `docker run`                                      | Refused (`Container action is disabled in host execution mode` on Linux, `Container action is only supported on Linux` on macOS) | Runs as sibling container on Docker socket   |
 
-When `services:` or `container:` runs on Linux, created containers and per-job Docker networks are removed when the job finishes.
+When `services:` or `container:` runs on Linux, created containers, their anonymous volumes, and per-job Docker networks are removed when the job finishes. A volume that the workflow names stays (see [Docker Volumes](observability-and-maintenance.md#docker-volumes)).
 
 !!! note "macOS container behavior"
     Under `auto`, macOS runs plain jobs natively with the `darwin-arm64` Node.js bundle, and runs `container:`, `services:`, and Docker actions through the `docker` CLI, so these jobs need a working Docker on the Mac. Under `host`, `Initialize containers` fails with `Container operations are only supported on Linux runners`, and a Docker action fails with `Container action is only supported on Linux`.

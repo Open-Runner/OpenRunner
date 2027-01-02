@@ -543,7 +543,7 @@ async fn a_cancel_during_the_create_keeps_the_container_for_the_post_step() {
     ];
     assert_eq!(records(&tls).await, steps);
     let removed = format!(
-        "rm --force {}",
+        "rm --force --volumes {}",
         command(REMOVE[0])["args"][3].as_str().unwrap()
     );
     assert!(calls(&dir).contains(&removed));

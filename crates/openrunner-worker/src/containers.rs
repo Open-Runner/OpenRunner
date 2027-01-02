@@ -462,7 +462,7 @@ async fn clean_up<R: Run>(docker: &mut Docker<'_, R>, label: &str) -> Result<(),
         .output("##[group]Clean up resources from previous jobs");
     let stale = docker.listed(&args::ps(Ps::Label(label))).await?;
     for id in stale {
-        let code = docker.code(&format!("rm --force {id}")).await?;
+        let code = docker.code(&args::remove(&id)).await?;
         if code != 0 {
             docker.log.warning(&format!(
                 "Delete stale containers failed, docker rm fail with exit code {code} for container {id}"
@@ -616,7 +616,7 @@ pub(crate) async fn run_stop<R: Run>(
         docker
             .log
             .output(&format!("Stop and remove container: {}", container.name));
-        let code = docker.code(&format!("rm --force {id}")).await?;
+        let code = docker.code(&args::remove(id)).await?;
         if code != 0 {
             docker
                 .log

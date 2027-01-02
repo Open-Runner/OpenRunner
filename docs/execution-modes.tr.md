@@ -19,7 +19,7 @@ Gitea veya Forgejo sunucusundaki kayıtlarda job'ın çalışacağı yeri label 
 | `services:` tanımlı job (`container:` yok)      | Ortak Docker ağı üzerinde `default_image` + service container'ları ile çalışır | `Initialize containers` adımında reddedilir                                                                                         | `default_image` + service container'ları ile çalışır     |
 | Docker registry veya Dockerfile action          | `docker build` / `docker run` ile çalışır                                      | Reddedilir (Linux'ta `Container action is disabled in host execution mode`, macOS'ta `Container action is only supported on Linux`) | Docker socket üzerinden sibling container olarak çalışır |
 
-Container veya service kullanan job'larda açılan tüm container'lar ve job'a özel Docker ağları job bitince temizlenir.
+Container veya service kullanan job'larda açılan tüm container'lar, bunların adsız volume'leri ve job'a özel Docker ağları job bitince temizlenir. Workflow'un ad verdiği volume kalır (bkz. [Docker Volume'leri](observability-and-maintenance.tr.md#docker-volumeleri)).
 
 !!! note "macOS container davranışı"
     `auto` modunda macOS düz job'ları `darwin-arm64` Node.js paketiyle doğrudan çalıştırır. `container:`, `services:` ve Docker action'larını `docker` CLI ile çalıştırır, bu yüzden bu job'lar için Mac'te çalışan bir Docker gerekir. `host` modunda `Initialize containers` adımı `Container operations are only supported on Linux runners` hatası, Docker action adımı ise `Container action is only supported on Linux` hatası verir.

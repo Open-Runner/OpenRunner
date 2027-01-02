@@ -19,15 +19,15 @@ Sunucu sınırları ve davranışı:
 
 ### Yayınlanan Metrikler
 
-| Metrik                               | Tür       | Label'lar                                    | Açıklama                                                              |
-|--------------------------------------|-----------|----------------------------------------------|-----------------------------------------------------------------------|
-| `openrunner_registrations_connected` | `gauge`   | Yok                                          | Bağlı olan kayıt sayısı                                               |
-| `openrunner_reconnects_total`        | `counter` | Yok                                          | Kayıtlar genelindeki toplam session veya poll yeniden bağlanma sayısı |
-| `openrunner_jobs_running`            | `gauge`   | Yok                                          | Şu anda çalışan job sayısı                                            |
+| Metrik                               | Tür       | Label'lar                                               | Açıklama                                                              |
+|--------------------------------------|-----------|---------------------------------------------------------|-----------------------------------------------------------------------|
+| `openrunner_registrations_connected` | `gauge`   | Yok                                                     | Bağlı olan kayıt sayısı                                               |
+| `openrunner_reconnects_total`        | `counter` | Yok                                                     | Kayıtlar genelindeki toplam session veya poll yeniden bağlanma sayısı |
+| `openrunner_jobs_running`            | `gauge`   | Yok                                                     | Şu anda çalışan job sayısı                                            |
 | `openrunner_jobs_total`              | `counter` | `result` (`succeeded`, `failed`, `canceled`, `skipped`) | Sonuca göre ayrılmış tamamlanan job toplamı                           |
-| `openrunner_job_duration_seconds`    | `summary` | Yok (`_sum`, `_count`)                       | Tamamlanan job'ların saniye cinsinden çalışma süresi özeti            |
-| `openrunner_lock_renew_errors_total` | `counter` | Yok                                          | Başarısız job lock yenileme denemesi toplamı                          |
-| `openrunner_crash_cleanups_total`    | `counter` | Yok                                          | Açılış crash cleanup sırasında silinen eski artifakt toplamı          |
+| `openrunner_job_duration_seconds`    | `summary` | Yok (`_sum`, `_count`)                                  | Tamamlanan job'ların saniye cinsinden çalışma süresi özeti            |
+| `openrunner_lock_renew_errors_total` | `counter` | Yok                                                     | Başarısız job lock yenileme denemesi toplamı                          |
+| `openrunner_crash_cleanups_total`    | `counter` | Yok                                                     | Açılış crash cleanup sırasında silinen eski artifakt toplamı          |
 
 ### Örnek Prometheus Scrape Yapılandırması
 
@@ -79,6 +79,14 @@ Yeni bir sürüm inince Docker eskisini tag'siz olarak saklar ve bu sürüm disk
 - Servis log'u silinen her image'ı yazar. Job log'u değişmez.
 
 `<data_dir>/job-images.json`, job'ların kullandığı image'ları tutar. OpenRunner, yeni sürümü çıkmamış bir image'ı uzun süre kullanılmasa da silmez. Böyle bir image'ı silmek için `docker image rm` komutunu kullanın.
+
+## Docker Volume'leri
+
+Veritabanı image'ları gibi birçok image, verisini adı olmayan bir volume'de tutar. OpenRunner, job bitince bu volume'leri container ile birlikte siler. Açılıştaki temizlik de bir çökmeden kalan container'lar için aynısını yapar.
+
+- Adı olan volume kalır, örneğin `volumes: ["my-data:/data"]` içindeki `my-data`. Sonraki job bu veriyi yeniden kullanabilir.
+- Job adımlarının kendi `docker` komutlarıyla açtığı volume'ler kalır.
+- Önceki sürümler adı olmayan volume'leri diskte bırakıyordu. Hiçbir container'ın kullanmadığı volume'leri silmek için bir kez `docker volume prune` komutunu çalıştırın. Bu komut, aynı Docker'ı kullanan başka programların adsız ve kullanılmayan volume'lerini de siler.
 
 ## İş Geçmişi
 

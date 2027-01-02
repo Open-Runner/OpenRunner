@@ -417,7 +417,9 @@ pub(super) async fn stop_services<R: Run>(
         docker
             .log
             .output(&format!("Stop and remove container: {}", svc.name));
-        let code = docker.code(&format!("rm --force {}", svc.id)).await?;
+        let code = docker
+            .code(&crate::containers::args::remove(&svc.id))
+            .await?;
         if code != 0 {
             docker
                 .log

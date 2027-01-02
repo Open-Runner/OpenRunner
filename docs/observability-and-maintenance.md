@@ -19,15 +19,15 @@ Server limits and behavior:
 
 ### Exported Metrics
 
-| Metric                               | Type      | Labels                                       | Description                                                 |
-|--------------------------------------|-----------|----------------------------------------------|-------------------------------------------------------------|
-| `openrunner_registrations_connected` | `gauge`   | None                                         | Number of currently connected registrations                 |
-| `openrunner_reconnects_total`        | `counter` | None                                         | Total session or poll reconnections across registrations    |
-| `openrunner_jobs_running`            | `gauge`   | None                                         | Number of currently executing jobs                          |
+| Metric                               | Type      | Labels                                                  | Description                                                 |
+|--------------------------------------|-----------|---------------------------------------------------------|-------------------------------------------------------------|
+| `openrunner_registrations_connected` | `gauge`   | None                                                    | Number of currently connected registrations                 |
+| `openrunner_reconnects_total`        | `counter` | None                                                    | Total session or poll reconnections across registrations    |
+| `openrunner_jobs_running`            | `gauge`   | None                                                    | Number of currently executing jobs                          |
 | `openrunner_jobs_total`              | `counter` | `result` (`succeeded`, `failed`, `canceled`, `skipped`) | Total completed jobs partitioned by final result            |
-| `openrunner_job_duration_seconds`    | `summary` | None (`_sum`, `_count`)                      | Execution duration summary across completed jobs in seconds |
-| `openrunner_lock_renew_errors_total` | `counter` | None                                         | Total failed job lock renewal attempts                      |
-| `openrunner_crash_cleanups_total`    | `counter` | None                                         | Total stale artifacts removed during startup crash cleanup  |
+| `openrunner_job_duration_seconds`    | `summary` | None (`_sum`, `_count`)                                 | Execution duration summary across completed jobs in seconds |
+| `openrunner_lock_renew_errors_total` | `counter` | None                                                    | Total failed job lock renewal attempts                      |
+| `openrunner_crash_cleanups_total`    | `counter` | None                                                    | Total stale artifacts removed during startup crash cleanup  |
 
 ### Example Prometheus Scrape Configuration
 
@@ -79,6 +79,14 @@ When a newer version arrives, Docker keeps the old one without a tag, and it tak
 - The service log names each removed image. The job log does not change.
 
 `<data_dir>/job-images.json` keeps which images the jobs used. OpenRunner removes no image that has no newer version, also when no job has used it for a long time. To remove such an image, use `docker image rm`.
+
+## Docker Volumes
+
+Many images, such as the ones of databases, keep their data in a volume without a name. OpenRunner removes these volumes together with the container when the job ends. The startup cleanup does the same for containers that a crash left behind.
+
+- A volume with a name stays, for example `my-data` in `volumes: ["my-data:/data"]`. The next job can use its data again.
+- Volumes that the steps of a job make with their own `docker` commands stay.
+- Earlier versions left the volumes without a name on the disk. To remove the ones that no container uses, run `docker volume prune` once. It also removes the unused volumes without a name of other programs on the same Docker.
 
 ## Job History
 

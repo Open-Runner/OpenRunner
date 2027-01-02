@@ -720,7 +720,7 @@ mod tests {
         let Ok(calls) = fs::read_to_string(&docker_log) else {
             panic!("read docker log");
         };
-        assert!(calls.contains("rm --force ctr-stale"), "{calls}");
+        assert!(calls.contains("rm --force --volumes ctr-stale"), "{calls}");
         assert!(calls.contains("network rm net-stale"), "{calls}");
     }
 
@@ -780,7 +780,7 @@ mod tests {
         assert_eq!(report.workspaces_removed, 1);
         assert_eq!(report.pages_removed, 0);
         let calls = fs::read_to_string(&docker_log).unwrap();
-        assert!(calls.contains("rm --force ctr-stale"), "{calls}");
+        assert!(calls.contains("rm --force --volumes ctr-stale"), "{calls}");
     }
 
     /// Its containers carry the label that its jobs give them.
@@ -1107,7 +1107,11 @@ mod tests {
         assert_eq!(report.temps_cleaned, 3);
         assert_eq!(report.warnings, [] as [String; 0]);
         let calls = fs::read_to_string(&docker_log).unwrap_or_default();
-        assert_eq!(calls.matches("rm --force ctr-stale").count(), 2, "{calls}");
+        assert_eq!(
+            calls.matches("rm --force --volumes ctr-stale").count(),
+            2,
+            "{calls}"
+        );
 
         // Without Docker CLI, only Container policy emits a warning; Host and Auto stay silent.
         let mut missing_docker = settings;

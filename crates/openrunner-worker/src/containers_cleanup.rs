@@ -263,7 +263,7 @@ async fn clean_containers<R: Run>(
             report.warnings.push(warning);
             continue;
         }
-        match run_code(runner, docker_path, &format!("rm --force {id}")).await {
+        match run_code(runner, docker_path, &args::remove(&id)).await {
             Ok(0) => report.containers_removed += 1,
             Ok(code) => push_docker_warning(
                 report,

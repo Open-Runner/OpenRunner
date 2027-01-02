@@ -1,5 +1,13 @@
 # Changelog
 
+## [Unreleased]
+
+### Changed
+- The libraries that read the settings and the answers of GitHub (serde) are at 1.0.230, because their author withdrew 1.0.229.
+
+### Fixed
+- The data of a database in `services:` no longer stays on the disk after the job. The volumes without a name that Docker makes for a container now go together with the container. Volumes with a name stay. To remove the ones that earlier versions left, run `docker volume prune` once.
+
 ## [2.1.2] - 2027-01-02
 
 ### Changed

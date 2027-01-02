@@ -330,7 +330,7 @@ async fn unhealthy_service_fails_initialize_stops_containers_and_fails_job() {
         "logs printed once on failure, not duplicated on stop: {calls:?}"
     );
     assert!(
-        calls.iter().any(|c| c == "rm --force svc-ctr-id"),
+        calls.iter().any(|c| c == "rm --force --volumes svc-ctr-id"),
         "{calls:?}"
     );
 

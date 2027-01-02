@@ -52,6 +52,11 @@ pub(super) fn ps(query: Ps<'_>) -> String {
     }
 }
 
+/// Removes a container with its anonymous volumes; named volumes stay.
+pub(super) fn remove(id: &str) -> String {
+    format!("rm --force --volumes {id}")
+}
+
 /// The options of `docker create` for the job or service container.
 #[must_use]
 pub fn create_arguments(container: &JobContainer, selinux: bool) -> String {

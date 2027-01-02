@@ -504,9 +504,9 @@ async fn stale_containers_and_networks_are_removed_with_warnings_for_failures() 
         command(STALE),
         ID.to_owned(),
         other.to_owned(),
-        command(&format!("rm --force {ID}")),
+        command(&format!("rm --force --volumes {ID}")),
         ID.to_owned(),
-        command(&format!("rm --force {other}")),
+        command(&format!("rm --force --volumes {other}")),
         "Error response from daemon: busy".to_owned(),
         format!(
             "##[warning]Delete stale containers failed, docker rm fail with exit code 1 for container {other}"
@@ -872,7 +872,7 @@ async fn the_stop_removes_the_container_then_the_network() {
         lines,
         [
             format!("Stop and remove container: {NAME}"),
-            command(&format!("rm --force {ID}")),
+            command(&format!("rm --force --volumes {ID}")),
             ID.to_owned(),
             format!("Remove container network: {NETWORK}"),
             command(&format!("network rm {NETWORK}")),
@@ -882,7 +882,7 @@ async fn the_stop_removes_the_container_then_the_network() {
     assert_eq!(
         script.calls(),
         [
-            (format!("rm --force {ID}"), true),
+            (format!("rm --force --volumes {ID}"), true),
             (format!("network rm {NETWORK}"), true),
         ]
     );
@@ -920,7 +920,7 @@ async fn a_canceled_removal_ends_the_stop_before_the_network() {
     let script = Script::new(vec![canceled()]);
     let (result, lines) = stop_lines(&script, &started()).await;
     assert_eq!(result, Err(ContainerError::Canceled));
-    assert_eq!(script.texts(), [format!("rm --force {ID}")]);
+    assert_eq!(script.texts(), [format!("rm --force --volumes {ID}")]);
     assert_eq!(lines.len(), 2);
 }
 
@@ -1136,7 +1136,7 @@ async fn stop_cleans_non_empty_workspace_via_exec_then_removes_container() {
         script.texts()[0],
         args::clean_workspace_exec_arguments(ID, "/__w/repo/repo")
     );
-    assert_eq!(script.texts()[1], format!("rm --force {ID}"));
+    assert_eq!(script.texts()[1], format!("rm --force --volumes {ID}"));
     assert_eq!(script.texts()[2], format!("network rm {NETWORK}"));
 }
 
@@ -1227,7 +1227,7 @@ async fn a_foreign_tool_cache_entry_goes_back_before_the_container_is_removed() 
         script.calls(),
         [
             (own_text(uid), true),
-            (format!("rm --force {ID}"), true),
+            (format!("rm --force --volumes {ID}"), true),
             (format!("network rm {NETWORK}"), true),
         ]
     );
@@ -1281,7 +1281,7 @@ async fn foreign_entries_of_the_actions_go_back_before_the_container_is_removed(
         script.texts(),
         [
             own_text(uid).replace("/__t", "/__w/_actions"),
-            format!("rm --force {ID}"),
+            format!("rm --force --volumes {ID}"),
             format!("network rm {NETWORK}"),
         ]
     );
@@ -1298,7 +1298,10 @@ async fn a_tool_cache_the_service_owns_gets_no_owner_restore() {
     assert_eq!(result, Ok(()));
     assert_eq!(
         script.texts(),
-        [format!("rm --force {ID}"), format!("network rm {NETWORK}")]
+        [
+            format!("rm --force --volumes {ID}"),
+            format!("network rm {NETWORK}")
+        ]
     );
     assert!(
         !lines.iter().any(|line| line.contains("tool cache")),
@@ -1322,7 +1325,10 @@ async fn a_failed_owner_restore_is_a_warning_and_the_container_is_still_removed(
     );
     assert_eq!(
         script.texts()[1..],
-        [format!("rm --force {ID}"), format!("network rm {NETWORK}")]
+        [
+            format!("rm --force --volumes {ID}"),
+            format!("network rm {NETWORK}")
+        ]
     );
 }
 
@@ -1843,9 +1849,9 @@ async fn start_and_stop_manage_services_ports_and_healthcheck_backoff() {
     assert_eq!(
         stop_script.texts(),
         vec![
-            format!("rm --force {ID}"),
+            format!("rm --force --volumes {ID}"),
             format!("logs --details {svc_id}"),
-            format!("rm --force {svc_id}"),
+            format!("rm --force --volumes {svc_id}"),
             format!("network rm {NETWORK}"),
         ]
     );
@@ -1937,8 +1943,8 @@ async fn unhealthy_service_logs_error_marks_failed_and_skips_duplicate_stop_logs
     assert_eq!(
         stop_script.texts(),
         vec![
-            format!("rm --force {ID}"),
-            format!("rm --force {svc_id}"),
+            format!("rm --force --volumes {ID}"),
+            format!("rm --force --volumes {svc_id}"),
             format!("network rm {NETWORK}"),
         ]
     );
@@ -2232,8 +2238,8 @@ async fn cleanup_stale_removes_containers_networks_temp_and_workspaces_keeping_c
         script.texts(),
         [
             "ps --all --quiet --no-trunc --filter \"label=714225\"",
-            "rm --force ctr-1",
-            "rm --force ctr-2",
+            "rm --force --volumes ctr-1",
+            "rm --force --volumes ctr-2",
             "network ls --quiet --no-trunc --filter \"label=714225\"",
             "network rm net-1",
         ]
