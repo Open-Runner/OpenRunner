@@ -51,7 +51,7 @@ keep_workspace = true
 - **Klasörü kimler paylaşır**: Çalışma klasörü `<data_dir>/work/<kayıt>/<repository>/<repository>` yolundadır. Yolda repository sahibinin adı yoktur. Bu yüzden tek bir enterprise kaydında, farklı organization'ların aynı adlı repository'leri aynı klasörü kullanır.
 - **Fork'lardan gelen pull request'ler**: Bu job'lar yine boş klasörle başlar ve klasörü boş bırakır. Böylece fork'un kodu başka job'ların dosyalarını okuyamaz ve onlara dosya bırakamaz. Sonraki job repository'yi baştan indirir. `keep_workspace_fork_pull_requests = true` bu korumayı kapatır. `keep_workspace` kapalıyken bu ayarın etkisi yoktur.
 - **Container job'ları**: Container içinde çalışan her job'dan önce ve sonra klasör boşaltılır. `keep_workspace = true` bunu değiştirmez.
-- **Disk alanı**: Klasörler diskte kalır. Ayarı kapattığınızda, repository'nin sonraki job'ı veya servisin sonraki açılışı bunları siler.
+- **Disk alanı**: Klasörler diskte kalır. Ayarı kapattığınızda, repository'nin sonraki job'ı veya servisin sonraki açılışı bunları siler. Kaldırdığınız bir kaydın klasörleri, ayar açık olsa da servisin sonraki açılışında silinir.
 
 Servis yeniden başlatıldığında veya güncellendiğinde bu klasörler korunur. Servis çalışırken eklenen veya değiştirilen bir kayıt boş klasörle başlar.
 

@@ -19,7 +19,7 @@ use openrunner_worker::which;
 use crate::cache_store;
 use crate::command::Terminal;
 use crate::config::{ExecutionPolicy, KeepWorkspace, LogLevel};
-use crate::registrations::{self, AnyRegistration};
+use crate::registrations::{self, AnyRegistration, Registrations};
 use crate::running_jobs;
 use crate::serve::Served;
 use crate::setup::JobSettings;
@@ -80,6 +80,88 @@ pub async fn run<T: Terminal>(
     )
     .tools;
     run_with_mode(served, jobs, terminal, None, tools_owner(&tools)).await
+}
+
+/// The clean-up of the process that serves `registrations`: [`run`], and
+/// before it the work directories of registrations that are gone.
+///
+/// # Errors
+///
+/// Returns an I/O error if writing cleanup warnings to `terminal` fails.
+pub async fn run_for_service<T: Terminal>(
+    registrations: &Registrations,
+    served: &[Served],
+    jobs: &JobSettings,
+    terminal: &Rc<RefCell<T>>,
+) -> io::Result<StartupCleanupReport> {
+    let (registrations, work, pages) =
+        (registrations.clone(), jobs.work.clone(), jobs.pages.clone());
+    let left = move || remove_left_work(&registrations, &work, &pages);
+    let left = tokio::task::spawn_blocking(left).await;
+    let left = left.map_err(io::Error::other)?;
+    write_warnings(&left, terminal)?;
+    let mut report = Box::pin(run(served, jobs, terminal)).await?;
+    report.workspaces_removed += left.workspaces_removed;
+    Ok(report)
+}
+
+/// Removes the directories in `work` that belong to none of `registrations`,
+/// unless another process runs jobs there.
+fn remove_left_work(
+    registrations: &Registrations,
+    work: &Path,
+    pages: &Path,
+) -> StartupCleanupReport {
+    let mut report = StartupCleanupReport::default();
+    let Ok(lock) = open_lock(&pages.with_extension("lock")) else {
+        // The clean-up of the pages tells it.
+        return report;
+    };
+    if lock.try_lock().is_err() {
+        return report;
+    }
+    let left = registrations
+        .names()
+        .map_err(|error| error.to_string())
+        .and_then(|names| left_work(&names, work).map_err(|error| error.to_string()));
+    let left = left.unwrap_or_else(|error| {
+        report.warnings.push(format!(
+            "The work directories of removed registrations stay: {error}"
+        ));
+        Vec::new()
+    });
+    for path in left {
+        match remove_entry(&path) {
+            Ok(()) => report.workspaces_removed += 1,
+            Err(error) => report.warnings.push(format!(
+                "Cannot remove the work directory '{}' of a removed registration: {error}",
+                path.display()
+            )),
+        }
+    }
+    report
+}
+
+/// The directories in `work` with the name of a registration that is none of
+/// `names`.
+fn left_work(names: &[String], work: &Path) -> io::Result<Vec<PathBuf>> {
+    let entries = match fs::read_dir(work) {
+        Ok(entries) => entries,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(Vec::new()),
+        Err(error) => return Err(error),
+    };
+    let mut left = Vec::new();
+    for entry in entries {
+        let path = entry?.path();
+        let name = path.file_name().and_then(|name| name.to_str());
+        let is_left = |name: &str| {
+            registrations::check_name(name).is_ok() && !names.iter().any(|known| known == name)
+        };
+        if name.is_some_and(is_left) {
+            left.push(path);
+        }
+    }
+    Ok(left)
 }
 
 /// Cleans what an earlier registration of the same name left, before one
@@ -488,6 +570,41 @@ mod tests {
         // The last one ended and left it.
         assert_eq!(start().await.pages_removed, 1);
         assert!(!block.exists());
+    }
+
+    /// With `keep_workspace` they hold the source code of its repository.
+    #[tokio::test(flavor = "current_thread")]
+    async fn the_work_of_a_registration_goes_at_the_start_after_its_removal() {
+        let root = tempfile::tempdir().unwrap();
+        let settings = with_docker(root.path());
+        let terminal = Rc::new(RefCell::new(Recorder::default()));
+        let registrations = Registrations::new(root.path());
+        let file = |name: &str| settings.work.join(name).join("repo/repo/file");
+        for name in ["here", "gone"] {
+            fs::create_dir_all(file(name).parent().unwrap()).unwrap();
+            fs::write(file(name), "text").unwrap();
+        }
+        let start = async || {
+            let run = run_for_service(&registrations, &[], &settings, &terminal);
+            run.await.unwrap()
+        };
+        // Without the names nobody knows what is left.
+        let dir = registrations.dir("here").parent().unwrap().to_path_buf();
+        fs::write(&dir, "").unwrap();
+        start().await;
+        assert!(file("here").exists() && file("gone").exists());
+        fs::remove_file(&dir).unwrap();
+        fs::create_dir_all(registrations.dir("here")).unwrap();
+
+        // The jobs of another process can be in there.
+        let other = run(&[], &settings, &terminal).await.unwrap();
+        start().await;
+        assert!(file("here").exists() && file("gone").exists());
+        drop(other);
+
+        assert_eq!(start().await.workspaces_removed, 1);
+        assert!(file("here").exists());
+        assert!(!settings.work.join("gone").exists());
     }
 
     /// Keeps a process of the next test running; it is no test of its own.
