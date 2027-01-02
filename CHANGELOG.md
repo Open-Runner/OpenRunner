@@ -76,6 +76,7 @@
 - A center asks a server again what it is when the first answer is missing. Before, such a server got no repositories for as long as its connection lasted.
 - A center keeps its servers connected while it cannot write their last state, for example on a full disk, and tells it in the log.
 - With `keep_workspace`, the workspaces of a removed registration go at the next start of the service. Before, they stayed on the disk for good.
+- Each failure of the web interface is one line of the service log, with at most 1,000 characters.
 
 ## [2.0.0] - 2027-01-01
 

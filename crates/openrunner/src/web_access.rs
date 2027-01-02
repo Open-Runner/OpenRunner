@@ -173,7 +173,7 @@ pub(super) async fn answer(
     site.manager.end_open_ways();
     site.log(
         LogLevel::Info,
-        format!("{} changed the login of the web interface", user.name),
+        &format!("{} changed the login of the web interface", user.name),
     );
     Ok(json_answer(&answer))
 }
@@ -357,7 +357,7 @@ pub(super) async fn finish(request: &Request<Incoming>, site: &Site) -> Result<A
                 SsoError::Ticket | SsoError::Off => LogLevel::Debug,
                 _ => LogLevel::Warn,
             };
-            site.log(level, line);
+            site.log(level, &line);
             (format!("/?sso={}", reason(&error)), None)
         }
     };
@@ -399,7 +399,7 @@ async fn finished(
         Purpose::SignIn => {
             let line = format!("{} signed in through the login provider", person.email);
             let token = access.sign_in(person)?;
-            site.log(LogLevel::Info, line);
+            site.log(LogLevel::Info, &line);
             Ok(("/", Some(token)))
         }
         Purpose::Confirm { session, place } => {

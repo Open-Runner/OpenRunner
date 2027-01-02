@@ -1575,3 +1575,17 @@ async fn headers_over_the_limit_get_no_answer_of_a_page() {
     })
     .await;
 }
+
+/// A proxy that is down answers with a page of its own.
+#[test]
+fn a_failure_is_one_line_of_the_log_however_long_its_page_is() {
+    let page = "<html>\r\n".repeat(40_000);
+    let line = as_line(&format!("the provider answered 502: {page}"));
+    assert!(
+        line.starts_with("the provider answered 502: <html>\\r\\n<html>"),
+        "{line}"
+    );
+    assert!(!line.contains(char::is_control));
+    assert!(line.len() < 2_500, "{}", line.len());
+    assert_eq!(as_line("short"), "short");
+}
