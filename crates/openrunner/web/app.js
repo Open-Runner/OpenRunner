@@ -128,17 +128,19 @@ function switches() {
     document.getElementById("switch-language")?.focus();
   };
   const theme = t("theme.change");
-  // The name is in the language that the button leads to.
+  // Both are in the language that the button leads to. The name for a screen
+  // reader holds the visible text, which a voice command says.
   const name = TEXTS[next]["language.use"];
+  const code = next.toUpperCase();
   return el(
     "div",
     { class: "switches" },
     switchButton("theme", { "aria-label": theme, title: theme }, changeTheme, icon("sun"), icon("moon")),
     switchButton(
       "language",
-      { "aria-label": name, title: name, lang: next },
+      { "aria-label": `${code}, ${name}`, title: name, lang: next },
       changeLanguage,
-      next.toUpperCase(),
+      code,
     ),
   );
 }
