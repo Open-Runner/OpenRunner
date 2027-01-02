@@ -550,6 +550,19 @@ mod tests {
         log
     }
 
+    /// A program that another test starts holds every open file of this process
+    /// until its `exec`, a closed lock too.
+    async fn wait_until_unlocked(pages: &Path) {
+        let lock = open_lock(&pages.with_extension("lock")).unwrap();
+        for _ in 0..500 {
+            if lock.try_lock().is_ok() {
+                return;
+            }
+            tokio::time::sleep(std::time::Duration::from_millis(10)).await;
+        }
+        panic!("the lock of {} stays taken", pages.display());
+    }
+
     /// Two processes with a JIT config share the data directory of a service.
     #[tokio::test(flavor = "current_thread")]
     async fn the_logs_of_jobs_of_another_process_stay_while_it_runs() {
@@ -568,6 +581,7 @@ mod tests {
             drop(running);
         }
         // The last one ended and left it.
+        wait_until_unlocked(&settings.pages).await;
         assert_eq!(start().await.pages_removed, 1);
         assert!(!block.exists());
     }
@@ -601,6 +615,7 @@ mod tests {
         start().await;
         assert!(file("here").exists() && file("gone").exists());
         drop(other);
+        wait_until_unlocked(&settings.pages).await;
 
         assert_eq!(start().await.workspaces_removed, 1);
         assert!(file("here").exists());
