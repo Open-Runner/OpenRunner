@@ -12,6 +12,7 @@ use std::time::Duration;
 
 use tokio::io::{AsyncReadExt, AsyncWriteExt};
 use tokio::sync::{mpsc, oneshot, watch};
+use tokio::time::Instant;
 
 #[cfg(unix)]
 #[path = "reload_unix.rs"]
@@ -139,6 +140,7 @@ pub struct Reloader {
     path: PathBuf,
     /// The last look.
     seen: Look,
+    coming: Coming,
     /// Whether the settings in use came from the file. Its loss is an error
     /// then, not a change to the defaults.
     from_file: bool,
@@ -183,6 +185,7 @@ impl Reloader {
                 file,
                 registrations: Ok(followed.known().clone()),
             },
+            coming: Coming::new(),
             from_file: file.is_some(),
             config,
             in_use,
@@ -227,7 +230,7 @@ impl Reloader {
     }
 
     async fn cause(&mut self, socket: Option<&mut ControlSocket>) -> Cause {
-        let change = changed_look(&self.path, &self.followed, &self.seen);
+        let change = changed_look(&self.path, &self.followed, &self.seen, &mut self.coming);
         tokio::select! {
             () = change => Cause::Change,
             client = next_client(socket) => Cause::Client(client),
@@ -291,6 +294,7 @@ impl Reloader {
     /// listed stay; neither keeps the other from its change.
     fn reload(&mut self) -> Report {
         self.seen = self.look();
+        self.coming = Coming::new();
         let settings = self
             .reload_settings()
             .map_err(|error| format!("The settings were not reloaded, the old ones stay: {error}"));
@@ -403,14 +407,44 @@ fn look(path: &Path, followed: &Followed) -> Look {
     }
 }
 
-/// Waits until something differs from `seen` and is complete.
-async fn changed_look(path: &Path, followed: &Followed, seen: &Look) {
-    loop {
-        tokio::time::sleep(CHECK_INTERVAL).await;
-        let now = look(path, followed);
-        if now != *seen {
-            return settled(path, followed, now).await;
+/// The next look. It is kept beside the wait for it, because a request can
+/// cut that wait at any time.
+struct Coming {
+    at: Instant,
+    /// A change that this look has to find again.
+    changed: Option<Look>,
+}
+
+impl Coming {
+    fn new() -> Self {
+        Self {
+            at: Instant::now() + CHECK_INTERVAL,
+            changed: None,
         }
+    }
+
+    fn again(changed: Look) -> Self {
+        Self {
+            at: Instant::now() + SETTLE,
+            changed: Some(changed),
+        }
+    }
+}
+
+/// Waits until something differs from `seen` and is complete. A wait that is
+/// cut goes on with `coming`.
+async fn changed_look(path: &Path, followed: &Followed, seen: &Look, coming: &mut Coming) {
+    loop {
+        tokio::time::sleep_until(coming.at).await;
+        let now = look(path, followed);
+        if coming.changed.as_ref() == Some(&now) {
+            return;
+        }
+        *coming = if now == *seen {
+            Coming::new()
+        } else {
+            Coming::again(now)
+        };
     }
 }
 

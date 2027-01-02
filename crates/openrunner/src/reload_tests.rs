@@ -2,7 +2,7 @@ use std::fs;
 use std::time::SystemTime;
 
 use tempfile::TempDir;
-use tokio::time::sleep;
+use tokio::time::{Instant, sleep};
 
 use super::*;
 use crate::cache_server::CacheServer;
@@ -210,6 +210,24 @@ async fn a_status_request_is_answered_and_reloads_nothing() {
         })
         .await;
     assert_eq!(service.log.borrow().0, Vec::<String>::new());
+}
+
+/// A monitoring script can ask every few seconds.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_change_is_taken_while_a_client_asks_for_the_status_again_and_again() {
+    let service = Service::new(Some(""), &[]);
+    service
+        .while_running(async {
+            tokio::task::yield_now().await;
+            service.write("default_image = \"example/next:1\"");
+            let asked = Instant::now();
+            while asked.elapsed() < NOTICED {
+                sleep(Duration::from_millis(900)).await;
+                assert!(service.ask(Request::Status).await.0.unwrap());
+            }
+            assert_eq!(service.image(), "example/next:1");
+        })
+        .await;
 }
 
 /// A service goes on with its old version until it restarts. One from before
