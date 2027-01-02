@@ -1,5 +1,49 @@
-.git/
+# The context of a build from this directory. The job images have a context and
+# a list of their own in images/.
+
+# Every hidden file and directory here: git, the tools of editors and agents,
+# and the keys that sign a release. Cargo needs its settings.
+.*
+!.cargo/
+
+# Signing and deploy keys, also when the rule above changes.
 .minisign/
 .homebrew/
-.film/
-/target/
+
+# Build output and caches
+/target
+/site/
+/build/
+/dist/
+**/node_modules/
+**/__pycache__/
+**/*.pyc
+**/.venv/
+**/.ruff_cache/
+**/.cache/
+**/*.log
+
+# Files of one machine
+**/.env
+**/.env.*
+**/*.db
+**/*.db-*
+**/*.sqlite
+**/*.sqlite-*
+**/.DS_Store
+**/Thumbs.db
+**/Desktop.ini
+**/*~
+**/*.swp
+**/*.swo
+**/*.code-workspace
+helper-project/
+helper-projects/
+memory-bank/
+tmp_code_*
+
+# No image needs the documents.
+**/*.md
+
+# The last rule that matches wins, so this one stays at the end.
+!**/.env.example
