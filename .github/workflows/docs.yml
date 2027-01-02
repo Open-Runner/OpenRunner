@@ -23,8 +23,10 @@ on:
       - ".github/workflows/docs.yml"
   workflow_dispatch:
 
+# One run at a time publishes. A pull request publishes nothing and stays out of
+# that group, where it would take the place of a publication that waits.
 concurrency:
-  group: pages
+  group: pages${{ github.event.pull_request.number && format('-{0}', github.event.pull_request.number) }}
   cancel-in-progress: false
 
 env:
