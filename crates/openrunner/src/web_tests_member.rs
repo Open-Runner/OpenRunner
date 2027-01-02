@@ -1,6 +1,8 @@
 //! The paths of the servers that join this one.
 
 use std::cell::Cell;
+#[cfg(unix)]
+use std::fs::Permissions;
 
 use openrunner_protocol::github::{GitHubUrl, Secret};
 use openrunner_protocol::http::upgrade_builder;
@@ -198,6 +200,34 @@ async fn a_member_is_asked_again_until_it_tells_what_it_is() {
         let told = server.with_member(&slow, told);
         let told = tokio::time::timeout(Duration::from_secs(5), told).await;
         told.expect("the member is asked again");
+    })
+    .await;
+}
+
+/// A full disk of the center, for example.
+#[cfg(unix)]
+#[tokio::test(flavor = "current_thread")]
+async fn a_member_stays_connected_when_its_state_cannot_be_written() {
+    use std::os::unix::fs::PermissionsExt as _;
+
+    Server::run(async |server| {
+        let dir = server.manager.registrations().dir("x");
+        let data = dir.parent().unwrap().parent().unwrap().to_path_buf();
+        let mode = |mode| std::fs::set_permissions(&data, Permissions::from_mode(mode)).unwrap();
+        let slow = Slow {
+            member: server.as_member(),
+            failures: Cell::new(0),
+            before: &|| mode(0o500),
+        };
+        let stays = async |id: String| {
+            tokio::time::sleep(Duration::from_millis(100)).await;
+            assert!(server.center.caller(&id).is_some(), "it is connected");
+            mode(0o700);
+        };
+        server.with_member(&slow, stays).await;
+        let lines = std::mem::take(&mut server.terminal.borrow_mut().errors);
+        let told = "The state of the server build-1 was not written: ";
+        assert!(lines.iter().any(|line| line.starts_with(told)), "{lines:?}");
     })
     .await;
 }

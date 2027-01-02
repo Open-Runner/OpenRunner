@@ -85,7 +85,7 @@ async fn a_removed_member_loses_its_token_and_its_connection() {
     let token = join(&center, &code, "build-1").unwrap();
     let id = center.servers().unwrap().remove(0).id;
     let (stream, _peer) = tokio::io::duplex(1024);
-    let (ended, ()) = tokio::join!(center.keep(&id, stream, Pace::USUAL), async {
+    let (ended, ()) = tokio::join!(center.keep(&id, stream, Pace::USUAL, &drop), async {
         assert!(center.servers().unwrap()[0].connected);
         assert!(!center.remove("unknown").unwrap());
         assert!(center.remove(&id).unwrap());
@@ -107,13 +107,13 @@ async fn a_new_connection_of_a_member_ends_its_old_one() {
     let (new, new_peer) = tokio::io::duplex(1024);
     tokio::join!(
         async {
-            center.keep("id", old, Pace::USUAL).await.unwrap();
+            center.keep("id", old, Pace::USUAL, &drop).await.unwrap();
             assert!(center.caller("id").is_some(), "the new one stays");
             drop(new_peer);
         },
         async {
             // The member went away without a close.
-            center.keep("id", new, Pace::USUAL).await.ok();
+            center.keep("id", new, Pace::USUAL, &drop).await.ok();
             assert!(center.caller("id").is_none());
         },
     );
@@ -138,7 +138,10 @@ async fn a_member_that_went_away_keeps_its_last_state_also_after_a_restart() {
     tokio::join!(
         async {
             // The member went away without a close.
-            first.keep(&before.id, stream, Pace::USUAL).await.ok();
+            first
+                .keep(&before.id, stream, Pace::USUAL, &drop)
+                .await
+                .ok();
         },
         async {
             let now = first.servers().unwrap().remove(0);

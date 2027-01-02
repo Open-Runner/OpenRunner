@@ -53,7 +53,7 @@ use crate::member;
 use crate::operation::{Operation, OperationError};
 use crate::password::PasswordError;
 use crate::restart::RestartError;
-use crate::serve::turned;
+use crate::serve::{one_line, turned};
 use crate::settings::{EXTRA_ENV, SettingsChange, SettingsError};
 use crate::sso;
 use crate::web_page::{
@@ -330,10 +330,22 @@ struct MemberLink {
     upgrade: OnUpgrade,
 }
 
+/// The longest text of one failure in the log.
+const LINE_LIMIT: usize = 1_000;
+
+/// `text` as one line of the log. It can hold the whole page that another
+/// server answered with.
+fn as_line(text: &str) -> String {
+    match text.char_indices().nth(LINE_LIMIT) {
+        Some((end, _)) => one_line(&text[..end]) + "...",
+        None => one_line(text),
+    }
+}
+
 impl Site {
-    fn log(&self, level: LogLevel, line: String) {
+    fn log(&self, level: LogLevel, line: &str) {
         // The receiver is gone only when the server ends.
-        self.log_lines.send((level, line)).ok();
+        self.log_lines.send((level, as_line(line))).ok();
     }
 
     /// Keeps the connection of `request`, which has shown a session or a
@@ -353,7 +365,7 @@ impl Site {
 
     /// Tells that the server had an error.
     fn fail(&self, failure: &str) {
-        self.log(LogLevel::Error, told_as_error(failure));
+        self.log(LogLevel::Error, &told_as_error(failure));
     }
 
     fn is_host(&self, host: &str) -> bool {
@@ -446,7 +458,7 @@ pub async fn serve<T: Terminal>(
                 None
             }
             Some(link) = linked.recv() => {
-                members.spawn_local(keep_member(link, Rc::clone(&center)));
+                members.spawn_local(keep_member(link, Rc::clone(&center), Rc::clone(&site)));
                 None
             }
             Some(ended) = members.join_next() => match ended {
@@ -506,11 +518,16 @@ async fn accept(listener: &TcpListener, from: Instant) -> io::Result<TcpStream> 
 }
 
 /// Keeps the connection of a member until it ends, and gives why it broke.
-async fn keep_member(link: MemberLink, center: Rc<Center>) -> Option<String> {
+async fn keep_member(link: MemberLink, center: Rc<Center>, site: Rc<Site>) -> Option<String> {
+    let tell = |error| {
+        let name = center.name_of(&link.member);
+        let failure = format!("The state of the server {name} was not written: {error}");
+        site.log(LogLevel::Warn, &failure);
+    };
     let kept = match link.upgrade.await {
         Ok(stream) => {
             let stream = TokioIo::new(stream);
-            let kept = center.keep(&link.member, stream, Pace::USUAL).await;
+            let kept = center.keep(&link.member, stream, Pace::USUAL, &tell).await;
             kept.map_err(|error| member::reason(&error))
         }
         Err(error) => Err(member::reason(&error)),

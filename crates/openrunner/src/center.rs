@@ -71,15 +71,6 @@ pub enum CenterError {
     Random(#[from] PasswordError),
 }
 
-/// Why the connection of a member ended.
-#[derive(Debug, thiserror::Error)]
-pub enum KeepError {
-    #[error(transparent)]
-    Link(#[from] LinkError),
-    #[error(transparent)]
-    Center(#[from] CenterError),
-}
-
 /// The wait before a member that did not tell what it is is asked again.
 const HELLO_AGAIN: Duration = Duration::from_secs(1);
 
@@ -472,9 +463,16 @@ impl Center {
     ///
     /// # Errors
     ///
-    /// Fails when the connection breaks, the member does not keep to the
-    /// protocol or the file cannot be used.
-    pub async fn keep<S>(&self, id: &str, stream: S, pace: Pace) -> Result<(), KeepError>
+    /// Fails when the connection breaks or the member does not keep to the
+    /// protocol. A state that cannot be written goes to `tell`: only the page
+    /// shows it, for a member that is off.
+    pub async fn keep<S>(
+        &self,
+        id: &str,
+        stream: S,
+        pace: Pace,
+        tell: &impl Fn(CenterError),
+    ) -> Result<(), LinkError>
     where
         S: AsyncRead + AsyncWrite + Unpin,
     {
@@ -497,21 +495,21 @@ impl Center {
         let served = OfMember { center: self, id };
         let link = Link::accepted(stream).await;
         let ended = tokio::select! {
-            ended = link.run(&served, calls, pace) => ended.map_err(KeepError::from),
-            greeted = self.greet(id, number, &caller) => greeted.map_err(KeepError::from),
+            ended = link.run(&served, calls, pace) => ended,
+            () = self.greet(id, number, &caller, tell) => Ok(()),
             // The member was removed or has a newer connection.
             _ = closed => Ok(()),
         };
-        self.note(id, None)?;
+        self.note(id, None).unwrap_or_else(tell);
         ended
     }
 }
 
 impl Center {
     /// Asks the member `id` what it is until it tells, and keeps the answer
-    /// beside the connection `number`. Only a failure ends it, since its end is the one
+    /// beside the connection `number`. It never ends, since its end is the one
     /// of the connection.
-    async fn greet(&self, id: &str, number: u64, caller: &Caller) -> Result<(), CenterError> {
+    async fn greet(&self, id: &str, number: u64, caller: &Caller, tell: &impl Fn(CenterError)) {
         let answer = loop {
             if let Ok(Ok(answer)) = caller.call(HELLO, Value::Null).await {
                 break answer;
@@ -519,7 +517,7 @@ impl Center {
             tokio::time::sleep(HELLO_AGAIN).await;
         };
         let about = About::of(answer);
-        self.note(id, about.as_ref())?;
+        self.note(id, about.as_ref()).unwrap_or_else(tell);
         self.set_about(id, number, about);
         if let Some(distributor) = self.distributor.get() {
             let mut changes = distributor.changes();
@@ -531,7 +529,7 @@ impl Center {
                 }
             }
         }
-        std::future::pending().await
+        std::future::pending::<()>().await;
     }
 
     /// Keeps what the member `id` told beside its connection `number`.

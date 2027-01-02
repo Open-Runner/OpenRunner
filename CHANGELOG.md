@@ -74,6 +74,7 @@
 - `openrunner update`, `join`, `leave` and `app connect` stop at a wrong option or a missing value before they change anything. Before, `openrunner update --check true` installed the new version.
 - A server that leaves its center and joins another one at once ends its connection to the old one.
 - A center asks a server again what it is when the first answer is missing. Before, such a server got no repositories for as long as its connection lasted.
+- A center keeps its servers connected while it cannot write their last state, for example on a full disk, and tells it in the log.
 
 ## [2.0.0] - 2027-01-01
 
