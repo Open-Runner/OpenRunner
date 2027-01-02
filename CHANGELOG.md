@@ -13,6 +13,7 @@
 - The Accounts page no longer scrolls sideways on a narrow phone.
 - The switches, the chosen entry of a menu and the line of the steps can be seen in the high contrast mode of Windows.
 - With a keyboard on a narrow screen, the chosen row is no longer hidden behind the menu.
+- Links in messages are underlined, so they do not differ only by their color.
 
 ## [2.1.1] - 2027-01-02
 

@@ -603,8 +603,9 @@ input:not([type="checkbox"]) {
   background: var(--bad-panel);
 }
 
-.result {
-  scroll-margin-top: 80px;
+/* In a text a link needs more than its color. */
+:is(.notice, .failure, .result) a {
+  text-decoration: underline;
 }
 
 .empty {
