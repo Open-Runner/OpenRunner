@@ -134,9 +134,9 @@ export function searchField(signal) {
       ),
     );
     const isAsked = input.value.trim() !== "";
-    list.replaceChildren(
-      ...(links.length > 0 ? links : [el("p", { class: "muted" }, t("search.none"))]),
-    );
+    // A list of choices can hold nothing else, so this is one that cannot be chosen.
+    const none = { class: "muted", role: "option", "aria-disabled": "true", "aria-selected": "false" };
+    list.replaceChildren(...(links.length > 0 ? links : [el("p", none, t("search.none"))]));
     open(isAsked);
     choose(links.length > 0 ? 0 : -1);
   };
