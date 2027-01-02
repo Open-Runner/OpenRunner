@@ -80,6 +80,9 @@ pub enum KeepError {
     Center(#[from] CenterError),
 }
 
+/// The wait before a member that did not tell what it is is asked again.
+const HELLO_AGAIN: Duration = Duration::from_secs(1);
+
 /// A member in the file.
 #[derive(Clone, Serialize, Deserialize)]
 struct Member {
@@ -505,19 +508,19 @@ impl Center {
 }
 
 impl Center {
-    /// Asks the member `id` what it is and keeps the answer beside the
-    /// connection `number`. Only a failure ends it, since its end is the one
+    /// Asks the member `id` what it is until it tells, and keeps the answer
+    /// beside the connection `number`. Only a failure ends it, since its end is the one
     /// of the connection.
     async fn greet(&self, id: &str, number: u64, caller: &Caller) -> Result<(), CenterError> {
-        if let Ok(Ok(answer)) = caller.call(HELLO, Value::Null).await {
-            let about = About::of(answer);
-            self.note(id, about.as_ref())?;
-            let mut online = self.online.borrow_mut();
-            let entry = online.get_mut(id).filter(|it| it.number == number);
-            if let Some(entry) = entry {
-                entry.about = about;
+        let answer = loop {
+            if let Ok(Ok(answer)) = caller.call(HELLO, Value::Null).await {
+                break answer;
             }
-        }
+            tokio::time::sleep(HELLO_AGAIN).await;
+        };
+        let about = About::of(answer);
+        self.note(id, about.as_ref())?;
+        self.set_about(id, number, about);
         if let Some(distributor) = self.distributor.get() {
             let mut changes = distributor.changes();
             loop {
@@ -529,6 +532,15 @@ impl Center {
             }
         }
         std::future::pending().await
+    }
+
+    /// Keeps what the member `id` told beside its connection `number`.
+    fn set_about(&self, id: &str, number: u64, about: Option<About>) {
+        let mut online = self.online.borrow_mut();
+        let entry = online.get_mut(id).filter(|it| it.number == number);
+        if let Some(entry) = entry {
+            entry.about = about;
+        }
     }
 }
 

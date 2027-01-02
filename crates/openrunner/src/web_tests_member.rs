@@ -1,5 +1,7 @@
 //! The paths of the servers that join this one.
 
+use std::cell::Cell;
+
 use openrunner_protocol::github::{GitHubUrl, Secret};
 use openrunner_protocol::http::upgrade_builder;
 use openrunner_protocol::link::{self, Answer, Serve, UNKNOWN_CALL};
@@ -155,6 +157,47 @@ async fn a_member_tells_what_it_is_until_it_is_removed() {
             matches!(again.err(), Some(UpgradeError::Status(status)) if status == 401),
             "a removed member stays out"
         );
+    })
+    .await;
+}
+
+/// A member that could not tell what it is at first.
+struct Slow<'a> {
+    member: OfCenter<Console>,
+    failures: Cell<u32>,
+    /// What comes before the good answer.
+    before: &'a dyn Fn(),
+}
+
+impl Serve for Slow<'_> {
+    async fn serve(&self, name: &str, body: Value) -> Answer {
+        let left = self.failures.get();
+        if left > 0 {
+            self.failures.set(left - 1);
+            return Err("not now".to_owned());
+        }
+        (self.before)();
+        self.member.serve(name, body).await
+    }
+}
+
+/// Without the answer the center refuses every call of the member.
+#[tokio::test(flavor = "current_thread")]
+async fn a_member_is_asked_again_until_it_tells_what_it_is() {
+    Server::run(async |server| {
+        let slow = Slow {
+            member: server.as_member(),
+            failures: Cell::new(1),
+            before: &|| {},
+        };
+        let told = async |_| {
+            while server.center.servers().unwrap()[0].about.is_none() {
+                tokio::time::sleep(Duration::from_millis(5)).await;
+            }
+        };
+        let told = server.with_member(&slow, told);
+        let told = tokio::time::timeout(Duration::from_secs(5), told).await;
+        told.expect("the member is asked again");
     })
     .await;
 }
