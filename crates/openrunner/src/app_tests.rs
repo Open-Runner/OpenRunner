@@ -506,6 +506,19 @@ fn only_a_service_with_a_web_interface_records_its_jobs() {
     assert!(matches!(refused, Err(ConfigError::NoLogin)));
 }
 
+/// The jobs that run while the center is away show there later.
+#[test]
+fn a_member_of_a_center_records_its_jobs_from_its_start() {
+    let root = tempfile::tempdir().unwrap();
+    let mut config = crate::access::tests::settings(None);
+    config.data_dir = root.path().to_path_buf();
+    let membership = Membership::new(root.path());
+    let url = "https://center.example.com";
+    membership.save(url, "build-1", "token".to_owned()).unwrap();
+    assert_eq!(web_and_history(None, &config), (false, true));
+    assert_eq!(web_and_history(Some("jit"), &config), (false, false));
+}
+
 /// The eviction and the repair of the owner walk only their own directories.
 /// A process with a JIT config may run beside the service that has the caches.
 #[test]

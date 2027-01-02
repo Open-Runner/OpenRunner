@@ -69,6 +69,7 @@
 - JavaScript actions run in an Alpine job container also when `DOCKER_HOST` leads to the engine.
 - A step of a composite action can have one expression for its whole `env` or `with`.
 - The expression beside a `${{ insert }}` key is evaluated in an action and in a Gitea or Forgejo workflow.
+- A server of a center keeps the history of its jobs from its start, also while the center is off.
 
 ## [2.0.0] - 2027-01-01
 

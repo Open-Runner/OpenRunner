@@ -47,7 +47,7 @@ use crate::job_images::JobImages;
 use crate::list::{self, ListError};
 use crate::listener::{Host, Identity, ServiceClients};
 use crate::manage::Manager;
-use crate::member::{self, Following, FromCenter, MemberError, OfCenter};
+use crate::member::{self, Following, FromCenter, MemberError, Membership, OfCenter};
 use crate::metrics::{self, Metrics};
 #[cfg(unix)]
 use crate::open_files;
@@ -1127,7 +1127,9 @@ fn runner_host(
         history: History::new(
             config.data_dir.join(HISTORY),
             config.history,
-            listen.web.is_some(),
+            // The center shows the jobs of a member that has no page.
+            listen.web.is_some()
+                || (listen.owns_data && Membership::new(&config.data_dir).is_taken()),
         ),
         cache_server: cache_serving(config, listen.owns_data),
         images: JobImages::new(config.data_dir.join(job_images::FILE)),
