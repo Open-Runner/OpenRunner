@@ -908,6 +908,14 @@ async fn nothing_more_is_closed_once_the_setting_is_off() {
 }
 
 #[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn a_registration_that_took_the_place_of_an_opened_one_stays() {
+    let replaced = |machine: &Machine| {
+        machine.fake.register("example-host-repo-a", REPO_A, 99);
+    };
+    assert_eq!(closed_after(replaced).await, ["example-host-repo-b"]);
+}
+
+#[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn nothing_is_read_while_the_setting_is_off_and_a_look_comes_when_it_is_turned_on() {
     let machine = Machine::new(&[Ok(Some(vec![REPO_A]))]);
     machine.turn.send_replace(false);

@@ -78,6 +78,7 @@
 - With `keep_workspace`, the workspaces of a removed registration go at the next start of the service. Before, they stayed on the disk for good.
 - Each failure of the web interface is one line of the service log, with at most 1,000 characters.
 - With `github_app_sync = false`, a look that is closing registrations stops at once. Before, it closed all of them.
+- The sync of a GitHub App no longer closes a registration that the admin put in the place of its own a moment before.
 
 ## [2.0.0] - 2027-01-01
 
