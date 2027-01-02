@@ -4,6 +4,7 @@
 
 ### Fixed
 - In the list of registrations, a repository on several servers tells its state in words. Only the color of a dot told before that one of them had a problem.
+- The switches, the chosen entry of a menu and the line of the steps can be seen in the high contrast mode of Windows.
 
 ## [2.1.1] - 2027-01-02
 

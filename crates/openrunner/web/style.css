@@ -2091,3 +2091,61 @@ fieldset {
     transition: none !important;
   }
 }
+
+/* The system takes away every background then, so what a background told needs
+   a color of the system. */
+@media (forced-colors: active) {
+  .menu a[aria-current],
+  .chip[aria-pressed="true"],
+  .results a[aria-selected="true"],
+  .bars i,
+  .dot,
+  .setting > input[type="checkbox"],
+  .setting > input[type="checkbox"]::before {
+    forced-color-adjust: none;
+  }
+
+  .menu a[aria-current],
+  .chip[aria-pressed="true"],
+  .results a[aria-selected="true"],
+  .results a[aria-selected="true"] .muted {
+    background: Highlight;
+    color: HighlightText;
+  }
+
+  .bars i,
+  .dot {
+    background: GrayText;
+  }
+
+  .bars .bar-success,
+  .dot-connected {
+    background: CanvasText;
+  }
+
+  .bars :is(.bar-running, .bar-failure, .bar-abandoned, .bar-cut),
+  .dot:is(.dot-busy, .dot-failed, .dot-disconnected) {
+    background: Highlight;
+  }
+
+  .setting > input[type="checkbox"] {
+    background: Canvas;
+    outline: 1px solid CanvasText;
+  }
+
+  .setting > input[type="checkbox"]:focus-visible {
+    outline: 3px solid Highlight;
+  }
+
+  .setting > input[type="checkbox"]::before {
+    background: CanvasText;
+  }
+
+  .setting > input[type="checkbox"]:checked {
+    background: Highlight;
+  }
+
+  .setting > input[type="checkbox"]:checked::before {
+    background: HighlightText;
+  }
+}
