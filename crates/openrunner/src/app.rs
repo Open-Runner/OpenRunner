@@ -35,7 +35,7 @@ use crate::command::{AccessError, CommandSettings, Terminal, UnknownServer};
 use crate::config::{Config, ConfigError, LogFormat, LogLevel};
 use crate::configure::{Configure, ConfigureError};
 use crate::configure_gitea::{ConfigureGitea, ConfigureGiteaError};
-use crate::crash_cleanup;
+use crate::crash_cleanup::{self, StartupCleanupReport};
 use crate::distribution::Distributor;
 use crate::doctor::{self, Doctor};
 use crate::followed::Followed;
@@ -211,29 +211,42 @@ fn dispatch<T: Terminal + 'static>(
     if line.has_command(cli::REMOVE) {
         return remove(line, env, config_path, terminal);
     }
+    run_own(line, &env, config_path, terminal)
+}
+
+/// Runs a command that only `OpenRunner` has, or `run`.
+fn run_own<T: Terminal + 'static>(
+    line: CommandLine,
+    env: &[(String, String)],
+    config_path: &Path,
+    mut terminal: T,
+) -> Result<u8, AppError> {
+    if let Some(code) = stop_at_wrong_option(&line, &mut terminal)? {
+        return Ok(code);
+    }
     if line.has_command(cli::UPDATE) {
-        return run_update(&line, &env, config_path, terminal);
+        return run_update(&line, env, config_path, terminal);
     }
     if line.has_command(cli::RUN) {
-        let command = CommandSettings::new(line.args, line.flags, env.clone(), terminal);
+        let command = CommandSettings::new(line.args, line.flags, env.to_vec(), terminal);
         let jit_config = command.get_jit_config();
         return run_registrations(
             jit_config.as_deref(),
-            &env,
+            env,
             config_path,
             command.into_terminal(),
         );
     }
     if line.has_command(cli::APP) && line.has_command(cli::CONNECT) {
-        return connect_app(&line, &env, config_path, terminal);
+        return connect_app(&line, env, config_path, terminal);
     }
     if line.has_command(cli::LEAVE) {
-        return leave_center(&env, config_path, terminal);
+        return leave_center(env, config_path, terminal);
     }
     if line.has_command(cli::JOIN) {
-        return join_center(&line, &env, config_path, terminal);
+        return join_center(&line, env, config_path, terminal);
     }
-    inspect(&line, &env, config_path, terminal)
+    inspect(&line, env, config_path, terminal)
 }
 
 /// Runs the commands that look at this installation or ask its service.
@@ -375,6 +388,25 @@ fn make_secret<T: Terminal>(line: &CommandLine, mut terminal: T) -> Result<u8, A
     }
     terminal.write(cli::USAGE)?;
     Ok(TERMINATED_ERROR)
+}
+
+/// The exit code of a command of `OpenRunner` that changes this server and has
+/// a wrong option, which is told. The option can be the one that was meant to
+/// limit the change.
+fn stop_at_wrong_option<T: Terminal>(
+    line: &CommandLine,
+    terminal: &mut T,
+) -> io::Result<Option<u8>> {
+    let changes = [cli::UPDATE, cli::APP, cli::LEAVE, cli::JOIN];
+    if !changes.iter().any(|command| line.has_command(command)) {
+        return Ok(None);
+    }
+    if let Some(wrong) = line.misused() {
+        terminal.write_error(&wrong)?;
+        return Ok(Some(TERMINATED_ERROR));
+    }
+    // These were told already.
+    Ok((!line.unknown().is_empty()).then_some(TERMINATED_ERROR))
 }
 
 fn report_unknown<T: Terminal>(line: &CommandLine, terminal: &mut T) -> io::Result<()> {
@@ -1215,8 +1247,11 @@ fn serve_until_stopped<T: Terminal + 'static>(
         };
         // It stays open until the last job ended.
         let pages_in_use = RefCell::new(None);
+        // Only the service knows all registrations.
+        let store = watched.changes.as_ref();
+        let store = store.map(|changes| changes.store.clone());
         let clean_up = async |served: &[Served]| {
-            let cleanup = Box::pin(crash_cleanup::run(served, &jobs, terminal)).await?;
+            let cleanup = clean_before_serving(store.as_ref(), served, &jobs, terminal).await?;
             jobs.metrics.add_crash_cleanups(cleanup.cleaned_items());
             pages_in_use.replace(cleanup.pages_in_use);
             Ok(())
@@ -1253,6 +1288,25 @@ fn serve_until_stopped<T: Terminal + 'static>(
     // A stop does not wait for the files a cut clean-up still looks at.
     runtime.shutdown_background();
     exit
+}
+
+/// The clean-up of a process before it serves `served`. Only the service has
+/// the `store` of all registrations.
+async fn clean_before_serving<T: Terminal>(
+    store: Option<&Registrations>,
+    served: &[Served],
+    jobs: &JobSettings,
+    terminal: &Rc<RefCell<T>>,
+) -> io::Result<StartupCleanupReport> {
+    match store {
+        Some(store) => {
+            Box::pin(crash_cleanup::run_for_service(
+                store, served, jobs, terminal,
+            ))
+            .await
+        }
+        None => Box::pin(crash_cleanup::run(served, jobs, terminal)).await,
+    }
 }
 
 /// Carries out the operations of the admin until no more can come. The one

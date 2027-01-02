@@ -529,6 +529,35 @@ fn a_process_with_a_jit_config_opens_no_metrics() {
     assert_eq!(metrics(Some("jit")), None);
 }
 
+/// A wrong option can be the one that was meant to keep the server as it is.
+#[test]
+fn a_command_that_changes_the_server_stops_at_a_wrong_option() {
+    for (items, told) in [
+        (
+            &["update", "--check", "true"][..],
+            "'--check' takes no value",
+        ),
+        (&["update", "--force", "now"], "'--force' takes no value"),
+        (&["update", "--chek"], "'chek'"),
+        (&["update", "--check=true"], "'check=true'"),
+        (&["update", "--bin-link"], "'--bin-link' needs a value"),
+        (
+            &["join", "https://c.example.com", "--name"],
+            "'--name' needs a value",
+        ),
+        (
+            &["app", "connect", "--organization"],
+            "'--organization' needs a value",
+        ),
+        (&["leave", "--now"], "'now'"),
+    ] {
+        let (result, terminal) = run_with(items, Vec::new());
+        assert_eq!(result.unwrap(), TERMINATED_ERROR, "{items:?}");
+        let errors = terminal.errors().concat();
+        assert!(errors.contains(told), "{items:?}: {errors}");
+    }
+}
+
 /// The eviction and the repair of the owner walk only their own directories.
 /// A process with a JIT config may run beside the service that has the caches.
 #[test]

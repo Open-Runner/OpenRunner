@@ -83,6 +83,11 @@ pub const ORGANIZATION: &str = "organization";
 /// The option of `set`.
 pub const REGISTRATION: &str = "registration";
 
+/// The options of `OpenRunner` itself that take no value, and those that need
+/// one. `update` tells by itself what `version` needs.
+const WITHOUT_VALUE: [&str; 2] = ["check", "force"];
+const WITH_VALUE: [&str; 3] = ["bin-link", NAME, ORGANIZATION];
+
 /// The commands and their options, in the order they are tested.
 const COMMANDS: [(&str, &[&str]); 16] = [
     (CONFIGURE, &CONFIGURE_OPTIONS),
@@ -262,6 +267,19 @@ impl CommandLine {
             unknown.extend(flags.chain(args).cloned());
         }
         unknown
+    }
+
+    /// Tells of an option with a value that it does not take, or without the
+    /// one that it needs.
+    #[must_use]
+    pub fn misused(&self) -> Option<String> {
+        let told = |name: &str, what: &str| {
+            format!("The option '--{name}' {what}. For usage refer to: openrunner --help")
+        };
+        let with = WITHOUT_VALUE.iter().find(|name| self.has_arg(name));
+        let without = WITH_VALUE.iter().find(|name| self.has_flag(name));
+        with.map(|name| told(name, "takes no value"))
+            .or_else(|| without.map(|name| told(name, "needs a value")))
     }
 
     /// The command name: the first known command in the order of `COMMANDS`.
