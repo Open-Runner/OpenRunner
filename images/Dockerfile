@@ -70,6 +70,8 @@ RUN set -eu; \
 FROM common AS python
 # pip installs into the system Python: the container ends with its job.
 ENV UV_VERSION=0.14.0 PIP_BREAK_SYSTEM_PACKAGES=1
+# pipx and uv put the programs of a job into its home directory.
+ENV PATH=/github/home/.local/bin:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 RUN apt-get update \
     && apt-get install -y --no-install-recommends \
         g++ gcc libc6-dev pipx python-is-python3 python3 python3-dev python3-pip python3-venv \
@@ -123,6 +125,8 @@ RUN set -eu; \
 
 FROM common AS dotnet
 ENV DOTNET_CLI_TELEMETRY_OPTOUT=1 DOTNET_NOLOGO=1
+# The global tools that a job installs go into its home directory.
+ENV PATH=/github/home/.dotnet/tools:/usr/local/sbin:/usr/local/bin:/usr/sbin:/usr/bin:/sbin:/bin
 RUN apt-get update \
     && apt-get install -y --no-install-recommends dotnet-sdk-10.0 \
     && rm -rf /var/lib/apt/lists/*

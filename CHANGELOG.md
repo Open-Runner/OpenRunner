@@ -85,6 +85,7 @@
 - When the service and `openrunner set` change `config.toml` at the same time, no change is lost. One that comes too late is refused with a message.
 - A stop that comes while the service is about to restart itself ends it. Before, the stop was lost and the new process went on.
 - On Windows, `install.ps1 -Account` gives the files of the old service account to the new one. Before, the old account stayed their owner and could take them back. If you changed the account with an earlier version, run the script once with another account and then with yours.
+- In the job images `python` and `dotnet`, a job finds the programs that it installs with `pipx`, `uv tool` and `dotnet tool`.
 
 ## [2.0.0] - 2027-01-01
 

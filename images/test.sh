@@ -85,6 +85,10 @@ case "$target" in
     python -c 'import six'
     python -m venv venv
     venv/bin/python -m pip --version
+    pipx install --quiet pycowsay >/dev/null
+    pycowsay built | grep -q built
+    uv tool install --quiet cowsay
+    cowsay -t built | grep -q built
     ;;
   php)
     php --version
@@ -114,6 +118,10 @@ case "$target" in
     dotnet --version
     dotnet new console --output hello >/dev/null
     dotnet run --project hello | grep -qx 'Hello, World!'
+    dotnet pack hello --output packages -p:PackAsTool=true -p:ToolCommandName=hello-tool \
+      -p:PackageId=openrunner-image-check >/dev/null
+    dotnet tool install --global --add-source packages openrunner-image-check >/dev/null
+    hello-tool | grep -qx 'Hello, World!'
     ;;
   swift)
     swift --version
