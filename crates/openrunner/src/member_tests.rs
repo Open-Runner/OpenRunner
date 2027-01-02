@@ -300,6 +300,42 @@ async fn an_open_connection_ends_when_the_membership_does() {
     }
 }
 
+/// Both commands can come between two looks at the file.
+#[tokio::test(flavor = "current_thread")]
+async fn an_open_connection_ends_when_the_server_joins_another_center() {
+    let server = WsServer::start_sending(WsAnswer::Upgrade, None, &[]).await;
+    let root = TempDir::new().unwrap();
+    let attached = Rc::new(Attached::new(root.path()));
+    let url = format!("https://localhost:{}", server.port());
+    let membership = &attached.membership;
+    membership.save(&url, "build-1", TOKEN.to_owned()).unwrap();
+    let following = Following {
+        attached: Rc::clone(&attached),
+        client: server.trusting(upgrade_builder()).build().unwrap(),
+        served: Nothing,
+        waits: SHORT,
+    };
+    let other = "another-member-token".to_owned();
+    let changed = async {
+        while attached.caller().is_none() {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+        membership.remove().unwrap();
+        membership.save(&url, "build-1", other.clone()).unwrap();
+        while server.heads().len() < 2 {
+            tokio::time::sleep(Duration::from_millis(2)).await;
+        }
+    };
+    let terminal = Rc::new(RefCell::new(Console::default()));
+    tokio::select! {
+        ended = following.follow(&terminal) => panic!("the following ended: {ended:?}"),
+        changed = tokio::time::timeout(Duration::from_secs(5), changed) => {
+            changed.expect("it connects to the other center");
+        }
+    }
+    assert!(server.heads()[1].contains(&other), "{:?}", server.heads());
+}
+
 // The owner chose it: no label leads a job of another system here.
 #[test]
 fn a_center_that_gives_no_label_leads_to_registrations_without_one() {

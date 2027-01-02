@@ -107,6 +107,11 @@ pub struct Joining {
 }
 
 impl Joining {
+    /// Whether `other` is the same membership.
+    fn is_same(&self, other: &Self) -> bool {
+        self.url == other.url && self.token.expose() == other.token.expose()
+    }
+
     fn link(&self) -> Option<Url> {
         Url::parse(&[&self.url, center::LINK_PATH].concat()).ok()
     }
@@ -530,15 +535,22 @@ impl<S: Serve> Following<S> {
                 |error: LinkError| reason(&error),
                 |()| "the center closed it".to_owned(),
             ),
-            () = self.left() => "this server left it".to_owned(),
+            () = self.left(center) => "this server left it".to_owned(),
         };
         self.attached.set_caller(None);
         Ok((reason, started.elapsed()))
     }
 
-    /// Ends when another process ended the membership.
-    async fn left(&self) {
-        while self.attached.membership.is_taken() {
+    /// Ends when another process ended the membership in `center`. The server
+    /// can be the member of another one then.
+    async fn left(&self, center: &Joining) {
+        loop {
+            // A file that cannot be read now tells nothing.
+            if let Ok(now) = self.attached.membership.read()
+                && !now.is_some_and(|now| now.is_same(center))
+            {
+                return;
+            }
             tokio::time::sleep(self.waits.look).await;
         }
     }

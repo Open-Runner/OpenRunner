@@ -72,6 +72,7 @@
 - A server of a center keeps the history of its jobs from its start, also while the center is off.
 - With `metrics_listen` set, a `--jitconfig` process starts beside the service. It opens no metrics port any more.
 - `openrunner update`, `join`, `leave` and `app connect` stop at a wrong option or a missing value before they change anything. Before, `openrunner update --check true` installed the new version.
+- A server that leaves its center and joins another one at once ends its connection to the old one.
 
 ## [2.0.0] - 2027-01-01
 
