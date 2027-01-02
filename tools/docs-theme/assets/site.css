@@ -736,6 +736,13 @@ body {
   }
 }
 
+/* On a phone the theme moves the tabs away from the edge of their content. */
+[dir="ltr"] .md-content__inner > .tabbed-set .tabbed-labels {
+  max-width: 100%;
+  margin: 0;
+  padding-left: 0;
+}
+
 /* The theme pushes the last one to the right, but only until it is pointed at. */
 [dir="ltr"] .md-footer__link--next {
   margin-left: 0;
