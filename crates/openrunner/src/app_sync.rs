@@ -894,8 +894,8 @@ impl<W: Work> AppSync<W> {
         let mut kept = plan.kept;
         let closes = self.confirmed(selection, plan.closes).await;
         for mark in closes {
-            if !self.work.is_there() {
-                return Ok(());
+            if !self.may_close() {
+                continue;
             }
             self.close(&mark, &mut kept, pace, terminal).await?;
         }
@@ -1073,6 +1073,24 @@ impl<W: Work> AppSync<W> {
         self.tell_once(name, code, &line, terminal)
     }
 
+    /// Whether a registration may be closed now: the admin can turn the setting
+    /// off while others close. What a removed account left closes also while it
+    /// is off.
+    fn may_close(&self) -> bool {
+        let is_on = self.chooser == Chooser::Removed || *self.is_on.borrow();
+        is_on && self.work.is_there()
+    }
+
+    /// Starts the close of `mark`. Another operation that was waited for can
+    /// have changed what may be closed.
+    fn start_close(&self, mark: &Mark) -> Result<oneshot::Receiver<Outcome>, OperationError> {
+        if self.may_close() {
+            self.work.close(&mark.name)
+        } else {
+            Err(OperationError::Unknown)
+        }
+    }
+
     async fn close<T: Terminal>(
         &mut self,
         mark: &Mark,
@@ -1091,7 +1109,7 @@ impl<W: Work> AppSync<W> {
             *kept = before;
             return self.not_closed(name, &failure, terminal);
         }
-        let failure = match self.ended(pace, || self.work.close(name)).await {
+        let failure = match self.ended(pace, || self.start_close(mark)).await {
             Ended::Untold => return Ok(()),
             Ended::NotStarted => {
                 *kept = before;

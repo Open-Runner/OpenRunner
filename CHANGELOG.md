@@ -77,6 +77,7 @@
 - A center keeps its servers connected while it cannot write their last state, for example on a full disk, and tells it in the log.
 - With `keep_workspace`, the workspaces of a removed registration go at the next start of the service. Before, they stayed on the disk for good.
 - Each failure of the web interface is one line of the service log, with at most 1,000 characters.
+- With `github_app_sync = false`, a look that is closing registrations stops at once. Before, it closed all of them.
 
 ## [2.0.0] - 2027-01-01
 

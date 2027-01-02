@@ -879,6 +879,34 @@ async fn an_operation_of_the_admin_is_waited_for_and_not_cut() {
     assert_eq!(machine.registrations(), ["example-host-repo-a"]);
 }
 
+/// Closes two registrations while an operation of the admin runs, during
+/// which `meanwhile` comes. Returns what was closed.
+async fn closed_after(meanwhile: impl FnOnce(&Machine)) -> Vec<String> {
+    let machine = Machine::new(&[Ok(Some(vec![REPO_A, REPO_B])), Ok(Some(vec![]))]);
+    machine.look().await.unwrap();
+    machine.fake.busy.set(1);
+    let change = async {
+        while machine.fake.busy.get() > 0 {
+            tokio::time::sleep(Duration::from_micros(100)).await;
+        }
+        meanwhile(&machine);
+    };
+    tokio::join!(machine.look(), change);
+    assert_eq!(machine.warnings(), [] as [String; 0]);
+    machine.fake.closed.take()
+}
+
+/// The owner turns it off to stop the closing.
+#[tokio::test(flavor = "current_thread", start_paused = true)]
+async fn nothing_more_is_closed_once_the_setting_is_off() {
+    let (a, b) = ("example-host-repo-a", "example-host-repo-b");
+    assert_eq!(closed_after(|_| {}).await, [a, b]);
+    let off = |machine: &Machine| {
+        machine.turn.send_replace(false);
+    };
+    assert_eq!(closed_after(off).await, [] as [&str; 0]);
+}
+
 #[tokio::test(flavor = "current_thread", start_paused = true)]
 async fn nothing_is_read_while_the_setting_is_off_and_a_look_comes_when_it_is_turned_on() {
     let machine = Machine::new(&[Ok(Some(vec![REPO_A]))]);
