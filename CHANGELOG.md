@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [2.1.3] - 2027-01-02
 
 ### Changed
 - The libraries that read the settings and the answers of GitHub (serde) are at 1.0.230, because their author withdrew 1.0.229.
