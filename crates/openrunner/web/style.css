@@ -35,12 +35,12 @@
   --c2: #116329;
   --c3: #7d4e00;
   --c4: #0969da;
-  --c5: #8250df;
-  --c6: #1b7c83;
+  --c5: #7c4bd8;
+  --c6: #17757c;
   --c7: #59636e;
   --c8: #57606a;
   --c9: #a40e26;
-  --c10: #1a7f37;
+  --c10: #197a35;
   --c11: #633c01;
   --c12: #0550ae;
   --c13: #6639ba;
@@ -68,7 +68,7 @@
   --bad-panel: #33191d;
   --warn: #e3b04b;
   --warn-panel: #2c2413;
-  --c0: #6e7681;
+  --c0: #848d97;
   --c1: #ff7b72;
   --c2: #3fb950;
   --c3: #d29922;
@@ -107,7 +107,7 @@
     --bad-panel: #33191d;
     --warn: #e3b04b;
     --warn-panel: #2c2413;
-    --c0: #6e7681;
+    --c0: #848d97;
     --c1: #ff7b72;
     --c2: #3fb950;
     --c3: #d29922;
@@ -1644,7 +1644,7 @@ fieldset {
 }
 
 .line:hover {
-  background: var(--hover);
+  background: var(--panel);
 }
 
 .line .number {
@@ -1755,8 +1755,9 @@ fieldset {
   font-weight: 700;
 }
 
+/* No opacity, since a color of a log has no contrast to spare. */
 .faint {
-  opacity: 0.7;
+  color: var(--muted);
 }
 
 .italic {
@@ -1765,14 +1766,6 @@ fieldset {
 
 .underline {
   text-decoration: underline;
-}
-
-/* On a background of its own, black and white do not follow the theme. */
-.painted {
-  --c0: #24292f;
-  --c7: #d0d7de;
-  --c8: #6e7781;
-  --c15: #ffffff;
 }
 
 .fg-0 { color: var(--c0); }
@@ -1807,6 +1800,26 @@ fieldset {
 .bg-13 { background: var(--c13); }
 .bg-14 { background: var(--c14); }
 .bg-15 { background: var(--c15); }
+
+/* A background of a log decides the color of its text, because most pairs
+   that a program picks cannot be read in both themes. Black, white and grey
+   backgrounds do not follow the theme. */
+.painted,
+.painted[class*="fg-"] {
+  color: var(--on-accent);
+}
+
+.painted:is(.bg-0, .bg-8, .on-dark) {
+  --c0: #24292f;
+  --c8: #656e78;
+  color: #ffffff;
+}
+
+.painted:is(.bg-7, .bg-15, .on-light) {
+  --c7: #d0d7de;
+  --c15: #ffffff;
+  color: #24292f;
+}
 
 /* The summary of a step */
 

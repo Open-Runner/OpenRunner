@@ -15,6 +15,7 @@ import {
 import { runAddress, summaryReader } from "../job.js";
 import { LineReader, Outline, styled } from "../log_lines.js";
 import { markdown } from "../markdown.js";
+import { isLight } from "../log.js";
 import { reasonOf, sorted } from "../now.js";
 import { latest, told } from "../operation.js";
 import { linesOf, secretOf, ssoFailureOf, ssoState, toProvider } from "../access.js";
@@ -998,6 +999,16 @@ test("a repository on several servers tells its worst state in words", () => {
     }
   } finally {
     delete globalThis.document;
+  }
+});
+
+// WCAG 2.2: black and white have the same contrast at a luminance of 0.179.
+test("the text on a background of a log is the one that can be read", () => {
+  for (const color of ["rgb(255, 255, 255)", "rgb(255, 255, 0)", "rgb(0, 255, 0)", "rgb(118, 118, 118)"]) {
+    assert.equal(isLight(color), true, color);
+  }
+  for (const color of ["rgb(0, 0, 0)", "rgb(0, 0, 255)", "rgb(128, 0, 0)", "rgb(117, 117, 117)"]) {
+    assert.equal(isLight(color), false, color);
   }
 });
 

@@ -26,11 +26,27 @@ function paint(element, name, color) {
   }
 }
 
+/** How bright one part of a color is for the eye, from 0 to 1. */
+function brightness(part) {
+  const value = Number(part) / 255;
+  return value <= 0.04045 ? value / 12.92 : ((value + 0.055) / 1.055) ** 2.4;
+}
+
+/** Whether black can be read better than white on `color`, a text like `rgb(1, 2, 3)`. */
+export function isLight(color) {
+  const parts = color.slice("rgb(".length, -1).split(",");
+  const [red, green, blue] = parts.map(brightness);
+  return 0.2126 * red + 0.7152 * green + 0.0722 * blue > 0.179;
+}
+
 /** A part of a line with its colors. */
 export function pieceNode({ text, style }) {
   const marks = ["bold", "faint", "italic", "underline"].filter((mark) => style[mark]);
   if ((style.bg ?? null) !== null) {
     marks.push("painted");
+  }
+  if (typeof style.bg === "string") {
+    marks.push(isLight(style.bg) ? "on-light" : "on-dark");
   }
   if (marks.length === 0 && (style.fg ?? null) === null) {
     return text;
