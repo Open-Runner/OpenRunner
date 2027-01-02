@@ -21,8 +21,8 @@ Filmi yüksek kalitede ve sesli izlemek için görüntüye tıklayın.
 - **Gitea ve Forgejo Actions**: GitHub'daki job'ların yanında [bir Gitea veya Forgejo sunucusunun job'larını da çalıştırırsınız](docs/gitea.tr.md).
 - **Host ve container job'ları**: Düz job'lar doğrudan makinede çalışır ve Docker istemez. `container:`, `services:` veya Docker action kullanan job'lar Docker'da çalışır. İsterseniz sunucu veya kayıt için [tek bir mod seçebilir](docs/execution-modes.tr.md), yaygın derleme araçlarını içeren [hazır job image'larını](docs/job-images.tr.md) kullanabilirsiniz.
 - **Web arayüzü ve MCP sunucusu**: Tarayıcıdan veya bir yapay zekâ istemcisinden [çalışan job'ları izler, başarısız job'ın ilk hatasını görür ve ayarları değiştirirsiniz](docs/web-interface.tr.md). İkisi de varsayılan olarak kapalıdır.
-- **Kurum hesabıyla giriş**: Web arayüzü için bir OpenID Connect sağlayıcısıyla [SSO ayarlarsınız](docs/web-interface.tr.md#sso-ile-giriş). Kimlerin girebileceğini e-posta adresi veya domain ile seçersiniz.
-- **Fork koruması**: Fork'lardan gelen pull request'lerin job'ları, siz bir kayıt veya bütün sunucu için izin verene kadar [reddedilir](docs/security-and-hooks.tr.md#fork-pull-request-koruması).
+- **Kurum hesabıyla giriş**: Web arayüzü için bir OpenID Connect sağlayıcısıyla [SSO ayarlarsınız](docs/web-interface.tr.md#sso-ile-giriş). Kimlerin girebileceğini e-posta adresi veya domain ile seçersiniz. Sağlayıcıda yapılan çıkış, [buradaki oturumu da kapatabilir](docs/web-interface.tr.md#sso-ile-çıkış).
+- **Fork koruması**: Repository'nin kendi branch'inden açılmayan pull request'lerin job'ları, örneğin fork'lardan gelenler, siz bir kayıt veya bütün sunucu için izin verene kadar [reddedilir](docs/security-and-hooks.tr.md#fork-pull-request-koruması).
 - **Cache'ler ve sınırlar**: [Bağımlılık cache'lerini sunucuda tutabilir](docs/configuration.tr.md#dependency-cachelerini-sunucuda-tutma) ve [aynı anda çalışan job sayısını sınırlayabilirsiniz](docs/configuration.tr.md#sunucudaki-job-sayısını-sınırlama).
 - **İmzalı güncellemeler**: `openrunner update` her sürümün imzasını denetler. Servis, çalışan job'lar bittikten sonra yeniden başlar.
 
@@ -118,7 +118,7 @@ Boştaki bellek kullanımı AlmaLinux `arm64` üzerinde, aynı üç repository i
 | Runner       | Servis | Süreç | Thread | Bellek (`Pss`) |
 |--------------|--------|-------|--------|----------------|
 | Resmi runner | 3      | 6     | 65     | 272.278 kB     |
-| OpenRunner   | 1      | 1     | 1      | 10.528 kB      |
+| OpenRunner   | 1      | 1     | 1      | 10.196 kB      |
 
 Test repository'sindeki 13 workflow iki runner'da da aynı sonuçları, çıktıları, maskelenmiş secret'ları ve annotation'ları verdi. Yöntem ve bütün sonuçlar [Performans Karşılaştırmaları](docs/benchmarks.tr.md) sayfasındadır.
 

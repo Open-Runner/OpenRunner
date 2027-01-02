@@ -21,8 +21,8 @@ Select the picture to watch the film in full quality and with sound.
 - **Gitea and Forgejo Actions**: [Serve the jobs of a Gitea or Forgejo server](docs/gitea.md) next to the ones of GitHub.
 - **Host and container jobs**: Plain jobs run directly on the machine and need no Docker. Jobs with `container:`, `services:`, or Docker actions run in Docker. You can also [fix one mode](docs/execution-modes.md) for the server or for a registration, and use [ready job images](docs/job-images.md) with the common build tools.
 - **Web interface and MCP server**: [Follow running jobs, see the first error of a failed one, and change settings](docs/web-interface.md) from a browser or an AI client. Both are off by default.
-- **Sign-in with your organization's account**: [Set up SSO](docs/web-interface.md#signing-in-with-sso) for the web interface with an OpenID Connect provider, and choose who may sign in by e-mail address or domain.
-- **Protection from forks**: The jobs of pull requests from forks [are refused](docs/security-and-hooks.md#fork-pull-request-protection) until you allow them for a registration or for the server.
+- **Sign-in with your organization's account**: [Set up SSO](docs/web-interface.md#signing-in-with-sso) for the web interface with an OpenID Connect provider, and choose who may sign in by e-mail address or domain. A sign-out at the provider [can end the session here too](docs/web-interface.md#signing-out-with-sso).
+- **Protection from forks**: The jobs of pull requests from forks, and of all others that do not come from a branch of the repository itself, [are refused](docs/security-and-hooks.md#fork-pull-request-protection) until you allow them for a registration or for the server.
 - **Caches and limits**: [Keep the dependency caches on the server](docs/configuration.md#keeping-the-dependency-caches-on-the-server), and [limit how many jobs run at the same time](docs/configuration.md#limiting-the-jobs-of-the-server).
 - **Signed updates**: `openrunner update` checks the signature of each release, and running jobs end before the service restarts.
 
@@ -118,7 +118,7 @@ Idle memory with the same three repositories on AlmaLinux `arm64`. The table com
 | Runner          | Services | Processes | Threads | Memory (`Pss`) |
 |-----------------|----------|-----------|---------|----------------|
 | Official runner | 3        | 6         | 65      | 272,278 kB     |
-| OpenRunner      | 1        | 1         | 1       | 10,528 kB      |
+| OpenRunner      | 1        | 1         | 1       | 10,196 kB      |
 
 The 13 workflows of the test repository gave the same conclusions, outputs, masked secrets, and annotations on both runners. The [Benchmarks](docs/benchmarks.md) page has the method and every result.
 

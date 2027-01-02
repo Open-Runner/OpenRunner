@@ -4,7 +4,7 @@ Boştaki bellek kullanımı ve workflow uyumluluğu AlmaLinux arm64 üzerinde re
 
 ## Boşta Bellek Kullanımı
 
-İki runner da aynı makinede aynı üç repository'ye hizmet verdi ve sırayla ölçüldü. Resmi runner (commit `2c08e0f25a4a47d58d3b7a04f70bb13cd84861e6`) her repository için ayrı bir kurulum ve ayrı bir servis ister. Her servis iki süreç çalıştırır: bir Node.js servis süreci ve `Runner.Listener`. OpenRunner (commit `db3c09c32d55197e6f9717e54bfdbbf6e8ec1e54`) üç kayda tek süreçten hizmet verir. Ölçüm sırasında metrics, web arayüzü ve MCP kapalıydı.
+İki runner da aynı makinede aynı üç repository'ye hizmet verdi ve sırayla ölçüldü. Resmi runner (commit `2c08e0f25a4a47d58d3b7a04f70bb13cd84861e6`) her repository için ayrı bir kurulum ve ayrı bir servis ister. Her servis iki süreç çalıştırır: bir Node.js servis süreci ve `Runner.Listener`. OpenRunner (commit `f4b3cfdafa912a6255b0be146c9139158a26fbe5`) üç kayda tek süreçten hizmet verir. Ölçüm sırasında metrics, web arayüzü ve MCP kapalıydı.
 
 Değerler, her runner'ın bütün süreçlerinin toplamıdır. Bütün kayıtlar bağlandıktan ve boşta en az 60 saniye bekledikten sonra `/proc/<pid>/smaps_rollup` ve `/proc/<pid>/status` üzerinden okundu:
 
@@ -14,13 +14,13 @@ Değerler, her runner'ın bütün süreçlerinin toplamıdır. Bütün kayıtlar
 | Resmi `actions/runner` | Boşaltıldı             | 6     | 64     | 282311     | 103168          | 126806          | 52334            | 314728       |
 | Resmi `actions/runner` | Korundu                | 6     | 68     | 406180     | 102580          | 251845          | 51754            | 462164       |
 | Resmi `actions/runner` | Korundu                | 6     | 68     | 403052     | 103200          | 248083          | 51758            | 449680       |
-| OpenRunner             | Boşaltıldı             | 1     | 1      | 10464      | 1204            | 9260            | 0                | 10476        |
-| OpenRunner             | Boşaltıldı             | 1     | 1      | 10488      | 1228            | 9260            | 0                | 10500        |
-| OpenRunner             | Korundu                | 1     | 1      | 10496      | 1188            | 9308            | 0                | 10508        |
-| OpenRunner             | Korundu                | 1     | 1      | 10528      | 1220            | 9308            | 0                | 10540        |
-| OpenRunner             | Korundu                | 1     | 1      | 10480      | 1172            | 9308            | 0                | 10492        |
+| OpenRunner             | Boşaltıldı             | 1     | 1      | 10152      | 1240            | 8912            | 0                | 10164        |
+| OpenRunner             | Boşaltıldı             | 1     | 1      | 9892       | 980             | 8912            | 0                | 9904         |
+| OpenRunner             | Korundu                | 1     | 1      | 10196      | 1236            | 8960            | 0                | 10208        |
+| OpenRunner             | Korundu                | 1     | 1      | 10172      | 1212            | 8960            | 0                | 10184        |
+| OpenRunner             | Korundu                | 1     | 1      | 10188      | 1228            | 8960            | 0                | 10200        |
 
-Resmi runner'ın en düşük `Pss` değeri, OpenRunner'ın en yüksek `Pss` değerinin 25 katından fazladır. Node.js servis süreçleri sayılmadığında üç `Runner.Listener` süreci tek başına 202547 ile 273037 kB arasında `Pss` kullandı.
+Resmi runner'ın en düşük `Pss` değeri, OpenRunner'ın en yüksek `Pss` değerinin 26 katından fazladır. Node.js servis süreçleri sayılmadığında üç `Runner.Listener` süreci tek başına 202547 ile 273037 kB arasında `Pss` kullandı.
 
 `Pss_Anon`, özel anonim bellek kullanımını gösterir. `Pss_File`, program dosyasının bellekte duran sayfalarını gösterir ve Linux page cache durumuna göre değişir: başka sürümden ikinci bir OpenRunner süreciyle birlikte yapılan bir ölçümde `Pss` 12116 kB, `Pss_Anon` 1168 kB oldu.
 
