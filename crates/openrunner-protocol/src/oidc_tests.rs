@@ -591,6 +591,24 @@ async fn a_login_tells_the_session_at_the_provider() {
     }
 }
 
+/// A login needs none of these, so a provider that writes one wrongly still
+/// signs people in.
+#[tokio::test(flavor = "current_thread")]
+async fn a_wrong_type_of_what_a_login_does_not_need_refuses_no_provider() {
+    let tls = TlsMock::start().await;
+    for name in [
+        "jwks_uri",
+        "end_session_endpoint",
+        "authorization_response_iss_parameter_supported",
+    ] {
+        let told = told(&tls, &json!({ name: ["wrong"] }));
+        let answer = ResponseTemplate::new(200).set_body_json(told);
+        let provider = discovered(&tls, answer).await.unwrap();
+        assert!(!provider.names_itself, "{name}");
+        assert!(provider.logout(&registered(None), None).is_none(), "{name}");
+    }
+}
+
 /// `OpenID` Connect RP-Initiated Logout 1.0, 2.
 #[tokio::test(flavor = "current_thread")]
 async fn the_address_of_a_logout_names_the_client_the_session_and_the_way_back() {

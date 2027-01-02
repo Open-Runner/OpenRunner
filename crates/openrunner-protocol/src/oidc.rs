@@ -139,12 +139,12 @@ struct Configuration {
     authorization_endpoint: String,
     token_endpoint: String,
     userinfo_endpoint: Option<String>,
-    jwks_uri: Option<String>,
-    end_session_endpoint: Option<String>,
+    // A login does not need the three below, so a wrong one refuses none.
+    jwks_uri: Option<Value>,
+    end_session_endpoint: Option<Value>,
+    authorization_response_iss_parameter_supported: Option<Value>,
     token_endpoint_auth_methods_supported: Option<Vec<String>>,
     claims_supported: Option<Vec<String>>,
-    #[serde(default)]
-    authorization_response_iss_parameter_supported: bool,
 }
 
 #[derive(Deserialize)]
@@ -236,6 +236,7 @@ pub async fn discover(client: &Client, issuer: &str) -> Result<Provider, OidcErr
         return Err(OidcError::Configuration("it is for another issuer"));
     }
     let plain = |address: &str| Url::parse(address).ok().filter(is_plain_https);
+    let optional = |address: &Value| address.as_str().and_then(plain);
     let endpoint = |address: &str| {
         plain(address).ok_or(OidcError::Configuration("an endpoint has no https address"))
     };
@@ -247,14 +248,14 @@ pub async fn discover(client: &Client, issuer: &str) -> Result<Provider, OidcErr
             .as_deref()
             .map(endpoint)
             .transpose()?,
-        // A login does not need these two, so a wrong address refuses none.
-        keys: told.jwks_uri.as_deref().and_then(plain),
-        end_session: told.end_session_endpoint.as_deref().and_then(plain),
+        keys: told.jwks_uri.as_ref().and_then(optional),
+        end_session: told.end_session_endpoint.as_ref().and_then(optional),
         proof: proof(told.token_endpoint_auth_methods_supported.as_deref())?,
         tells_login_time: told
             .claims_supported
             .is_some_and(|claims| claims.iter().any(|claim| claim == "auth_time")),
-        names_itself: told.authorization_response_iss_parameter_supported,
+        names_itself: told.authorization_response_iss_parameter_supported
+            == Some(Value::Bool(true)),
         issuer: told.issuer,
     })
 }
