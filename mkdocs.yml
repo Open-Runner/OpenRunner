@@ -51,6 +51,9 @@ theme:
 extra_css:
   - assets/site.css
 
+extra_javascript:
+  - assets/tables.js
+
 markdown_extensions:
   - admonition
   - pymdownx.details

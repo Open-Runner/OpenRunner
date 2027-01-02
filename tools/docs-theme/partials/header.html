@@ -11,7 +11,9 @@
     <label class="md-header__button md-icon or-find" for="__search">
       {% include ".icons/" ~ config.theme.icon.search ~ ".svg" %}
     </label>
-    {% include "partials/search.html" %}
+    {#- The dialog of the theme has no name for a screen reader. -#}
+    {% set search %}{% include "partials/search.html" %}{% endset %}
+    {{ search | replace('role="dialog"', 'role="dialog" aria-label="' ~ lang.t("search") ~ '"') }}
     <div class="or-tools">
       <a class="or-tool or-repo" href="{{ config.repo_url }}">GitHub</a>
       {% for alt in config.extra.alternate %}
