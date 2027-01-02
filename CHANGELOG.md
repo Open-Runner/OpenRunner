@@ -99,7 +99,7 @@
 - A Gitea or Forgejo job gets an action of another server from the shared cache only when that server gives it to everybody. Before, a job could read a private action whose commit it knew.
 - The label of the containers of a registration is longer, so two registrations of a server with thousands of them cannot remove the containers of each other.
 - An action can be as large as `cache_max_size`, and at least 512 MiB. Before, 512 MiB was the limit for every action, and the error did not name the setting.
-- macOS gives the service 90 seconds to end its jobs at a stop. Before, the system killed it after 5 seconds. Run the install script or the Homebrew upgrade once to get the new setting.
+- macOS gives the service up to 90 seconds to end its jobs at a stop (macOS 27 limits it to 60). Before, the system killed it after 5 seconds. Run the install script or the Homebrew upgrade once to get the new setting.
 - The macOS install script writes a path with `&`, `<` or a quote correctly with every version of bash.
 - Git follows no redirect while it has the token of a Gitea or Forgejo job, so the token goes to no other server.
 - JavaScript actions run in an Alpine job container also when `DOCKER_HOST` leads to the engine.
