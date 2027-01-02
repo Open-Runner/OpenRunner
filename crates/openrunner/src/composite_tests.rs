@@ -175,6 +175,7 @@ pub(super) struct CompFixture {
     pub(super) ws: PathBuf,
     docker_bin: PathBuf,
     pub(super) fake_dir: PathBuf,
+    limits: crate::config::ResourceLimits,
     /// Tells the job to stop.
     pub(super) stop: watch::Sender<Stop>,
     stopped: watch::Receiver<Stop>,
@@ -216,6 +217,7 @@ pub(super) fn setup_comp_fixture(root: &Path, log_script: &str) -> (CompFixture,
     let (stop, stopped) = watch::channel(Stop::Run);
     (
         CompFixture {
+            limits: crate::config::ResourceLimits::default(),
             settings,
             dirs,
             container,
@@ -270,6 +272,7 @@ pub(super) fn make_host<'a>(fix: &'a CompFixture, client: &'a reqwest::Client) -
         job_id: "33333333-3333-3333-3333-333333333333",
         selinux: false,
         allow_docker_actions: true,
+        limits: &fix.limits,
         is_linux: true,
         stop: &fix.stopped,
         deadline: None,

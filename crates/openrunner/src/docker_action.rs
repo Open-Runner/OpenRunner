@@ -393,6 +393,8 @@ async fn execute_docker_container(
             workflow_dir: &workflow_dir,
             file_commands_dir: &file_commands_dir,
             workspace_dir: Path::new(&workspace),
+            cpus: host.limits.cpus.as_deref(),
+            memory: host.limits.memory.as_deref(),
         },
         host.selinux,
     );

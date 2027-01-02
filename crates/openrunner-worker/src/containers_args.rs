@@ -307,6 +307,8 @@ pub struct ActionRunArgs<'a> {
     pub workflow_dir: &'a Path,
     pub file_commands_dir: &'a Path,
     pub workspace_dir: &'a Path,
+    pub cpus: Option<&'a str>,
+    pub memory: Option<&'a str>,
 }
 
 /// Returns `true` when `image` identifies a local Dockerfile path rather than a registry image.
@@ -375,6 +377,8 @@ pub fn action_run_arguments(spec: &ActionRunArgs<'_>, selinux: bool) -> String {
     if let Some(net) = spec.network.filter(|s| !s.is_empty()) {
         parts.push(format!("--network {net}"));
     }
+    push_opt(&mut parts, "--cpus", spec.cpus);
+    push_opt(&mut parts, "--memory", spec.memory);
     append_action_mounts(&mut parts, spec, selinux);
     parts.push(spec.image.to_owned());
     if let Some(extra) = spec.args.filter(|s| !s.trim().is_empty()) {

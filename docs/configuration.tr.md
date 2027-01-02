@@ -59,10 +59,12 @@ cpus = 2
 memory = "4GB"
 ```
 
+`cpus` ve `memory`, job'ın her container'ı için ayrı ayrı geçerlidir: job container'ı, her servis container'ı ve Docker action'ın container'ı.
+
 Kaynak sınırı kuralları:
 
-- `cpus`: Pozitif tam sayı, ondalık sayı veya sayı metni (`docker create --cpus` parametresine aktarılır).
-- `memory`: Birim son ekli pozitif sayı (`B`, `K`/`KB`/`KIB`, `M`/`MB`/`MIB`, `G`/`GB`/`GIB`, `T`/`TB`/`TIB`; `docker create --memory` parametresine aktarılır).
+- `cpus`: Pozitif tam sayı, ondalık sayı veya sayı metni (Docker'a `--cpus` olarak aktarılır).
+- `memory`: Birim son ekli pozitif sayı (`B`, `K`/`KB`/`KIB`, `M`/`MB`/`MIB`, `G`/`GB`/`GIB`, `T`/`TB`/`TIB`; Docker'a `--memory` olarak aktarılır).
 - `execution_mode`: `auto`, `host` veya `container`.
 - `cache_server`: [Yerel cache sunucusu](#dependency-cachelerini-sunucuda-tutma) için `true` veya `false`.
 - `fork_pull_requests`: [Fork'lardan gelen pull request'lerin job'ları](security-and-hooks.tr.md#fork-pull-request-korumas) için `true` veya `false`.

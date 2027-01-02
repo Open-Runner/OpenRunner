@@ -1609,6 +1609,8 @@ fn container_action_helpers_format_dockerfile_build_and_run_args() {
             workflow_dir: Path::new("/tmp/work/_temp/_github_workflow"),
             file_commands_dir: Path::new("/tmp/work/_temp/_runner_file_commands"),
             workspace_dir: Path::new("/tmp/work/r/r"),
+            cpus: Some("2"),
+            memory: Some("4g"),
         },
         false,
     );
@@ -1620,6 +1622,7 @@ fn container_action_helpers_format_dockerfile_build_and_run_args() {
     assert!(!args.contains("-e CI=true"));
     assert!(args.contains("--entrypoint \"/entrypoint.sh\""));
     assert!(args.contains("--network github_network_1"));
+    assert!(args.contains(" --cpus 2 --memory 4g "));
     assert!(args.contains("-v \"/var/run/docker.sock\":\"/var/run/docker.sock\""));
     assert!(args.contains("-v \"/tmp/work/_temp/_github_home\":\"/github/home\""));
     assert!(args.contains("-v \"/tmp/work/r/r\":\"/github/workspace\""));

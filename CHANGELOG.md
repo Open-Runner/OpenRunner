@@ -79,6 +79,7 @@
 - Each failure of the web interface is one line of the service log, with at most 1,000 characters.
 - With `github_app_sync = false`, a look that is closing registrations stops at once. Before, it closed all of them.
 - The sync of a GitHub App no longer closes a registration that the admin put in the place of its own a moment before.
+- The `cpus` and `memory` of a registration hold for the containers of Docker actions too.
 
 ## [2.0.0] - 2027-01-01
 

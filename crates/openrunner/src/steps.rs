@@ -1408,6 +1408,7 @@ async fn run_action_step<S: Sender>(
         job_id: &job_id,
         selinux: state.selinux,
         allow_docker_actions: env.prepared.allow_docker_actions,
+        limits: &env.prepared.limits,
         is_linux: env.prepared.is_linux,
         stop: state.stop,
         deadline: deadline(step_timeout),

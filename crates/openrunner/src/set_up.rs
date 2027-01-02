@@ -12,7 +12,7 @@ use openrunner_worker::container::{ContainerOptions, Directories, JobContainer, 
 use openrunner_worker::prepare;
 use openrunner_worker::which;
 
-use crate::config::ExecutionPolicy;
+use crate::config::{ExecutionPolicy, ResourceLimits};
 use crate::registrations;
 use crate::setup::JobSettings;
 
@@ -73,6 +73,8 @@ pub struct Prepared {
     /// Whether the job leaves its workspace to the next one when it runs on
     /// the host.
     pub keep_workspace: bool,
+    /// What each container of the job may use.
+    pub limits: ResourceLimits,
 }
 
 impl Prepared {
@@ -150,6 +152,7 @@ pub fn prepare_for_os(
     )?;
     Ok(Prepared {
         keep_workspace,
+        limits: limits_of(settings, registered.work_name),
         ..prepared
     })
 }
@@ -177,6 +180,7 @@ fn prepare_with_mode(
             allow_docker_actions,
             refusal: (mode == ExecutionMode::Container).then(|| container_refusal(is_linux)),
             keep_workspace: false,
+            limits: ResourceLimits::default(),
         });
     }
     let docker = find_docker_path(settings)?;
@@ -204,6 +208,7 @@ fn prepare_with_mode(
         allow_docker_actions,
         refusal: None,
         keep_workspace: false,
+        limits: ResourceLimits::default(),
     })
 }
 
@@ -267,11 +272,15 @@ fn with_registration_limits(
     settings: &JobSettings,
     work_name: &str,
 ) -> ContainerOptions {
-    if let Some(limits) = settings.registration_limits.get(work_name) {
-        options.cpus.clone_from(&limits.cpus);
-        options.memory.clone_from(&limits.memory);
-    }
+    let limits = limits_of(settings, work_name);
+    options.cpus = limits.cpus;
+    options.memory = limits.memory;
     options
+}
+
+fn limits_of(settings: &JobSettings, work_name: &str) -> ResourceLimits {
+    let limits = settings.registration_limits.get(work_name);
+    limits.cloned().unwrap_or_default()
 }
 
 fn build_job_container(

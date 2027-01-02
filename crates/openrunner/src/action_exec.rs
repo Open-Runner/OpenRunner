@@ -18,6 +18,7 @@ use tokio::time::Instant;
 
 use crate::actions::{ActionStore, LoadedAction, MAX_COMPOSITE_DEPTH, too_deep};
 use crate::composite;
+use crate::config::ResourceLimits;
 use crate::contexts::{self, JobContexts};
 use crate::expression_log::{ExpressionLog, searched_until};
 use crate::go_action;
@@ -70,6 +71,8 @@ pub struct ActionHost<'a> {
     pub job_id: &'a str,
     pub selinux: bool,
     pub allow_docker_actions: bool,
+    /// What the container of a Docker action may use.
+    pub limits: &'a ResourceLimits,
     pub is_linux: bool,
     /// The stop of the job, which each child of a composite action follows
     /// by itself.

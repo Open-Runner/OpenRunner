@@ -361,7 +361,13 @@ async fn docker_container_action_pulls_builds_runs_post_and_cleans_built_image()
         panic!("create temp dir");
     };
     let action = prepare_local_dockerfile_action(root.path(), "Dockerfile", false);
-    let (settings, fake_dir) = on_workflow_fake(&root, &[]);
+    let (mut settings, fake_dir) = on_workflow_fake(&root, &[]);
+    let limits = crate::config::ResourceLimits {
+        cpus: Some("2".to_owned()),
+        memory: Some("4g".to_owned()),
+    };
+    let limits = [("runner".to_owned(), limits)];
+    settings.registration_limits.extend(limits);
     // The first action makes the second one.
     made_by(&fake_dir, "docker_action.sh", action.parent().unwrap());
     run_job(&tls, hosting(settings)).await;
@@ -377,6 +383,9 @@ async fn docker_container_action_pulls_builds_runs_post_and_cleans_built_image()
         calls.iter().any(|c| c.starts_with("build -t ")),
         "{calls:?}"
     );
+    let is_limited = |c: &String| c.contains(" --cpus 2 --memory 4g ");
+    let mut runs = calls.iter().filter(|c| c.contains("run --name "));
+    assert!(runs.all(is_limited), "{calls:?}");
     assert!(
         calls
             .iter()

@@ -59,10 +59,12 @@ cpus = 2
 memory = "4GB"
 ```
 
+`cpus` and `memory` hold for each container of a job by itself: the job container, each service container, and the container of a Docker action.
+
 Constraints for resource limits:
 
-- `cpus`: Positive integer, float, or decimal string (passed to `docker create --cpus`).
-- `memory`: Positive number with unit suffix (`B`, `K`/`KB`/`KIB`, `M`/`MB`/`MIB`, `G`/`GB`/`GIB`, `T`/`TB`/`TIB`; passed to `docker create --memory`).
+- `cpus`: Positive integer, float, or decimal string (passed to Docker as `--cpus`).
+- `memory`: Positive number with unit suffix (`B`, `K`/`KB`/`KIB`, `M`/`MB`/`MIB`, `G`/`GB`/`GIB`, `T`/`TB`/`TIB`; passed to Docker as `--memory`).
 - `execution_mode`: `auto`, `host`, or `container`.
 - `cache_server`: `true` or `false`, for the [local cache server](#keeping-the-dependency-caches-on-the-server).
 - `fork_pull_requests`: `true` or `false`, for the [jobs of pull requests from forks](security-and-hooks.md#fork-pull-request-protection).
