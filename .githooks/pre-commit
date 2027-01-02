@@ -1,6 +1,6 @@
 #!/bin/bash
 # OpenRunner pre-commit: format, complexity and leak check of the staged
-# files. Clippy and the tests run in `make check` before each commit and in
+# files, as the commit will hold them and not as they are on the disk. Clippy and the tests run in `make check` before each commit and in
 # CI; they take too long for every commit.
 set -euo pipefail
 
@@ -41,17 +41,24 @@ for file in "${files[@]}"; do
     text+=("$file")
 done
 
+# The whole staged tree, because the tools read their settings from it.
+root=$PWD
+staged=$(mktemp -d)
+trap 'rm -rf -- "$staged"' EXIT
+git checkout-index --all --prefix="$staged/"
+cd "$staged"
+
 if [ "$rust" -eq 1 ]; then
     cargo fmt --all --check
 fi
 if [ "${#python[@]}" -gt 0 ]; then
-    uv run --project tools/capture ruff format --check "${python[@]}"
-    uv run --project tools/capture ruff check "${python[@]}"
+    uv run --project "$root/tools/capture" ruff format --check "${python[@]}"
+    uv run --project "$root/tools/capture" ruff check "${python[@]}"
 fi
 if [ "${#code[@]}" -gt 0 ]; then
     lizard -C 10 -w "${code[@]}"
 fi
 
 if [ "${#text[@]}" -gt 0 ]; then
-    tools/hooks/leakcheck.sh "${text[@]}"
+    "$root/tools/hooks/leakcheck.sh" "${text[@]}"
 fi
