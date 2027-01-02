@@ -2,7 +2,7 @@
 
 `HOST` is the SSH host alias the user gave. `OWNER/REPO` is the repository. `NAME` is a registration name. Run every command from the local machine. The server may have no `rg`, Python or Ruby, so the remote parts use POSIX shell tools only (`sed`, `awk`, `tr`, `find`, `stat`) plus `systemctl`, `docker` and `curl`.
 
-These procedures are for a Linux server with `systemd`. Section 8 has the differences on a Mac and when the server is the computer you work on. On a Windows server run none of them: give the user the `openrunner configure` command for PowerShell as an administrator, and check the result with the runner list of the repository.
+These procedures are for a Linux server with `systemd`. Section 8 has the differences on a Mac and when the server is the computer you work on. On a Windows server run none of them: give the user the `openrunner configure` command for PowerShell as an administrator, and check the result with the runner list of the repository. When the version there is 2.0.0 or older, or the new `install.ps1` did not run after the update, tell the user about facts 43 first.
 
 The commands of `openrunner` run as the service user, because its files and its socket are closed to other users. The examples use the user `openrunner`; the inventory prints the one of the unit. They also use the full path `/usr/local/bin/openrunner`, because sudo's `secure_path` can miss it (facts 26). A non-root SSH user needs passwordless sudo; without it, list the commands for the user. When the inventory prints another config path than `/etc/openrunner/config.toml`, put `env OPENRUNNER_CONFIG=PATH` in front of each `openrunner` command.
 
@@ -116,7 +116,7 @@ stamp=$(date +%Y%m%d-%H%M%S)
 ssh -o BatchMode=yes -o ConnectTimeout=15 HOST "sudo -n cp -p /etc/openrunner/config.toml /etc/openrunner/config.toml.bak-$stamp && sudo -n ls -l /etc/openrunner/config.toml.bak-$stamp"
 ```
 
-When the unit sets an `OPENRUNNER_*` variable for a key you want to change, the change of the file has no effect (facts 8). Stop and ask the user before you touch the unit.
+When the unit sets an `OPENRUNNER_*` variable for a key you want to change, the change of the file has no effect, and `openrunner set` of version 2.1.0 and later refuses it (facts 8). Stop and ask the user before you touch the unit.
 
 ### Version 1.3.0 or later: `openrunner set`
 
@@ -134,7 +134,7 @@ set_ memory 2GB --registration NAME
 - Version 1.9.0 and later refuses the jobs of fork pull requests by itself (facts 12), so a public repository needs no entry. Only when the user wants these jobs to run, set `fork_pull_requests` to `true` with `--registration NAME`.
 - Before version 1.9.0, a public repository needs `set_ fork_pull_requests_disabled "OLD-NAMES,NAME,NAME-2"` before the registration of section 6. It takes the whole list and the name of a registration that does not exist yet. Write the names that the inventory showed in front of the new ones, because a name that is missing loses its protection.
 - `--registration` works only for a registration that exists, so set these values after section 6. No job is lost in between, because the workflow is pushed later.
-- `cpus` and `memory` limit container jobs only. Set only values that differ from the global ones.
+- `cpus` and `memory` limit only containers (facts 11). Set only values that differ from the global ones.
 - To undo a change, set the old value again. The value `""` removes a value of a registration.
 
 ### Older versions: the file

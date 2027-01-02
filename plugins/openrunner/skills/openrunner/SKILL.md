@@ -17,7 +17,7 @@ description: >
 license: MIT
 metadata:
   author: KilimcininKorOglu
-  version: "1.5.4"
+  version: "1.5.5"
   category: devops
 argument-hint: ""
 ---
@@ -73,7 +73,7 @@ rg -n --hidden 'actions/cache|actions/setup-|\bcache:|type=gha|sccache|rust-cach
 rg -n --hidden '(main|pre|post|image):\s*.?\.\./' .github
 ```
 
-For each `uses:` of a remote action, check whether it is a Docker action: `docker://` in the reference, or `runs.using: docker` in its `action.yml` (`gh api "repos/OWNER/ACTION/contents/action.yml?ref=REF" --jq .content | base64 -d`; keep the quotes, because zsh reads an unquoted `?` as a glob and stops). Docker actions need Docker on the runner. For an action in a subdirectory (`OWNER/ACTION/SUBDIR@REF`), read `SUBDIR/action.yml`. An action of a private repository needs a server of version 1.2.1 or later (facts 38). Note each `action.yml` with `using: node12`, `node16` or `node20`, because a server of version 1.2.1 or later runs it on Node.js 24 (facts 16). In every `action.yml` you read, look for a `main`, `pre`, `post` or `image` path that starts with `../`, and in a composite action for a step that uses `actions/cache/save` or `actions/cache/restore`: a server of version 1.2.1 or older fails such a step (facts 29).
+For each `uses:` of a remote action, check whether it is a Docker action: `docker://` in the reference, or `runs.using: docker` in its `action.yml` (`gh api "repos/OWNER/ACTION/contents/action.yml?ref=REF" --jq .content | base64 -d`; keep the quotes, because zsh reads an unquoted `?` as a glob and stops). Docker actions need Docker on the runner. For an action in a subdirectory (`OWNER/ACTION/SUBDIR@REF`), read `SUBDIR/action.yml`. An action of a private repository needs a server of version 1.2.1 or later (facts 38). Note each `action.yml` with `using: node12`, `node16` or `node20`, because a server of version 1.2.1 or later runs it on Node.js 24 (facts 16). In every `action.yml` you read, look for a `main`, `pre`, `post` or `image` path that starts with `../`, and in a composite action for a step that uses `actions/cache/save` or `actions/cache/restore`: a server of version 1.2.1 or older fails such a step (facts 29). Compare the workflows and these files also with the cases of facts 44, which fail on a server of version 2.0.0 or older.
 
 Scan the test code for tests that depend on the user ID, because a container job usually runs as root and root ignores file permissions (facts 20, 22):
 
