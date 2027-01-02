@@ -1280,10 +1280,13 @@ fn serve_until_stopped<T: Terminal + 'static>(
             &stop,
         );
         // A process that ends or replaces itself cuts what still runs.
-        let (exit, operated) = tokio::join!(served, Box::pin(operating));
-        let exit = exit??;
-        operated?;
-        Ok(exit)
+        let ending = async {
+            let (exit, operated) = tokio::join!(served, Box::pin(operating));
+            let exit = exit??;
+            operated?;
+            Ok(exit)
+        };
+        end_when_stopped(ending, stop_request()).await
     });
     // A stop does not wait for the files a cut clean-up still looks at.
     runtime.shutdown_background();
@@ -1438,6 +1441,23 @@ where
     Ok(run_both.await?)
 }
 
+/// The exit of `ending`, which is no restart when `stop` came until then. The
+/// process can still have work after its last registration ended.
+async fn end_when_stopped<S>(
+    ending: impl Future<Output = Result<Exit, AppError>>,
+    stop: impl Future<Output = io::Result<S>>,
+) -> Result<Exit, AppError> {
+    tokio::pin!(ending);
+    tokio::select! {
+        exit = &mut ending => return exit,
+        asked = stop => drop(asked?),
+    }
+    Ok(Exit {
+        drained: false,
+        ..ending.await?
+    })
+}
+
 /// The registration of `--jitconfig` alone, else every registration of the
 /// store. A JIT config is served from memory and the store is left alone.
 /// A JIT config that cannot be read is the inner error, which the process
@@ -1471,6 +1491,13 @@ fn load_registrations(store: &Registrations) -> Result<Vec<Served>, StoreError> 
 /// line.
 #[cfg(windows)]
 async fn stop_signal<T: Terminal>(terminal: &Rc<RefCell<T>>) -> io::Result<()> {
+    stop_request().await?;
+    terminal.borrow_mut().write("Exiting...\n")
+}
+
+/// Waits for Ctrl-C, Ctrl-Break or the stop of the service.
+#[cfg(windows)]
+async fn stop_request() -> io::Result<()> {
     let mut interrupt = ctrl_c()?;
     let mut stop = ctrl_break()?;
     tokio::select! {
@@ -1478,18 +1505,27 @@ async fn stop_signal<T: Terminal>(terminal: &Rc<RefCell<T>>) -> io::Result<()> {
         _ = stop.recv() => {}
         () = crate::hosted::stopped() => {}
     }
-    terminal.borrow_mut().write("Exiting...\n")
+    Ok(())
 }
 
 /// Waits for SIGINT or SIGTERM. Ctrl-C also writes a line.
 #[cfg(unix)]
 async fn stop_signal<T: Terminal>(terminal: &Rc<RefCell<T>>) -> io::Result<()> {
+    if stop_request().await? == SignalKind::interrupt() {
+        terminal.borrow_mut().write("Exiting...\n")?;
+    }
+    Ok(())
+}
+
+/// Waits for SIGINT or SIGTERM and tells which one came.
+#[cfg(unix)]
+async fn stop_request() -> io::Result<SignalKind> {
     let mut interrupt = signal(SignalKind::interrupt())?;
     let mut terminate = signal(SignalKind::terminate())?;
-    tokio::select! {
-        _ = interrupt.recv() => terminal.borrow_mut().write("Exiting...\n"),
-        _ = terminate.recv() => Ok(()),
-    }
+    Ok(tokio::select! {
+        _ = interrupt.recv() => SignalKind::interrupt(),
+        _ = terminate.recv() => SignalKind::terminate(),
+    })
 }
 
 #[cfg(test)]

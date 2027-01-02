@@ -720,3 +720,25 @@ fn metrics_endpoint_responds_while_serving() {
         result.1
     );
 }
+
+/// An operation can run for more than a minute after the last registration
+/// ended for the restart.
+#[tokio::test(start_paused = true)]
+async fn a_stop_before_the_restart_ends_the_process_instead() {
+    let second = std::time::Duration::from_secs(1);
+    let ending = async || {
+        tokio::time::sleep(2 * second).await;
+        Ok(Exit {
+            drained: true,
+            ..Exit::with(3)
+        })
+    };
+    let stop = async {
+        tokio::time::sleep(second).await;
+        Ok(())
+    };
+    let stopped = end_when_stopped(ending(), stop).await.unwrap();
+    assert_eq!(stopped, Exit::with(3));
+    let none = std::future::pending::<io::Result<()>>();
+    assert!(end_when_stopped(ending(), none).await.unwrap().drained);
+}

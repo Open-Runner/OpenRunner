@@ -83,6 +83,7 @@
 - A job with `credentials` for its image pulls it from the Docker engine of the current Docker context. On a Mac with Colima or Docker Desktop, such a job failed when nothing was at `/var/run/docker.sock`.
 - The service takes changed settings and registrations also while a script asks for `openrunner status` every few seconds.
 - When the service and `openrunner set` change `config.toml` at the same time, no change is lost. One that comes too late is refused with a message.
+- A stop that comes while the service is about to restart itself ends it. Before, the stop was lost and the new process went on.
 
 ## [2.0.0] - 2027-01-01
 
