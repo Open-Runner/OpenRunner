@@ -736,6 +736,11 @@ body {
   }
 }
 
+/* The theme pushes the last one to the right, but only until it is pointed at. */
+[dir="ltr"] .md-footer__link--next {
+  margin-left: 0;
+}
+
 @media screen and (max-width: 59.984375em) {
   .or-repo {
     display: none;
