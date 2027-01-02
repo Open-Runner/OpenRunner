@@ -1,5 +1,10 @@
 # Changelog
 
+## [Unreleased]
+
+### Fixed
+- In the list of registrations, a repository on several servers tells its state in words. Only the color of a dot told before that one of them had a problem.
+
 ## [2.1.1] - 2027-01-02
 
 ### Added

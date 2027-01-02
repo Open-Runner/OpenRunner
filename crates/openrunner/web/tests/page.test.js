@@ -19,7 +19,7 @@ import { reasonOf, sorted } from "../now.js";
 import { latest, told } from "../operation.js";
 import { linesOf, secretOf, ssoFailureOf, ssoState, toProvider } from "../access.js";
 import { canUpdate, updateEach } from "../fleet.js";
-import { askedFrom, chosenOf, requestOf, textFor, together } from "../registrations.js";
+import { askedFrom, chosenOf, requestOf, stateOfGroup, textFor, together } from "../registrations.js";
 import { entriesOf, matches } from "../search.js";
 import { addressOf, isFleet, keepServers, Place, placeOfKey, places } from "../servers.js";
 import { aboutAll, askedFor, merged, ordered, placeOf, queryOf } from "../jobs.js";
@@ -979,6 +979,26 @@ test("a new version is offered only where the service can install it", () => {
   assert.equal(aboutUpdate(found, { state: "failed" }), "update.about");
   assert.equal(aboutUpdate(found, { state: "running" }), null);
   assert.equal(aboutUpdate({ ...found, new_version: null }, { state: "done" }), null);
+});
+
+// State is never shown by color alone, and a group shows only its worst one.
+test("a repository on several servers tells its worst state in words", () => {
+  const one = (link, busy = false, failure = null) => ({ name: link, url: null, link, busy, failure });
+  const fine = one("connected");
+  globalThis.document = { documentElement: { lang: "en" } };
+  try {
+    const states = [
+      [[fine, one("connected", true), one("failed", false, "no key")], "failed", "link.failed"],
+      [[fine, one("disconnected")], "disconnected", "link.disconnected"],
+      [[fine, one("connected", true)], "busy", "status.job"],
+      [[fine, fine], "connected", "status.idle"],
+    ];
+    for (const [group, dot, text] of states) {
+      assert.deepEqual(stateOfGroup(group), { dot, text: TEXTS.en[text] });
+    }
+  } finally {
+    delete globalThis.document;
+  }
 });
 
 test("each text is there in both languages with the same values", () => {

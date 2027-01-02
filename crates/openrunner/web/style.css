@@ -1116,7 +1116,7 @@ input:not([type="checkbox"]) {
   margin: 0 0 8px 22px;
 }
 
-.row-group .rows .row-name .muted {
+.row-group .row-name .muted {
   font-weight: 400;
 }
 

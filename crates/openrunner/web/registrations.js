@@ -2,7 +2,7 @@
 
 import { get, post, repeat, report } from "./api.js";
 import { el, icon, refresh, replaceAddress, show } from "./dom.js";
-import { hasProblem, ordered, placeOf, registrationName, registrationRow } from "./jobs.js";
+import { doing, hasProblem, ordered, placeOf, registrationName, registrationRow } from "./jobs.js";
 import { isRunning, latest, showResult } from "./operation.js";
 import { gather, isFleet, missingLine, placeOfKey, places } from "./servers.js";
 import { errorText, SERVERS, t } from "./texts.js";
@@ -301,10 +301,11 @@ export function together(registrations) {
   return [...groups.values()];
 }
 
-/** The state that a group of registrations is shown with, the worst first. */
-function dotOf(group) {
-  const [first] = ordered(group).sorted;
-  return first.busy && first.link === "connected" ? "busy" : first.link;
+/** The state that a group of registrations is shown with, which is the worst one. */
+export function stateOfGroup(group) {
+  const [worst] = ordered(group).sorted;
+  const dot = worst.busy && worst.link === "connected" ? "busy" : worst.link;
+  return { dot, text: doing(worst) };
 }
 
 /**
@@ -316,15 +317,22 @@ function groupRow(group, opened) {
   const [title] = registrationName(group[0]);
   const toggle = () => (details.open ? opened.add(url) : opened.delete(url));
   const names = group.map(({ place }) => place.name).join(", ");
+  const count = t("servers.count", { count: group.length });
+  const { dot, text } = stateOfGroup(group);
   const details = el(
     "details",
     { open: opened.has(url), on: { toggle } },
     el(
       "summary",
       { class: "row" },
-      el("span", { class: `dot dot-${dotOf(group)}`, "aria-hidden": "true" }),
-      el("span", { class: "row-main row-name" }, title),
-      el("span", { class: "row-state muted", title: names }, t("servers.count", { count: group.length })),
+      el("span", { class: `dot dot-${dot}`, "aria-hidden": "true" }),
+      el(
+        "span",
+        { class: "row-main row-name" },
+        title,
+        el("span", { class: "muted", title: names }, count),
+      ),
+      el("span", { class: "row-state muted" }, text),
       icon("chevron"),
     ),
     el("ul", { class: "rows" }, ...group.map((one) => registrationRow(one, true))),
