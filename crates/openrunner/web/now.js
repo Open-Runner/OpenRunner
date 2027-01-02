@@ -210,22 +210,35 @@ function endedJobs(jobs, known, total) {
   );
 }
 
+/** The new versions of the servers in `parts`, each with the servers it is for. */
+export function newVersions(parts) {
+  const all = new Map();
+  for (const [place, { status }] of parts) {
+    const { new_version: version, restarting } = status;
+    if (version && !restarting) {
+      all.set(version, [...(all.get(version) ?? []), place]);
+    }
+  }
+  return [...all];
+}
+
+/** Tells of the new version `version` for the servers of `found`, once for all of them. */
+function versionLine([version, found]) {
+  const names = found.map(({ name }) => name).join(", ");
+  const [text, link, href] = isFleet()
+    ? [t("update.available.for", { version, names }), "servers.show", "#/servers"]
+    : [t("update.available", { version }), "update.open", "#/system"];
+  return el("p", { class: "notice news" }, text, " ", el("a", { href }, t(link)));
+}
+
 /** What the reader has to know about the server `place` before the jobs. */
 function notices([place, { status }]) {
-  const { new_version: version, restarting, hold } = status;
+  const { restarting, hold } = status;
   const line = (kind, ...text) =>
     el("p", { class: kind }, isFleet() && [place.name, ": "].join(""), ...text);
   return [
     restarting && line("notice", t("restart.waiting")),
     hold && line("notice", t(`hold.${hold.reason}`, hold)),
-    version &&
-      !restarting &&
-      line(
-        "notice news",
-        t("update.available", { version }),
-        " ",
-        el("a", { href: place.href("/system") }, t(isFleet() ? "servers.open" : "update.open")),
-      ),
   ];
 }
 
@@ -288,7 +301,7 @@ export function nowView(root, signal) {
     const registrations = parts.flatMap(([, { status }]) => status.registrations);
 
     title.textContent = titleOf(running.length);
-    refresh(notes, missingLine(missing), ...parts.flatMap(notices));
+    refresh(notes, missingLine(missing), ...parts.flatMap(notices), ...newVersions(parts).map(versionLine));
     refresh(
       more,
       running.length > PANELS &&

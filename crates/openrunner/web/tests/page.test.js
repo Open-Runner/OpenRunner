@@ -16,7 +16,7 @@ import { runAddress, summaryReader } from "../job.js";
 import { LineReader, Outline, styled } from "../log_lines.js";
 import { markdown } from "../markdown.js";
 import { isLight } from "../log.js";
-import { reasonOf, sorted } from "../now.js";
+import { newVersions, reasonOf, sorted } from "../now.js";
 import { latest, told } from "../operation.js";
 import { linesOf, secretOf, ssoFailureOf, ssoState, toProvider } from "../access.js";
 import { canUpdate, updateEach } from "../fleet.js";
@@ -1000,6 +1000,14 @@ test("a repository on several servers tells its worst state in words", () => {
   } finally {
     delete globalThis.document;
   }
+});
+
+test("a new version is told once for all servers that do not have it yet", () => {
+  const part = (name, version, restarting = false) => [{ name }, { status: { new_version: version, restarting } }];
+  const parts = [part("a", "3.0.0"), part("b", null), part("c", "3.0.0"), part("d", "3.1.0"), part("e", "3.0.0", true)];
+  const told = newVersions(parts).map(([version, found]) => [version, found.map(({ name }) => name)]);
+  assert.deepEqual(told, [["3.0.0", ["a", "c"]], ["3.1.0", ["d"]]]);
+  assert.deepEqual(newVersions([part("b", null)]), []);
 });
 
 // WCAG 2.2: black and white have the same contrast at a luminance of 0.179.

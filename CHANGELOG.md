@@ -4,6 +4,7 @@
 
 ### Changed
 - The web interface loads faster on a slow connection: its files are sent in gzip, which makes the scripts and styles about a third of their size.
+- With several servers, the first page tells of a new version once for all of them. Each server had a message of its own before.
 
 ### Fixed
 - In the list of registrations, a repository on several servers tells its state in words. Only the color of a dot told before that one of them had a problem.

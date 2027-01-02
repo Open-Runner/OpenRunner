@@ -56,7 +56,7 @@ export const TEXTS = {
     "error.sso_provider": "The provider cannot be used. Check its address; the service log has the reason.",
     "update.about.far": "Version {version} is available. When it is installed, the server takes no new job, waits for its running jobs and starts again on the new version.",
     "restart.about.far": "The server takes no new job, waits for its running jobs and starts again.",
-    "servers.open": "Open the server",
+    "servers.show": "Open the Servers page",
     "menu.servers": "Servers",
     "servers.one": "Server",
     "servers.missing": "No answer from: {names}. Their jobs and registrations are not shown.",
@@ -285,6 +285,7 @@ export const TEXTS = {
     "update": "Install the update",
     "update.title": "Update",
     "update.available": "Version {version} is available.",
+    "update.available.for": "Version {version} is available for {names}.",
     "update.open": "Open the System page",
     "update.none": "No newer version is known. The service looks for one once a day.",
     "update.about":
@@ -590,7 +591,7 @@ export const TEXTS = {
     "error.sso_provider": "Sağlayıcı kullanılamıyor. Adresini denetleyin; nedeni servis log'unda yazar.",
     "update.about.far": "{version} sürümü yayınlandı. Yükleme bitince sunucu yeni iş almaz, çalışan işlerin bitmesini bekler ve ardından yeni sürümle yeniden başlar.",
     "restart.about.far": "Sunucu yeni iş almaz, çalışan işlerin bitmesini bekler ve ardından yeniden başlar.",
-    "servers.open": "Sunucuyu aç",
+    "servers.show": "Sunucular sayfasını aç",
     "menu.servers": "Sunucular",
     "servers.one": "Sunucu",
     "servers.missing": "Cevap vermeyen sunucular: {names}. Bunların işleri ve kayıtları gösterilmiyor.",
@@ -821,6 +822,7 @@ export const TEXTS = {
     "update": "Güncellemeyi yükle",
     "update.title": "Güncelleme",
     "update.available": "{version} sürümü yayınlandı.",
+    "update.available.for": "{version} sürümü şu sunuculara kurulabilir: {names}.",
     "update.open": "Sistem sayfasını aç",
     "update.none": "Bilinen yeni bir sürüm yok. Servis günde bir kez yeni sürüm olup olmadığına bakar.",
     "update.about":
