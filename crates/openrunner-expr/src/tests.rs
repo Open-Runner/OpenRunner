@@ -999,12 +999,11 @@ mod hash_files_tests {
     use std::fs;
     use std::path::MAIN_SEPARATOR as SEP;
     use std::sync::atomic::AtomicBool;
-    use std::time::{Duration, Instant};
 
     use tempfile::TempDir;
 
     use super::{JsonData, Lines, TestJson};
-    use crate::hash_files::{HashFound, HashSearch, Searches};
+    use crate::hash_files::Searches;
     use crate::{Function, JobStatus, Trace, parse};
 
     fn make_tree() -> TempDir {
@@ -1228,6 +1227,10 @@ mod hash_files_tests {
     #[cfg(unix)]
     #[test]
     fn a_file_without_an_end_ends_with_the_time_and_with_the_stop() {
+        use std::time::{Duration, Instant};
+
+        use crate::hash_files::{HashFound, HashSearch};
+
         let dir = make_tree();
         let zero = dir.path().join("zero");
         assert!(std::os::unix::fs::symlink("/dev/zero", zero).is_ok());
