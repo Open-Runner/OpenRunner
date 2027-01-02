@@ -1,0 +1,12 @@
+# Rules of `cargo deny check`. Its other checks keep their defaults.
+
+# The owner approves each license. A package under another one fails the check.
+[licenses]
+allow = [
+    "Apache-2.0",
+    "BSD-3-Clause",
+    "CDLA-Permissive-2.0",
+    "ISC",
+    "MIT",
+    "Unicode-3.0",
+]
