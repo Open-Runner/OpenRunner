@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [2.1.2] - 2027-01-02
 
 ### Changed
 - The web interface loads faster on a slow connection: its files are sent in gzip, which makes the scripts and styles about a third of their size.
