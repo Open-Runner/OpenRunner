@@ -6,6 +6,7 @@ use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use openrunner_protocol::guid::new_guid;
+use serde_json::{Value, json};
 
 use crate::container::{JobContainer, RegistryCredentials, parse_registry_hostname};
 use crate::containers::{ContainerError, Docker, Run, State, total_seconds};
@@ -13,9 +14,12 @@ use crate::modes;
 
 const MAX_AUTH_TRIES: u32 = 3;
 
-/// A login of a registry that does not exist. With a config that has none,
-/// docker gives the password to the keychain of the user, where it stays.
-const CONFIG: &str = r#"{"auths":{"openrunner.invalid":{}}}"#;
+/// A registry that does not exist. With a config that has no login, docker
+/// gives the password to the keychain of the user, where it stays.
+const NO_REGISTRY: &str = "openrunner.invalid";
+
+/// Where docker keeps its contexts in the directory of its configuration.
+const CONTEXTS: &str = "contexts";
 
 /// Creates and tracks a private `.docker_*` config directory removed on drop.
 pub(super) struct TempDockerConfig {
@@ -23,11 +27,13 @@ pub(super) struct TempDockerConfig {
 }
 
 impl TempDockerConfig {
-    pub(super) fn new(temp_dir: &Path) -> Result<Self, ContainerError> {
+    /// A configuration in `temp_dir` that leads to the engine of the one in
+    /// `user`.
+    pub(super) fn new(temp_dir: &Path, user: Option<&Path>) -> Result<Self, ContainerError> {
         let suffix = new_guid().map_err(|error| ContainerError::Mount(error.to_string()))?;
         let path = create_config_dir(temp_dir, &suffix)?;
         let config = Self { path: Some(path) };
-        config.write().map_err(|error| {
+        config.write(user).map_err(|error| {
             ContainerError::Mount(format!(
                 "Failed to create the configuration of the Docker client: {error}"
             ))
@@ -36,14 +42,21 @@ impl TempDockerConfig {
     }
 
     /// Writes the configuration that keeps the logins in this directory.
-    fn write(&self) -> io::Result<()> {
+    fn write(&self, user: Option<&Path>) -> io::Result<()> {
         let Some(path) = &self.path else {
             return Ok(());
         };
+        let mut content = json!({ "auths": { NO_REGISTRY: {} } });
+        if let Some(user) = user.filter(|user| user.join(CONTEXTS).is_dir()) {
+            link_dir(&user.join(CONTEXTS), &path.join(CONTEXTS))?;
+            if let Some(context) = current_context(user) {
+                content["currentContext"] = context;
+            }
+        }
         let mut options = OpenOptions::new();
         options.write(true).create_new(true);
         let mut file = modes::owner_only(&mut options).open(path.join("config.json"))?;
-        file.write_all(CONFIG.as_bytes())
+        file.write_all(content.to_string().as_bytes())
     }
 
     pub(super) fn path(&self) -> Option<&Path> {
@@ -62,6 +75,28 @@ impl TempDockerConfig {
         }
         Ok(())
     }
+}
+
+/// The context that the configuration in `user` names. Docker takes a file that
+/// it cannot read for an empty one too.
+fn current_context(user: &Path) -> Option<Value> {
+    let text = fs::read(user.join("config.json")).ok()?;
+    let config: Value = serde_json::from_slice(&text).ok()?;
+    config
+        .get("currentContext")
+        .filter(|it| it.is_string())
+        .cloned()
+}
+
+#[cfg(unix)]
+fn link_dir(target: &Path, link: &Path) -> io::Result<()> {
+    std::os::unix::fs::symlink(target, link)
+}
+
+/// No job has a container on this system.
+#[cfg(windows)]
+fn link_dir(_: &Path, _: &Path) -> io::Result<()> {
+    Ok(())
 }
 
 impl Drop for TempDockerConfig {
@@ -190,10 +225,10 @@ pub(super) fn warn_root_mounts<R: Run>(docker: &mut Docker<'_, R>, container: &J
 pub(super) async fn login_and_pull<R: Run>(
     docker: &mut Docker<'_, R>,
     container: &JobContainer,
-    temp_dir: &Path,
+    dirs: (&Path, Option<&Path>),
     backoff: &mut dyn FnMut() -> u64,
 ) -> Result<(), ContainerError> {
-    let config = maybe_login(docker, container, temp_dir, backoff).await?;
+    let config = maybe_login(docker, container, dirs, backoff).await?;
     let pull_res = pull_with_config(
         docker,
         &container.image,
@@ -210,7 +245,7 @@ pub(super) async fn login_and_pull<R: Run>(
 async fn maybe_login<R: Run>(
     docker: &mut Docker<'_, R>,
     container: &JobContainer,
-    temp_dir: &Path,
+    (temp_dir, docker_config): (&Path, Option<&Path>),
     backoff: &mut dyn FnMut() -> u64,
 ) -> Result<Option<TempDockerConfig>, ContainerError> {
     let Some(creds) = container.credentials.as_ref() else {
@@ -219,7 +254,7 @@ async fn maybe_login<R: Run>(
     if creds.username.is_empty() || creds.password.is_empty() {
         return Ok(None);
     }
-    let config = TempDockerConfig::new(temp_dir)?;
+    let config = TempDockerConfig::new(temp_dir, docker_config)?;
     let Some(config_path) = config.path() else {
         return Ok(Some(config));
     };

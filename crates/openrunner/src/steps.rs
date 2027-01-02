@@ -1947,16 +1947,25 @@ async fn start(
     };
     let mut backoff = settings.backoff;
     let mut mount = || prepare::mount(&prepared.directories).map_err(|error| error.to_string());
+    let docker_config = docker_config(settings);
     let mut start = Start {
         cgroup: &cgroup,
         container,
         services: &prepared.services,
         temp_dir: &prepared.directories.temp(),
+        docker_config: docker_config.as_deref(),
         selinux,
         backoff: &mut backoff,
         mount: &mut mount,
     };
     containers::start(&mut cli(job, cancel), &mut start, state, log).await
+}
+
+/// Where the docker client of the jobs keeps its configuration.
+fn docker_config(settings: &JobSettings) -> Option<PathBuf> {
+    let dir = |name: &str| settings.variable(name).filter(|dir| !dir.is_empty());
+    let own = dir("DOCKER_CONFIG").map(PathBuf::from);
+    own.or_else(|| Some(Path::new(&dir("HOME")?).join(".docker")))
 }
 
 fn sync_container_contexts(container_state: &State, contexts: &mut JobContexts) {

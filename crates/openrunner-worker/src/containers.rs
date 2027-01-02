@@ -226,6 +226,8 @@ pub struct Start<'a> {
     pub services: &'a [JobContainer],
     /// Temp directory where short-lived `.docker_*` auth directories are created.
     pub temp_dir: &'a Path,
+    /// The directory with the configuration of the docker client.
+    pub docker_config: Option<&'a Path>,
     /// Whether the binds get the `SELinux` relabel option.
     pub selinux: bool,
     /// The wait before the next pull, in milliseconds from 1000 up to but
@@ -496,7 +498,8 @@ async fn start_one_container<R: Run>(
     };
     docker.log.output(&group);
     services::warn_root_mounts(docker, container);
-    services::login_and_pull(docker, container, start.temp_dir, start.backoff).await?;
+    let dirs = (start.temp_dir, start.docker_config);
+    services::login_and_pull(docker, container, dirs, start.backoff).await?;
     if container.is_job_container {
         (start.mount)().map_err(ContainerError::Mount)?;
     }

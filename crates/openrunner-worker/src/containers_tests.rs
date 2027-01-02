@@ -229,6 +229,7 @@ async fn run_with(
         container: &container,
         services: &[],
         temp_dir: temp.path(),
+        docker_config: None,
         selinux: false,
         backoff,
         mount,
@@ -1776,6 +1777,7 @@ async fn start_and_stop_manage_services_ports_and_healthcheck_backoff() {
         container: &job_ctr,
         services: &services,
         temp_dir: temp.path(),
+        docker_config: None,
         selinux: false,
         backoff: &mut backoff,
         mount: &mut mount,
@@ -1890,6 +1892,7 @@ async fn unhealthy_service_logs_error_marks_failed_and_skips_duplicate_stop_logs
         container: &job_ctr,
         services: &services,
         temp_dir: temp.path(),
+        docker_config: None,
         selinux: false,
         backoff: &mut backoff,
         mount: &mut mount,
@@ -1946,7 +1949,7 @@ async fn unhealthy_service_logs_error_marks_failed_and_skips_duplicate_stop_logs
 #[test]
 fn a_login_has_a_config_that_keeps_it_out_of_the_keychain() {
     let temp = tempfile::tempdir().unwrap();
-    let config = crate::containers::services::TempDockerConfig::new(temp.path()).unwrap();
+    let config = crate::containers::services::TempDockerConfig::new(temp.path(), None).unwrap();
     let file = config.path().unwrap().join("config.json");
     let text = std::fs::read_to_string(&file).unwrap();
     let value: serde_json::Value = serde_json::from_str(&text).unwrap();
@@ -1954,6 +1957,31 @@ fn a_login_has_a_config_that_keeps_it_out_of_the_keychain() {
     assert!(value.get("credsStore").is_none());
     let mode = std::os::unix::fs::MetadataExt::mode(&std::fs::metadata(&file).unwrap());
     assert_eq!(mode & 0o777, 0o600);
+}
+
+/// `--config` takes the whole directory in place of the one of the user, and
+/// docker finds its contexts there.
+#[cfg(unix)]
+#[test]
+fn a_login_has_the_docker_contexts_of_the_user_but_no_login_of_them() {
+    let (temp, user) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let meta = user.path().join("contexts/meta/one/meta.json");
+    std::fs::create_dir_all(meta.parent().unwrap()).unwrap();
+    std::fs::write(&meta, "engine").unwrap();
+    let own = r#"{"currentContext":"one","auths":{"a.example":{}},"credsStore":"x"}"#;
+    std::fs::write(user.path().join("config.json"), own).unwrap();
+    let dirs = (temp.path(), Some(user.path()));
+    let config = crate::containers::services::TempDockerConfig::new(dirs.0, dirs.1).unwrap();
+    let path = config.path().unwrap();
+    let text = std::fs::read(path.join("config.json")).unwrap();
+    let value: serde_json::Value = serde_json::from_slice(&text).unwrap();
+    assert_eq!(value["currentContext"], "one");
+    assert!(value.get("credsStore").is_none());
+    assert!(value["auths"].get("a.example").is_none());
+    let seen = std::fs::read_to_string(path.join("contexts/meta/one/meta.json"));
+    assert_eq!(seen.unwrap(), "engine");
+    config.cleanup().unwrap();
+    assert_eq!(std::fs::read_to_string(&meta).unwrap(), "engine");
 }
 
 #[tokio::test(start_paused = true)]
@@ -1992,6 +2020,7 @@ async fn registry_login_retries_sends_password_on_stdin_and_cleans_config_dir() 
         container: &job_ctr,
         services: &[],
         temp_dir: temp.path(),
+        docker_config: None,
         selinux: false,
         backoff: &mut backoff,
         mount: &mut mount,
@@ -2033,6 +2062,7 @@ async fn registry_login_retries_sends_password_on_stdin_and_cleans_config_dir() 
         container: &job_ctr,
         services: &[],
         temp_dir: temp.path(),
+        docker_config: None,
         selinux: false,
         backoff: &mut backoff,
         mount: &mut mount,
@@ -2089,6 +2119,7 @@ async fn start_warns_on_root_mount_and_rejects_hostile_inputs() {
             container: &c,
             services: &[],
             temp_dir: temp.path(),
+            docker_config: None,
             selinux: false,
             backoff: &mut backoff,
             mount: &mut mount,
@@ -2130,6 +2161,7 @@ async fn start_warns_on_root_mount_and_rejects_hostile_inputs() {
         container: &root_ctr,
         services: &[],
         temp_dir: temp.path(),
+        docker_config: None,
         selinux: false,
         backoff: &mut backoff,
         mount: &mut mount,
