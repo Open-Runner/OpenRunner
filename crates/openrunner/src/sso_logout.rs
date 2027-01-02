@@ -1,17 +1,17 @@
-//! The end of a login at the provider. The provider tells of it from server
-//! to server, at an address that everybody can send something to. So a
-//! stranger must neither end a session nor keep this server or the provider
+//! The end of a login, here and at the provider. The provider tells of one
+//! from server to server, at an address that everybody can send something to.
+//! So a stranger must neither end a session nor keep this server or the provider
 //! busy.
 
 use std::sync::Arc;
 use std::time::{Duration, SystemTime};
 
 use openrunner_protocol::oidc::logout::{Keys, Notice, ProviderSession};
-use openrunner_protocol::oidc::{self, OidcError};
+use openrunner_protocol::oidc::{self, OidcError, Origin};
 use reqwest::Client;
 use tokio::time::Instant;
 
-use super::{Sso, SsoError};
+use super::{CALLBACK, Person, Sso, SsoError, registered};
 
 /// The path at which the provider tells that a person signed out there.
 pub const NOTICE: &str = "/sso/backchannel-logout";
@@ -61,6 +61,29 @@ impl Known {
 }
 
 impl Sso {
+    /// The address at the provider that signs `person` out there too, whose
+    /// session here came from `origin`. It leads back to the server at
+    /// `server`, to the path of a login, which the provider knows already.
+    /// None when the provider has no such address or is not the one in use.
+    ///
+    /// # Errors
+    ///
+    /// Fails when the provider does not answer.
+    pub async fn leave(
+        &self,
+        server: &str,
+        person: &Person,
+        origin: &Origin,
+    ) -> Result<Option<String>, SsoError> {
+        let Some(settings) = self.settings().filter(|settings| person.is_of(settings)) else {
+            return Ok(None);
+        };
+        let provider = self.provider(&settings).await?;
+        let redirect = format!("{server}{CALLBACK}");
+        let client = registered(&settings, None, &redirect);
+        Ok(provider.logout(&client, origin.token.as_ref()))
+    }
+
     /// The session at the provider that ended, as its logout token `token`
     /// tells.
     ///

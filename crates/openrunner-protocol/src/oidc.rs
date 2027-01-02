@@ -40,6 +40,10 @@ const ANSWER_LIMIT: usize = 256 * 1024;
 /// The end of a login can need three.
 const ANSWER_TIME: Duration = Duration::from_secs(8);
 
+/// The longest ID token that goes back to the provider at the end of a
+/// session. It is part of an address, and servers take about 8 KB of one.
+const HINT_LIMIT: usize = 4096;
+
 const DISCOVERY: &str = ".well-known/openid-configuration";
 
 const JSON: &str = "application/json";
@@ -98,6 +102,8 @@ pub struct Provider {
     userinfo: Option<Url>,
     /// Where the provider publishes the keys with which it signs.
     keys: Option<Url>,
+    /// Where a browser goes to sign the person out of the provider.
+    end_session: Option<Url>,
     proof: Proof,
     /// Whether its ID tokens can tell when the person signed in. Google and
     /// GitLab never do; at Microsoft the admin turns it on.
@@ -134,6 +140,7 @@ struct Configuration {
     token_endpoint: String,
     userinfo_endpoint: Option<String>,
     jwks_uri: Option<String>,
+    end_session_endpoint: Option<String>,
     token_endpoint_auth_methods_supported: Option<Vec<String>>,
     claims_supported: Option<Vec<String>>,
     #[serde(default)]
@@ -167,7 +174,16 @@ struct Claims {
 pub struct Login {
     /// The e-mail address of the person, in lower case.
     pub email: String,
+    pub origin: Origin,
+}
+
+/// Where a login came from.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct Origin {
     pub session: ProviderSession,
+    /// The ID token, which tells the provider later whose session ends. None
+    /// when it is too long for an address.
+    pub token: Option<Secret>,
 }
 
 /// What the ID token or the userinfo endpoint tells about a person.
@@ -231,8 +247,9 @@ pub async fn discover(client: &Client, issuer: &str) -> Result<Provider, OidcErr
             .as_deref()
             .map(endpoint)
             .transpose()?,
-        // A login does not need it, so a wrong address refuses none.
+        // A login does not need these two, so a wrong address refuses none.
         keys: told.jwks_uri.as_deref().and_then(plain),
+        end_session: told.end_session_endpoint.as_deref().and_then(plain),
         proof: proof(told.token_endpoint_auth_methods_supported.as_deref())?,
         tells_login_time: told
             .claims_supported
@@ -314,6 +331,24 @@ impl Provider {
         url.into()
     }
 
+    /// The address at the provider that ends the session of a person there,
+    /// whose ID token was `token`, and then leads back to the redirect
+    /// address of `client` (`OpenID` Connect RP-Initiated Logout 1.0, 2). None
+    /// at a provider that has no such address.
+    #[must_use]
+    pub fn logout(&self, client: &Registered<'_>, token: Option<&Secret>) -> Option<String> {
+        let mut url = self.end_session.clone()?;
+        let mut query = url.query_pairs_mut();
+        query
+            .append_pair("client_id", client.id)
+            .append_pair("post_logout_redirect_uri", client.redirect);
+        if let Some(token) = token {
+            query.append_pair("id_token_hint", token.expose());
+        }
+        drop(query);
+        Some(url.into())
+    }
+
     /// Exchanges the `code` that ended the login `attempt` for what the
     /// provider tells about the person.
     ///
@@ -363,9 +398,11 @@ impl Provider {
             account: claims.person.sub.clone(),
         };
         let person = self.known(http, claims.person, told.access_token).await?;
+        let token = Some(token).filter(|token| token.len() <= HINT_LIMIT);
+        let token = token.map(Secret::new);
         Ok(Login {
             email: self.email(&person)?,
-            session,
+            origin: Origin { session, token },
         })
     }
 

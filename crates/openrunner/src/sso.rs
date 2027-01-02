@@ -20,8 +20,7 @@ use aws_lc_rs::rand;
 use base64::Engine as _;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use openrunner_protocol::github::Secret;
-use openrunner_protocol::oidc::logout::ProviderSession;
-use openrunner_protocol::oidc::{self, Attempt, OidcError, Provider, Registered};
+use openrunner_protocol::oidc::{self, Attempt, OidcError, Origin, Provider, Registered};
 use reqwest::Client;
 use serde::{Deserialize, Serialize};
 use tokio::sync::Mutex;
@@ -279,13 +278,26 @@ pub struct Person {
     client_id: String,
 }
 
+impl Person {
+    /// Whether the provider of `settings` named the person to that client.
+    fn is_of(&self, settings: &Settings) -> bool {
+        settings.issuer == self.issuer && settings.client_id == self.client_id
+    }
+}
+
 /// A login that ended well.
 #[derive(Debug, PartialEq, Eq)]
 pub struct Done {
     pub person: Person,
-    /// The session that the person has at the provider.
-    pub session: ProviderSession,
+    pub origin: Origin,
     pub purpose: Purpose,
+}
+
+/// Whether the provider sent the browser back with `query` after a sign-out:
+/// the answer to a login has a code or an error.
+#[must_use]
+pub fn is_after_logout(query: &str) -> bool {
+    url::form_urlencoded::parse(query.as_bytes()).all(|(name, _)| name != "code" && name != "error")
 }
 
 /// What the provider sent the browser back with.
@@ -373,11 +385,9 @@ impl Sso {
     #[must_use]
     pub fn allows(&self, person: &Person) -> bool {
         let settings = self.settings.borrow();
-        settings.as_ref().is_some_and(|settings| {
-            settings.issuer == person.issuer
-                && settings.client_id == person.client_id
-                && settings.allows(&person.email)
-        })
+        settings
+            .as_ref()
+            .is_some_and(|settings| person.is_of(settings) && settings.allows(&person.email))
     }
 
     /// Puts `change` in use, once the provider answered under its address.
@@ -492,7 +502,7 @@ impl Sso {
                 issuer: current.issuer.clone(),
                 client_id: current.client_id.clone(),
             },
-            session: login.session,
+            origin: login.origin,
             purpose: ticket.purpose,
         })
     }

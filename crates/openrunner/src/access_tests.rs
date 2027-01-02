@@ -44,7 +44,7 @@ async fn a_session_ends_seven_days_after_its_last_use() {
 async fn a_logout_ends_only_its_own_session() {
     let access = Access::new(&settings(None));
     let (left, kept) = (session(&access).await, session(&access).await);
-    access.logout(&left);
+    assert_eq!(access.logout(&left), None);
     assert_eq!(access.user(&left), None);
     assert_eq!(name_of(&access, &kept).as_deref(), Some(USER));
     assert_eq!(access.user(""), None);
@@ -156,10 +156,7 @@ async fn with_people() -> (Access, Idp, tempfile::TempDir) {
 
 fn signed_in(access: &Access, email: &str) -> String {
     access
-        .sign_in(
-            person(access.sso().unwrap(), email),
-            ProviderSession::default(),
-        )
+        .sign_in(person(access.sso().unwrap(), email), Origin::default())
         .unwrap()
 }
 
@@ -210,7 +207,7 @@ async fn a_new_login_confirms_one_change_of_the_same_person_for_five_minutes() {
     let other = signed_in(&access, PERSON);
     let sso = access.sso().unwrap();
     let (same, stranger) = (person(sso, PERSON), person(sso, "other@example.com"));
-    let confirm = |id: &[u8], who: &Person| access.confirm(id, who, ProviderSession::default());
+    let confirm = |id: &[u8], who: &Person| access.confirm(id, who, Origin::default());
     assert!(!confirm(&id(&token), &stranger));
     assert!(!confirm(&id(&admin), &same));
     assert!(!confirm(b"guess", &same));
@@ -240,9 +237,13 @@ async fn a_confirmation_moves_the_session_to_the_new_one_at_the_provider() {
         id: Some(id.to_owned()),
         account: Some("account-1".to_owned()),
     };
+    let from = |id: &str| Origin {
+        session: at(id),
+        token: None,
+    };
     let who = person(access.sso().unwrap(), PERSON);
-    let token = access.sign_in(who.clone(), at("old")).unwrap();
-    assert!(access.confirm(&id(&token), &who, at("new")));
+    let token = access.sign_in(who.clone(), from("old")).unwrap();
+    assert!(access.confirm(&id(&token), &who, from("new")));
     assert_eq!(access.end_from(&at("old")), Vec::<String>::new());
     assert!(access.user(&token).is_some());
     assert_eq!(access.end_from(&at("new")), [PERSON]);

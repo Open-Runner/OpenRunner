@@ -8,7 +8,7 @@ use std::time::SystemTime;
 
 use hyper::body::Incoming;
 use hyper::{Request, StatusCode};
-use openrunner_protocol::oidc::OidcError;
+use openrunner_protocol::oidc::{OidcError, Origin};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
@@ -19,7 +19,7 @@ use super::{
 use crate::access::{Access, User, Word};
 use crate::config::LogLevel;
 use crate::password::{MIN_LENGTH, PasswordHash};
-use crate::sso::{self, Change, Done, Place, Purpose, Sso, SsoError, TICKET_LIFE};
+use crate::sso::{self, Change, Done, Person, Place, Purpose, Sso, SsoError, TICKET_LIFE};
 use crate::token::{self, TokenHash};
 
 /// Holds a login on its way to the provider and back.
@@ -349,6 +349,32 @@ async fn begin(access: &Access, origin: &str, purpose: Purpose) -> Result<Answer
     Ok(answer)
 }
 
+/// Ends the session of the request. For a person of the provider it tells the
+/// address that ends the session there too, because anybody at this browser
+/// could sign in again without a password otherwise.
+pub(super) async fn sign_out(request: &Request<Incoming>, site: &Site) -> Result<Answer, Refusal> {
+    let token = cookie(request.headers(), super::COOKIE);
+    let ended = token.and_then(|token| site.access.logout(token));
+    let address = match ended {
+        Some((person, origin)) => at_provider(&person, &origin, site).await,
+        None => None,
+    };
+    let mut answer = json_answer(&json!({ "address": address }));
+    set_cookie(&mut answer, super::COOKIE, "", std::time::Duration::ZERO)?;
+    Ok(answer)
+}
+
+async fn at_provider(person: &Person, origin: &Origin, site: &Site) -> Option<String> {
+    let server = site.access.url()?;
+    let left = site.access.sso()?.leave(&server, person, origin).await;
+    left.unwrap_or_else(|error| {
+        let email = &person.email;
+        let line = format!("{email} signed out here but not at the login provider: {error}");
+        site.log(LogLevel::Warn, &line);
+        None
+    })
+}
+
 /// Ends a login with what the provider sent the browser back with. Every end
 /// leads to a page of the web interface, which tells what went wrong.
 pub(super) async fn finish(request: &Request<Incoming>, site: &Site) -> Result<Answer, Refusal> {
@@ -427,17 +453,20 @@ async fn finished(
     request: &Request<Incoming>,
     site: &Site,
 ) -> Result<(&'static str, Option<String>), SsoError> {
+    let query = request.uri().query().unwrap_or_default();
+    if sso::is_after_logout(query) {
+        return Ok(("/", None));
+    }
     let access = &site.access;
     let sso = access.sso().ok_or(SsoError::Off)?;
     let origin = access.url().ok_or(SsoError::Ticket)?;
     let ticket = cookie(request.headers(), TICKET_COOKIE).ok_or(SsoError::Ticket)?;
-    let query = request.uri().query().unwrap_or_default();
     let done = sso
         .finish(&origin, query, ticket, SystemTime::now())
         .await?;
     let Done {
         person,
-        session: origin,
+        origin,
         purpose,
     } = done;
     match purpose {

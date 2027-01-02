@@ -10,6 +10,7 @@ use std::sync::Arc;
 use std::time::Duration;
 
 use aws_lc_rs::constant_time::verify_slices_are_equal;
+use openrunner_protocol::oidc::Origin;
 use openrunner_protocol::oidc::logout::ProviderSession;
 use tokio::sync::{Mutex, Semaphore};
 use tokio::time::Instant;
@@ -54,8 +55,8 @@ enum Opener {
     Admin,
     Person {
         person: Person,
-        /// The session at the provider, which can end before this one.
-        origin: ProviderSession,
+        /// The session at the provider can end before this one.
+        origin: Origin,
         since: Instant,
         /// When the person signed in again to confirm a change.
         confirmed: Option<Instant>,
@@ -237,16 +238,12 @@ impl Access {
     }
 
     /// The token of a new session of `person`, whom the login provider named
-    /// with the session `origin`.
+    /// at the login `origin`.
     ///
     /// # Errors
     ///
     /// Fails when the system gives no random bytes.
-    pub fn sign_in(
-        &self,
-        person: Person,
-        origin: ProviderSession,
-    ) -> Result<String, PasswordError> {
+    pub fn sign_in(&self, person: Person, origin: Origin) -> Result<String, PasswordError> {
         self.open_session(Opener::Person {
             person,
             origin,
@@ -260,7 +257,7 @@ impl Access {
     /// The session belongs to `origin` then, because a new login can open a
     /// new session at the provider.
     #[must_use]
-    pub fn confirm(&self, id: &[u8], person: &Person, origin: ProviderSession) -> bool {
+    pub fn confirm(&self, id: &[u8], person: &Person, origin: Origin) -> bool {
         let mut open = self.open.borrow_mut();
         self.end_unused(&mut open);
         let opener = open.iter_mut().find(|session| session.id == id);
@@ -429,7 +426,7 @@ impl Access {
             let Opener::Person { person, origin, .. } = &session.opener else {
                 return true;
             };
-            let has_ended = ended.covers(origin);
+            let has_ended = ended.covers(&origin.session);
             if has_ended {
                 people.push(person.email.clone());
             }
@@ -438,10 +435,16 @@ impl Access {
         people
     }
 
-    /// Ends the session of `token`.
-    pub fn logout(&self, token: &str) {
+    /// Ends the session of `token`. When it was one of a person, this tells
+    /// whose it was and where it came from.
+    pub fn logout(&self, token: &str) -> Option<(Person, Origin)> {
         let id = id(token);
-        self.open.borrow_mut().retain(|session| session.id != id);
+        let mut open = self.open.borrow_mut();
+        let place = open.iter().position(|session| session.id == id)?;
+        match open.remove(place).opener {
+            Opener::Admin => None,
+            Opener::Person { person, origin, .. } => Some((person, origin)),
+        }
     }
 }
 

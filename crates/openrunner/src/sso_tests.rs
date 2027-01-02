@@ -5,6 +5,7 @@
 use std::sync::OnceLock;
 
 use openrunner_protocol::key::{RunnerKey, SigningAlgorithm};
+use openrunner_protocol::oidc::logout::ProviderSession;
 use openrunner_testkit::TlsMock;
 use serde_json::{Value, json};
 use tempfile::TempDir;
@@ -24,6 +25,17 @@ pub(crate) const SECRET: &str = "client-secret-for-tests";
 fn key(number: usize) -> &'static RunnerKey {
     static KEYS: [OnceLock<RunnerKey>; 2] = [OnceLock::new(), OnceLock::new()];
     KEYS[number].get_or_init(|| RunnerKey::generate().unwrap())
+}
+
+/// The answer with the key `number`.
+fn published(number: usize) -> ResponseTemplate {
+    let public = key(number).public_key();
+    let jwk = json!({
+        "kty": "RSA", "use": "sig", "kid": format!("key-{number}"),
+        "n": URL_SAFE_NO_PAD.encode(public.modulus),
+        "e": URL_SAFE_NO_PAD.encode(public.exponent),
+    });
+    ResponseTemplate::new(200).set_body_json(json!({ "keys": [jwk] }))
 }
 
 /// A login provider on this machine.
@@ -47,6 +59,7 @@ impl Idp {
                 "authorization_endpoint": idp.tls.url("/authorize"),
                 "token_endpoint": idp.tls.url("/token"),
                 "jwks_uri": idp.tls.url("/keys"),
+                "end_session_endpoint": idp.tls.url("/logout"),
             });
             for (name, value) in more.as_object().unwrap() {
                 told[name] = value.clone();
@@ -62,15 +75,8 @@ impl Idp {
 
     /// Publishes the key `number`; the newest one counts.
     async fn publish(&self, number: usize) {
-        let public = key(number).public_key();
-        let jwk = json!({
-            "kty": "RSA", "use": "sig", "kid": format!("key-{number}"),
-            "n": URL_SAFE_NO_PAD.encode(public.modulus),
-            "e": URL_SAFE_NO_PAD.encode(public.exponent),
-        });
-        let answer = ResponseTemplate::new(200).set_body_json(json!({ "keys": [jwk] }));
-        self.answer_keys(answer, u8::try_from(5 - number).unwrap())
-            .await;
+        let priority = u8::try_from(5 - number).unwrap();
+        self.answer_keys(published(number), priority).await;
     }
 
     /// Answers a request for the keys with `answer`. The lowest `priority`
@@ -116,6 +122,11 @@ impl Idp {
 
     pub(crate) fn issuer(&self) -> String {
         self.tls.url("/realm")
+    }
+
+    /// Where a browser signs out.
+    pub(crate) fn logout(&self) -> String {
+        self.tls.url("/logout?")
     }
 
     pub(crate) fn client(&self) -> Client {
@@ -397,13 +408,18 @@ async fn a_person_of_the_list_comes_back_with_the_purpose_of_the_login() {
         let done = login.finish(&login.query, &login.cookie, Duration::ZERO);
         let expected = Done {
             person: person(&login.sso, PERSON),
-            session: ProviderSession {
-                id: Some("s1".to_owned()),
-                account: Some("account-1".to_owned()),
+            origin: Origin {
+                session: ProviderSession {
+                    id: Some("s1".to_owned()),
+                    account: Some("account-1".to_owned()),
+                },
+                token: None,
             },
             purpose,
         };
-        assert_eq!(done.await.unwrap(), expected);
+        let mut done = done.await.unwrap();
+        assert!(done.origin.token.take().is_some());
+        assert_eq!(done, expected);
     }
 }
 
@@ -615,7 +631,9 @@ async fn a_sender_that_hangs_up_does_not_stop_the_reading_of_the_keys() {
     let (idp, dir) = (Idp::start().await, TempDir::new().unwrap());
     let sso = idp.sso(dir.path(), &["example.com"]).await;
     let forged = idp.notice_by(1, &json!({}));
-    let gone = tokio::time::timeout(Duration::from_millis(1), ended(&sso, &forged)).await;
+    let slow = published(0).set_delay(Duration::from_millis(500));
+    idp.answer_keys(slow, 1).await;
+    let gone = tokio::time::timeout(Duration::from_millis(100), ended(&sso, &forged)).await;
     assert!(gone.is_err(), "{gone:?}");
     assert!(ended(&sso, &idp.notice(&json!({}))).await.is_ok());
     assert_eq!(idp.asked("/keys").await, 1);
@@ -635,4 +653,21 @@ async fn a_notice_of_another_client_or_without_settings_ends_nothing() {
     sso.remove().unwrap();
     let off = ended(&sso, &token).await;
     assert!(matches!(off, Err(SsoError::Off)), "{off:?}");
+}
+
+/// A session that another client opened does not send its ID token to the
+/// provider of the new settings.
+#[tokio::test(flavor = "current_thread")]
+async fn a_person_of_earlier_settings_is_sent_to_no_provider() {
+    let (idp, dir) = (Idp::start().await, TempDir::new().unwrap());
+    let sso = idp.sso(dir.path(), &["example.com"]).await;
+    let who = person(&sso, PERSON);
+    let leave = async || sso.leave(ORIGIN, &who, &Origin::default()).await.unwrap();
+    assert!(leave().await.is_some());
+    let mut next = idp.change(&["example.com"]);
+    next["client_id"] = json!("another");
+    sso.save(change(next)).await.unwrap();
+    assert_eq!(leave().await, None);
+    sso.remove().unwrap();
+    assert_eq!(leave().await, None);
 }

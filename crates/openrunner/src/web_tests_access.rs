@@ -166,7 +166,7 @@ async fn a_login_that_fails_opens_no_session_and_tells_the_page_why() {
         let (page, set) = server.through(&idp, START, "person@evil.test", "").await;
         assert_eq!((page.as_str(), set), ("/?sso=not_allowed", Vec::new()));
         assert!(server.warnings().contains("person@evil.test"));
-        for query in ["", "code=a&state=b", "error=access_denied&state=b"] {
+        for query in ["code=a&state=b", "error=access_denied&state=b"] {
             let (page, set) = server.back(query, "__Host-openrunner-sso=guess").await;
             assert_eq!((page.as_str(), set), ("/?sso=expired", Vec::new()));
         }
@@ -591,6 +591,59 @@ async fn what_the_provider_did_not_sign_ends_no_session() {
         assert_eq!(refusal(read).await, refused_with(405, "wrong_method"));
         assert_eq!(server.session(&person).await.0, 200);
         assert_eq!(server.warnings(), "");
+    })
+    .await;
+}
+
+/// `OpenID` Connect RP-Initiated Logout 1.0, 2 and 3.
+#[tokio::test(flavor = "current_thread")]
+async fn a_person_who_signs_out_goes_on_to_the_provider_and_comes_back() {
+    Server::run(async |server| {
+        let idp = server.with_sso(&["example.com"]).await;
+        let (admin, person) = (server.cookie().await, server.person(&idp).await);
+        let leave = async |cookie: &str| {
+            let asked = server
+                .ask(LOGOUT, &json!({}))
+                .header(header::COOKIE, cookie);
+            let (status, headers, body) = send(asked).await;
+            assert_eq!((status, cookies(&headers)), (200, Vec::new()));
+            assert!(headers.contains_key(header::SET_COOKIE));
+            body["address"].as_str().map(str::to_owned)
+        };
+        let address = url::Url::parse(&leave(&person).await.unwrap()).unwrap();
+        assert!(address.as_str().starts_with(&idp.logout()), "{address}");
+        let asked: BTreeMap<_, _> = address.query_pairs().into_owned().collect();
+        let back = "https://runner.example.com/sso/callback";
+        assert_eq!(asked["post_logout_redirect_uri"], back);
+        assert_eq!(asked["client_id"], "openrunner-panel");
+        assert_eq!(asked["id_token_hint"].split('.').count(), 3);
+        assert_eq!(server.session(&person).await.0, 401);
+        for query in ["", "state=a"] {
+            let back = server.back(query, "").await;
+            assert_eq!(back, ("/".to_owned(), Vec::new()), "{query}");
+        }
+        // The admin, a session that is over, and nobody.
+        for cookie in [admin.as_str(), &person, ""] {
+            assert_eq!(leave(cookie).await, None, "{cookie}");
+        }
+        assert_eq!(server.session(&admin).await.0, 401);
+        assert_eq!(server.warnings(), "");
+    })
+    .await;
+}
+
+/// The session ends here whatever the provider does.
+#[tokio::test(flavor = "current_thread")]
+async fn a_sign_out_ends_the_session_also_without_an_address_at_the_provider() {
+    Server::run(async |server| {
+        let idp = Idp::telling(&json!({ "end_session_endpoint": null })).await;
+        let sso = idp.sso(server.root.path(), &["example.com"]).await;
+        server.access.use_sso(sso);
+        let person = server.person(&idp).await;
+        let asked = server.ask(LOGOUT, &json!({}));
+        let asked = asked.header(header::COOKIE, &person);
+        assert_eq!(send(asked).await.2, json!({ "address": null }));
+        assert_eq!(server.session(&person).await.0, 401);
     })
     .await;
 }

@@ -41,6 +41,7 @@ fn provider(issuer: &str) -> Provider {
         token: Url::parse("https://sso.example.com/token").unwrap(),
         userinfo: None,
         keys: None,
+        end_session: None,
         proof: Proof::Basic,
         tells_login_time: false,
         names_itself: false,
@@ -585,7 +586,49 @@ async fn a_login_tells_the_session_at_the_provider() {
         let more = ResponseTemplate::new(200).set_body_json(more.clone());
         let login = with_userinfo(&changed, more).await.unwrap();
         assert_eq!(login.email, "a@example.com");
-        assert_eq!(login.session.id.as_deref(), expected, "{changed}");
-        assert_eq!(login.session.account.as_deref(), Some("account-1"));
+        assert_eq!(login.origin.session.id.as_deref(), expected, "{changed}");
+        assert_eq!(login.origin.session.account.as_deref(), Some("account-1"));
+    }
+}
+
+/// `OpenID` Connect RP-Initiated Logout 1.0, 2.
+#[tokio::test(flavor = "current_thread")]
+async fn the_address_of_a_logout_names_the_client_the_session_and_the_way_back() {
+    let tls = TlsMock::start().await;
+    for (address, is_there) in [
+        (json!(tls.url("/logout?tenant=one")), true),
+        (Value::Null, false),
+        (json!("http://sso.example.com/logout"), false),
+        (json!("javascript:alert(1)"), false),
+    ] {
+        let told = told(&tls, &json!({ "end_session_endpoint": address }));
+        let answer = ResponseTemplate::new(200).set_body_json(told);
+        let provider = discovered(&tls, answer).await.unwrap();
+        let token = Secret::new("a.b.c".to_owned());
+        let logout = provider.logout(&registered(None), Some(&token));
+        assert_eq!(logout.is_some(), is_there, "{address}");
+        let Some(logout) = logout else { continue };
+        assert!(logout.starts_with(&tls.url("/logout?")), "{logout}");
+        let expected = [
+            ("tenant", "one"),
+            ("client_id", CLIENT),
+            ("post_logout_redirect_uri", REDIRECT),
+            ("id_token_hint", "a.b.c"),
+        ];
+        let expected = expected.map(|(name, value)| (name.to_owned(), value.to_owned()));
+        assert_eq!(query_of(&logout), HashMap::from(expected));
+        let unnamed = provider.logout(&registered(None), None).unwrap();
+        assert!(!query_of(&unnamed).contains_key("id_token_hint"));
+    }
+}
+
+#[tokio::test(flavor = "current_thread")]
+async fn an_id_token_that_is_too_long_for_an_address_is_not_kept() {
+    for (length, is_kept) in [(10, true), (HINT_LIMIT, false)] {
+        let changed = json!({ "picture": "a".repeat(length) });
+        let login = with_userinfo(&changed, ResponseTemplate::new(500)).await;
+        let origin = login.unwrap().origin;
+        assert_eq!(origin.token.is_some(), is_kept, "{length}");
+        assert!(!format!("{origin:?}").contains("eyJ"), "{origin:?}");
     }
 }

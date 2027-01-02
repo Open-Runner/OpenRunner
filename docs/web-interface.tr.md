@@ -102,7 +102,9 @@ Giriş sayfasında şifrenin üstünde **SSO ile giriş yap** düğmesi görün�
 
 ### SSO ile Çıkış
 
-Kişi sağlayıcıda çıkış yaptığında veya oradaki yönetici oturumu sonlandırıp hesabı kapattığında, sağlayıcı bunu servise hemen bildirebilir. Web arayüzündeki oturum o anda kapanır. Bildirim olmazsa oturum 12 saate kadar açık kalabilir.
+**Web arayüzünde**: **Çıkış yap** düğmesi önce buradaki oturumu kapatır, ardından sağlayıcının çıkış sayfasını açar. Bu olmasaydı aynı tarayıcıyı kullanan başka biri şifre yazmadan yeniden girebilirdi. Sağlayıcı onay isteyebilir ve kişiyi başka uygulamalardan da çıkarabilir. Ardından tarayıcıyı redirect URI'ye geri gönderir. Bazı sağlayıcılarda bunun için ayrı bir liste vardır. Aynı redirect URI'yi oraya da yazın. Keycloak'ta bu listenin adı **Valid post logout redirect URIs**'dir. Liste boşsa bir şey yapmanız gerekmez. Adres listede yoksa sağlayıcı hata gösterir ve kişinin oradaki oturumu açık kalır. Google'da böyle bir sayfa yoktur, bu yüzden orada yalnızca buradaki oturum kapanır.
+
+**Sağlayıcıda**: Kişi sağlayıcıda çıkış yaptığında veya oradaki yönetici oturumu sonlandırıp hesabı kapattığında, sağlayıcı bunu servise hemen bildirebilir. Web arayüzündeki oturum o anda kapanır. Bildirim olmazsa oturum 12 saate kadar açık kalabilir.
 
 Back-channel logout URL'yi, örneğin `https://runner.example.com/sso/backchannel-logout` adresini, sağlayıcıdaki uygulamanın ayarlarına yazın. Sağlayıcının bu adrese ulaşabilmesi gerekir. Adresi önceden kaydettiğiniz bir uygulamaya da ekleyebilirsiniz. Sunucuda hiçbir şeyi değiştirmezsiniz.
 

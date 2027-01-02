@@ -1013,7 +1013,7 @@ async fn answer_open(
         )),
         Open::Asset(asset) => file_answer(asset, request.headers()),
         Open::Login => login(request, access).await,
-        Open::Logout => logout(request.headers(), access),
+        Open::Logout => paths::sign_out(&request, site).await,
         Open::Preferences => preferences(request).await,
         Open::Sso => Ok(paths::state(access)),
         Open::SsoStart => paths::start(request, access).await,
@@ -1414,15 +1414,6 @@ async fn login(request: Request<Incoming>, access: &Access) -> Result<Answer, Re
         .ok_or(WRONG_LOGIN)?;
     let mut answer = json_answer(&json!({ "user": login.user }));
     set_cookie(&mut answer, COOKIE, &token, SESSION_LIFE)?;
-    Ok(answer)
-}
-
-fn logout(headers: &HeaderMap, access: &Access) -> Result<Answer, Refusal> {
-    if let Some(token) = cookie(headers, COOKIE) {
-        access.logout(token);
-    }
-    let mut answer = json_answer(&json!({}));
-    set_cookie(&mut answer, COOKIE, "", Duration::ZERO)?;
     Ok(answer)
 }
 

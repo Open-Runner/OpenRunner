@@ -277,10 +277,15 @@ async function signOut() {
     return;
   }
   try {
-    await post("/api/logout", {});
+    const { address } = await post("/api/logout", {});
     unsaved = () => null;
     wasSignedIn = false;
-    loginPage();
+    // The provider of the login sends the browser back to this page.
+    if (address) {
+      location.assign(address);
+    } else {
+      loginPage();
+    }
   } catch (error) {
     report(error);
   }
