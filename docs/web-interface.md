@@ -102,7 +102,7 @@ The login page then shows **Sign in with SSO** above the password. You do not re
 
 ### Signing Out with SSO
 
-**In the web interface**: **Sign out** ends the session here and then opens the sign-out page of the provider. Without it, anybody at the same browser could sign in again without a password. The provider can ask for a confirmation, and can also sign the person out of other applications. It then sends the browser back to the redirect URI. Some providers have a separate list for this: type the same redirect URI there. In Keycloak it is **Valid post logout redirect URIs**, and an empty list needs no change. Without the address, the provider shows an error, and the person stays signed in there. Google has no such page, so there only the session here ends.
+**In the web interface**: **Sign out** ends the session here and then opens the sign-out page of the provider. Without it, anybody at the same browser could sign in again without a password. The provider can ask for a confirmation, and can also sign the person out of other applications, and out of this one in another browser. It then sends the browser back to the redirect URI. Some providers have a separate list for this: type the same redirect URI there. In Keycloak it is **Valid post logout redirect URIs**, and an empty list needs no change. Without the address, the provider shows an error, and the person stays signed in there. Google has no such page, so there only the session here ends.
 
 **At the provider**: When a person signs out at the provider, or an admin there ends the session or disables the account, the provider can tell the service at once. The session of the web interface ends then. Without this, it can stay open for up to 12 hours.
 
