@@ -1,6 +1,6 @@
 # Changelog
 
-## [Unreleased]
+## [2.1.1] - 2027-01-02
 
 ### Added
 - A sign-out at the SSO provider ends the session of the web interface at once, also when an admin there ends the session or disables the account. It could stay open for up to 12 hours before. To use it, type the new back-channel logout URL from **Settings**, **Sign-in**, into the application at your provider.
