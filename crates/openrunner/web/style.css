@@ -1224,7 +1224,7 @@ input:not([type="checkbox"]) {
 }
 
 .account-row .row-main {
-  flex: 1 1 240px;
+  flex: 1 1 200px;
 }
 
 .account-row strong {
@@ -1235,6 +1235,7 @@ input:not([type="checkbox"]) {
 
 .account-buttons {
   display: flex;
+  flex-wrap: wrap;
   gap: 8px;
 }
 
