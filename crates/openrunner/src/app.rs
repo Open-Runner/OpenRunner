@@ -797,7 +797,7 @@ impl Listen {
             config.check_serving()?;
         }
         Ok(Self {
-            metrics: config.metrics_listen,
+            metrics: config.metrics_listen.filter(|_| jit_config.is_none()),
             web: config.web_listen.filter(|_| jit_config.is_none()),
             access: Rc::new(Access::new(config)),
             owns_data: jit_config.is_none(),

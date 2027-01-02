@@ -519,6 +519,16 @@ fn a_member_of_a_center_records_its_jobs_from_its_start() {
     assert_eq!(web_and_history(Some("jit"), &config), (false, false));
 }
 
+/// The service beside it has the address.
+#[test]
+fn a_process_with_a_jit_config_opens_no_metrics() {
+    let mut config = crate::access::tests::settings(None);
+    config.metrics_listen = "127.0.0.1:9100".parse().ok();
+    let metrics = |jit_config| Listen::of(jit_config, &config).unwrap().metrics;
+    assert_eq!(metrics(None), config.metrics_listen);
+    assert_eq!(metrics(Some("jit")), None);
+}
+
 /// The eviction and the repair of the owner walk only their own directories.
 /// A process with a JIT config may run beside the service that has the caches.
 #[test]

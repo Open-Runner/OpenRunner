@@ -70,6 +70,7 @@
 - A step of a composite action can have one expression for its whole `env` or `with`.
 - The expression beside a `${{ insert }}` key is evaluated in an action and in a Gitea or Forgejo workflow.
 - A server of a center keeps the history of its jobs from its start, also while the center is off.
+- With `metrics_listen` set, a `--jitconfig` process starts beside the service. It opens no metrics port any more.
 
 ## [2.0.0] - 2027-01-01
 
