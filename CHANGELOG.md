@@ -2,6 +2,9 @@
 
 ## [Unreleased]
 
+### Changed
+- The web interface loads faster on a slow connection: its files are sent in gzip, which makes the scripts and styles about a third of their size.
+
 ### Fixed
 - In the list of registrations, a repository on several servers tells its state in words. Only the color of a dot told before that one of them had a problem.
 - Badges and colored text in logs can be read in both themes, such as black on green or white on red.

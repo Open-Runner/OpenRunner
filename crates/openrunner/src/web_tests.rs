@@ -1,8 +1,10 @@
 use std::fs;
+use std::io::Read as _;
 use std::net::SocketAddr;
 use std::path::Path;
 use std::time::SystemTime;
 
+use flate2::read::GzDecoder;
 use reqwest::redirect::Policy;
 use reqwest::{Client, RequestBuilder};
 use tempfile::TempDir;
@@ -629,6 +631,81 @@ async fn a_browser_without_the_current_file_gets_all_of_it() {
         // A stored file opens nothing under a name the server does not have.
         let foreign = if_none_match(&server, "/app.js", "*").header(header::HOST, "192.0.2.1");
         assert_ne!(foreign.send().await.unwrap().status(), 304);
+    })
+    .await;
+}
+
+/// RFC 9110, 12.5.3: gzip only for a browser that takes it.
+#[tokio::test(flavor = "current_thread")]
+async fn a_file_of_the_page_is_packed_only_for_a_browser_that_takes_gzip() {
+    Server::run(async |server| {
+        let file = include_bytes!("../web/texts.js");
+        for (accepted, is_packed) in [
+            ("gzip", true),
+            ("gzip, deflate, br, zstd", true),
+            ("br;q=1.0, GZIP; Q=0.5", true),
+            ("*", true),
+            ("gzip;q=1, *;q=0", true),
+            ("", false),
+            ("identity", false),
+            ("br", false),
+            ("gzip;q=0", false),
+            ("gzip;q=0.000, *", false),
+            ("*;q=0", false),
+            ("gzip;q=", false),
+            ("gzip;q=NaN", false),
+            ("gzip;q=-1", false),
+            ("gzip;", false),
+            ("gzip;level=1", false),
+            ("xgzip, gzipx", false),
+            (";;,,=", false),
+            ("\u{fc}", false),
+        ] {
+            let value = HeaderValue::from_bytes(accepted.as_bytes()).unwrap();
+            let request = server.request(Method::GET, "/texts.js");
+            let response = request.header(header::ACCEPT_ENCODING, value).send().await;
+            let response = response.unwrap();
+            assert_eq!(response.status(), 200, "{accepted}");
+            let headers = response.headers().clone();
+            assert_eq!(headers[header::VARY], "accept-encoding", "{accepted}");
+            let coding = headers.get(header::CONTENT_ENCODING);
+            assert_eq!(
+                coding.is_some_and(|name| name == "gzip"),
+                is_packed,
+                "{accepted}"
+            );
+            assert_eq!(coding.is_some(), is_packed, "{accepted}");
+            let sent = response.bytes().await.unwrap();
+            if is_packed {
+                assert!(sent.len() * 2 < file.len(), "{}", sent.len());
+                let mut text = Vec::new();
+                GzDecoder::new(&sent[..]).read_to_end(&mut text).unwrap();
+                assert_eq!(text, file, "{accepted}");
+            } else {
+                assert_eq!(sent, &file[..], "{accepted}");
+            }
+        }
+    })
+    .await;
+}
+
+/// The font is packed already, and an answer with data of the server must not
+/// tell its content by its size.
+#[tokio::test(flavor = "current_thread")]
+async fn only_the_texts_of_the_page_are_packed() {
+    Server::run(async |server| {
+        for path in ["/", "/geist.woff2", SESSION] {
+            let request = server.request(Method::GET, path);
+            let response = request.header(header::ACCEPT_ENCODING, "gzip").send().await;
+            let headers = response.unwrap().headers().clone();
+            assert!(!headers.contains_key(header::CONTENT_ENCODING), "{path}");
+        }
+        let request =
+            if_none_match(&server, "/app.js", "*").header(header::ACCEPT_ENCODING, "gzip");
+        let response = request.send().await.unwrap();
+        assert_eq!(response.status(), 304);
+        assert_eq!(response.headers()[header::VARY], "accept-encoding");
+        assert!(response.bytes().await.unwrap().is_empty());
     })
     .await;
 }

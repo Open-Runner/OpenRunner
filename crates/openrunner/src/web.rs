@@ -582,18 +582,27 @@ async fn answer(request: Request<Incoming>, site: &Site) -> Answer {
 /// The answer with a file of the page. A browser stores it and asks at each
 /// use whether it is still the current one, because a file keeps its name
 /// when a new version of the program changes it.
-fn file_answer(asset: &Asset, headers: &HeaderMap) -> Result<Answer, Refusal> {
+fn file_answer(asset: &'static Asset, headers: &HeaderMap) -> Result<Answer, Refusal> {
     let mut answer = if web_page::is_stored(headers) {
         let mut unchanged = Answer::default();
         *unchanged.status_mut() = StatusCode::NOT_MODIFIED;
         unchanged
     } else {
-        text_answer(asset.kind, asset.content)
+        let packed = asset
+            .gzip(headers)
+            .map_err(|error| Refusal::internal(&error))?;
+        let mut whole = text_answer(asset.kind, packed.unwrap_or(asset.content));
+        if packed.is_some() {
+            let gzip = HeaderValue::from_static("gzip");
+            whole.headers_mut().insert(header::CONTENT_ENCODING, gzip);
+        }
+        whole
     };
     let tag = HeaderValue::from_str(web_page::tag()).map_err(|error| Refusal::internal(&error))?;
     let headers = answer.headers_mut();
     headers.insert(header::ETAG, tag);
     headers.insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    headers.insert(header::VARY, HeaderValue::from_static("accept-encoding"));
     Ok(answer)
 }
 
