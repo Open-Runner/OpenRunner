@@ -551,11 +551,12 @@ mod tests {
     }
 
     /// A program that another test starts holds every open file of this process
-    /// until its `exec`, a closed lock too.
+    /// until its `exec`, a closed lock too. Only the unlock ends it there.
     async fn wait_until_unlocked(pages: &Path) {
         let lock = open_lock(&pages.with_extension("lock")).unwrap();
         for _ in 0..500 {
             if lock.try_lock().is_ok() {
+                lock.unlock().unwrap();
                 return;
             }
             tokio::time::sleep(std::time::Duration::from_millis(10)).await;
