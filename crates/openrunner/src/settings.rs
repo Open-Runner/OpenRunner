@@ -4,13 +4,14 @@
 //! the service could start with it.
 
 use std::collections::{BTreeMap, BTreeSet};
-use std::fs;
+use std::fs::{self, File, TryLockError};
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use aws_lc_rs::digest::{SHA256, digest};
 use base64::Engine;
 use base64::prelude::BASE64_URL_SAFE_NO_PAD;
+use openrunner_worker::modes::open_lock;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value as Json, json};
 use tokio::sync::{mpsc, oneshot};
@@ -28,6 +29,11 @@ use crate::settings_command::value_text;
 /// How long an answer waits for the change to be in use. The process takes
 /// it later too.
 const RELOAD_LIMIT: Duration = Duration::from_secs(5);
+
+/// How often a write looks whether another one has ended, and the time
+/// between two looks.
+const LOCK_TRIES: u32 = 50;
+const LOCK_PAUSE: Duration = Duration::from_millis(10);
 
 /// When a changed setting holds.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize)]
@@ -673,10 +679,7 @@ impl SettingsStore {
         if !had_values && !was_listed {
             return Ok(false);
         }
-        if !is_writable(&path) {
-            return Err(SettingsError::ReadOnly);
-        }
-        (self.save)(&path, document.to_string().as_bytes())?;
+        self.replace(&path, &text, &document.to_string())?;
         Ok(true)
     }
 
@@ -705,13 +708,11 @@ impl SettingsStore {
                 }
             }
         }
-        self.store(&path, &document.to_string())?;
+        self.store(&path, &text, &document.to_string())?;
         self.reload().await;
         Ok(())
     }
 
-    /// Has no point where another change could come between the read and the
-    /// write.
     fn write(&self, change: &SettingsChange) -> Result<(), SettingsError> {
         let path = self.file();
         let text = self.read(&path)?;
@@ -721,12 +722,12 @@ impl SettingsStore {
         if !is_writable(&path) {
             return Err(SettingsError::ReadOnly);
         }
-        self.store(&path, &self.edited(&text, change)?)
+        self.store(&path, &text, &self.edited(&text, change)?)
     }
 
-    /// Writes `next` to the file at `path` when the service could start with
-    /// it.
-    fn store(&self, path: &Path, next: &str) -> Result<(), SettingsError> {
+    /// Writes `next` in place of `text` to the file at `path` when the service
+    /// could start with it.
+    fn store(&self, path: &Path, text: &str, next: &str) -> Result<(), SettingsError> {
         if !is_writable(path) {
             return Err(SettingsError::ReadOnly);
         }
@@ -735,6 +736,20 @@ impl SettingsStore {
         }
         let config = self.parse(next).map_err(SettingsError::Invalid)?;
         self.check.settings(&config)?;
+        self.replace(path, text, next)
+    }
+
+    /// Writes `next` to the file at `path`, which must still hold `text`.
+    /// The service and a command are two processes, so a lock keeps the other
+    /// one from a write in between.
+    fn replace(&self, path: &Path, text: &str, next: &str) -> Result<(), SettingsError> {
+        if !is_writable(path) {
+            return Err(SettingsError::ReadOnly);
+        }
+        let _lock = locked(path)?;
+        if self.read(path)? != text {
+            return Err(SettingsError::Changed);
+        }
         Ok((self.save)(path, next.as_bytes())?)
     }
 
@@ -869,6 +884,27 @@ fn revision(text: &str) -> String {
 }
 
 /// Whether a new file can take the place of `path`.
+/// The lock for a write to the file at `path`, on a file beside it. Another
+/// write takes some milliseconds; one that takes longer is not waited for.
+fn locked(path: &Path) -> Result<File, SettingsError> {
+    let mut name = path.file_name().unwrap_or_default().to_os_string();
+    name.push(".lock");
+    let beside = path.with_file_name(name);
+    let failed = |source| {
+        let path = beside.clone();
+        SettingsError::File(FileError::Io { path, source })
+    };
+    let lock = open_lock(&beside).map_err(failed)?;
+    for _ in 0..LOCK_TRIES {
+        match lock.try_lock() {
+            Ok(()) => return Ok(lock),
+            Err(TryLockError::WouldBlock) => std::thread::sleep(LOCK_PAUSE),
+            Err(TryLockError::Error(error)) => return Err(failed(error)),
+        }
+    }
+    Err(SettingsError::Changed)
+}
+
 fn is_writable(path: &Path) -> bool {
     path.parent()
         .is_some_and(|dir| files::can_make_files(dir).is_ok())

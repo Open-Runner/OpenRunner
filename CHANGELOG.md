@@ -82,6 +82,7 @@
 - The `cpus` and `memory` of a registration hold for the containers of Docker actions too.
 - A job with `credentials` for its image pulls it from the Docker engine of the current Docker context. On a Mac with Colima or Docker Desktop, such a job failed when nothing was at `/var/run/docker.sock`.
 - The service takes changed settings and registrations also while a script asks for `openrunner status` every few seconds.
+- When the service and `openrunner set` change `config.toml` at the same time, no change is lost. One that comes too late is refused with a message.
 
 ## [2.0.0] - 2027-01-01
 

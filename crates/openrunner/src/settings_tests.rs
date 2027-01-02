@@ -569,6 +569,46 @@ async fn a_change_on_another_content_of_the_file_is_refused() {
     assert!(matches!(file.refused(change).await, SettingsError::Changed));
 }
 
+/// Both the service and a command write the file. Each change that was told
+/// as done must be there at the end.
+#[test]
+fn no_change_is_lost_while_another_writer_changes_the_file() {
+    let file = File::new(Some(""), &[]);
+    let path = file.path();
+    let writer = |kind: &'static str| {
+        let path = path.clone();
+        std::thread::spawn(move || {
+            let store = store(&path, &Config::parse("", &path, &|_| None).unwrap());
+            for number in 0..20 {
+                let name = format!("{kind}-{number}");
+                while let Err(error) = store.set("cpus", "2", Some(&name)) {
+                    assert!(matches!(error, SettingsError::Changed), "{error}");
+                }
+            }
+        })
+    };
+    for writer in ["service", "command"].map(writer) {
+        writer.join().unwrap();
+    }
+    let config = Config::parse(&file.text(), &path, &|_| None).unwrap();
+    assert_eq!(config.registration_limits.len(), 40);
+}
+
+/// A hung writer must not stop the service, which also keeps the jobs alive.
+#[tokio::test(start_paused = true)]
+async fn a_file_that_another_writer_keeps_locked_is_refused_and_stays() {
+    let mut file = File::new(Some("# mine\n"), &[]);
+    let beside = file.dir.path().join("config.toml.lock");
+    let held = openrunner_worker::modes::open_lock(&beside).unwrap();
+    held.lock().unwrap();
+    let change = json!({ "settings": { "label": "team" } });
+    let error = file.refused(change.clone()).await;
+    assert!(matches!(error, SettingsError::Changed), "{error}");
+    drop(held);
+    file.change(change).await.unwrap();
+    assert!(file.text().contains("label = \"team\""));
+}
+
 #[tokio::test(start_paused = true)]
 async fn what_an_environment_variable_sets_is_locked() {
     let env = [
