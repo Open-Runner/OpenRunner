@@ -48,7 +48,9 @@ impl TempDockerConfig {
         };
         let mut content = json!({ "auths": { NO_REGISTRY: {} } });
         if let Some(user) = user.filter(|user| user.join(CONTEXTS).is_dir()) {
-            link_dir(&user.join(CONTEXTS), &path.join(CONTEXTS))?;
+            // No job has a container on Windows.
+            #[cfg(unix)]
+            std::os::unix::fs::symlink(user.join(CONTEXTS), path.join(CONTEXTS))?;
             if let Some(context) = current_context(user) {
                 content["currentContext"] = context;
             }
@@ -86,17 +88,6 @@ fn current_context(user: &Path) -> Option<Value> {
         .get("currentContext")
         .filter(|it| it.is_string())
         .cloned()
-}
-
-#[cfg(unix)]
-fn link_dir(target: &Path, link: &Path) -> io::Result<()> {
-    std::os::unix::fs::symlink(target, link)
-}
-
-/// No job has a container on this system.
-#[cfg(windows)]
-fn link_dir(_: &Path, _: &Path) -> io::Result<()> {
-    Ok(())
 }
 
 impl Drop for TempDockerConfig {
