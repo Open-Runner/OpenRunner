@@ -4,7 +4,7 @@
 #![cfg(test)]
 
 use std::fs::{self, File};
-use std::os::windows::fs::symlink_file;
+use std::os::windows::fs::{OpenOptionsExt, symlink_file};
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -94,6 +94,28 @@ impl Machine {
         accounts.dedup();
         accounts
     }
+}
+
+/// Runs `program`, which has to end well.
+fn run(program: &str, options: &[&str], paths: &[&Path]) {
+    let output = Command::new(program).args(options).args(paths).output();
+    let output = output.unwrap();
+    assert!(output.status.success(), "{program} {paths:?}: {output:?}");
+}
+
+/// The owner of `path` itself, also when it is a link.
+fn owner(path: &Path) -> String {
+    // FILE_FLAG_BACKUP_SEMANTICS and FILE_FLAG_OPEN_REPARSE_POINT.
+    let opened = File::options()
+        .read(true)
+        .custom_flags(0x0220_0000)
+        .open(path);
+    grants(&opened.unwrap()).unwrap().0
+}
+
+/// `path` in the form that may be longer than 260 characters.
+fn long(path: &Path) -> PathBuf {
+    PathBuf::from(format!(r"\\?\{}", path.display()))
 }
 
 /// Makes the group of all users the owner of `path`.
@@ -250,6 +272,67 @@ fn another_account_takes_the_place_of_the_first_one() {
         machine.accounts(r"config\config.toml"),
         [SYSTEM, LOCAL_SERVICE, ADMINISTRATORS]
     );
+}
+
+/// The owner of a file can always change its access list. A job of the old
+/// account can have left any file and link.
+#[test]
+fn another_account_takes_over_the_files_of_the_first_one() {
+    let machine = Machine::new();
+    machine.install(&[]);
+    let (data, outside) = (machine.path("data"), machine.path("outside"));
+    // The whole path is longer than most programs take.
+    let deep = ["d".repeat(100), "e".repeat(100), "f".repeat(100)].join(r"\");
+    fs::create_dir_all(data.join("work").join(&deep)).unwrap();
+    fs::create_dir(&outside).unwrap();
+    let shut = data.join("shut");
+    fs::create_dir(&shut).unwrap();
+    let [open, closed, inside, foreign] = [
+        data.join("work").join(&deep).join("open"),
+        data.join("closed"),
+        shut.join("inside"),
+        outside.join("foreign"),
+    ];
+    for file in [&open, &closed, &inside, &foreign] {
+        fs::write(file, "x").unwrap();
+    }
+    run(
+        "cmd",
+        &["/c", "mklink", "/J"],
+        &[&data.join("out"), &outside],
+    );
+    let old = format!("*{NETWORK_SERVICE}");
+    let out = data.join("out");
+    let work = data.join("work");
+    let given = [&open, &closed, &inside, &shut, &work, &out];
+    for path in given.into_iter().chain([&foreign]) {
+        let options = ["/setowner", &old, "/L"];
+        run(
+            "icacls",
+            &[],
+            &[&[long(path).as_path()], &options.map(Path::new)[..]].concat(),
+        );
+    }
+    let only_old = format!("{old}:F");
+    for path in [&inside, &closed, &shut] {
+        let options = ["/inheritance:r", "/grant:r", &only_old];
+        run(
+            "icacls",
+            &[],
+            &[&[long(path).as_path()], &options.map(Path::new)[..]].concat(),
+        );
+    }
+
+    machine.install(&["-Account", r"NT AUTHORITY\LocalService"]);
+    for path in given {
+        assert_eq!(owner(path), LOCAL_SERVICE, "{}", path.display());
+    }
+    for name in [r"data\closed", r"data\shut\inside"] {
+        let expected = [SYSTEM, LOCAL_SERVICE, ADMINISTRATORS];
+        assert_eq!(machine.accounts(name), expected, "{name}");
+    }
+    assert_eq!(owner(&foreign), NETWORK_SERVICE);
+    assert_eq!(owner(&data), ADMINISTRATORS);
 }
 
 /// Any user can make the directory before the administrator does.

@@ -297,7 +297,7 @@ Run every `openrunner` command as an administrator, because other users cannot r
 
 ### Account of the Service
 
-Jobs run with the rights of the service account. `NT AUTHORITY\NetworkService` has few rights and no password. It cannot write to `C:\Program Files` and does not see tools that are installed only for your user, for example a Rust toolchain below your profile. To use another account, wait until no job runs, because the script takes the rights of the old account away at once. Then run the script again and restart the service:
+Jobs run with the rights of the service account. `NT AUTHORITY\NetworkService` has few rights and no password. It cannot write to `C:\Program Files` and does not see tools that are installed only for your user, for example a Rust toolchain below your profile. To use another account, wait until no job runs, because the script takes the rights of the old account away at once and gives its files to the new one. Then run the script again and restart the service:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -Binary .\openrunner-windows-x64.exe -Version <version> -Account .\<user> -Apply

@@ -297,7 +297,7 @@ Bütün `openrunner` komutlarını yönetici olarak çalıştırın, çünkü di
 
 ### Servisin Hesabı
 
-Job'lar servis hesabının yetkileriyle çalışır. `NT AUTHORITY\NetworkService` hesabının yetkisi azdır ve parolası yoktur. Bu hesap `C:\Program Files` dizinine yazamaz. Yalnızca sizin kullanıcınız için kurulu araçları da görmez, örneğin profilinizdeki Rust toolchain'i. Başka bir hesap kullanmak için önce çalışan job'ların bitmesini bekleyin, çünkü script eski hesabın yetkisini hemen kaldırır. Ardından script'i yeniden çalıştırın ve servisi yeniden başlatın:
+Job'lar servis hesabının yetkileriyle çalışır. `NT AUTHORITY\NetworkService` hesabının yetkisi azdır ve parolası yoktur. Bu hesap `C:\Program Files` dizinine yazamaz. Yalnızca sizin kullanıcınız için kurulu araçları da görmez, örneğin profilinizdeki Rust toolchain'i. Başka bir hesap kullanmak için önce çalışan job'ların bitmesini bekleyin, çünkü script eski hesabın yetkisini hemen kaldırır ve dosyalarını yeni hesaba verir. Ardından script'i yeniden çalıştırın ve servisi yeniden başlatın:
 
 ```powershell
 powershell -ExecutionPolicy Bypass -File .\install.ps1 -Binary .\openrunner-windows-x64.exe -Version <sürüm> -Account .\<kullanıcı> -Apply

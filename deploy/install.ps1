@@ -136,6 +136,22 @@ function Assert-Owners([string]$Directory, [string]$AccountSid) {
     }
 }
 
+# Gives all that is in the directory to the account, with the list of the
+# directory. The owner of a file can change its list, and a file can have a list
+# of its own, so an account from before would keep a way to it. A link is changed
+# itself and never followed.
+function Clear-OldAccess([string]$Directory, [string]$AccountSid) {
+    $who = New-Object System.Security.Principal.SecurityIdentifier($AccountSid)
+    # The prefix lets a path be longer than 260 characters.
+    Get-ChildItem -LiteralPath "\\?\$Directory" -Recurse -Force | ForEach-Object {
+        $kind = if ($_.PSIsContainer) { 'DirectorySecurity' } else { 'FileSecurity' }
+        $acl = New-Object "System.Security.AccessControl.$kind"
+        $acl.SetOwner($who)
+        $acl.SetAccessRuleProtection($false, $false)
+        $_.SetAccessControl($acl)
+    }
+}
+
 # Only the system, the administrators and the service may use the directory.
 # Its files take the same list.
 function Protect-Directory([string]$Directory, [string]$AccountSid) {
@@ -157,6 +173,15 @@ function Protect-Directory([string]$Directory, [string]$AccountSid) {
     $old = (Get-Acl -LiteralPath $Directory).GetSecurityDescriptorSddlForm('Owner, Access')
     # The system marks a list that it handed on to the files.
     if ($old.Replace('D:PAI(', 'D:P(') -ne $acl.GetSecurityDescriptorSddlForm('Owner, Access')) {
+        Add-NativeCalls
+        [OpenRunner.Native]::AllowOwnerChange()
+        # The owner becomes the right one last, so a run that was cut is
+        # repeated by the next one.
+        $last = $acl.GetOwner([System.Security.Principal.SecurityIdentifier])
+        $acl.SetOwner((New-Object System.Security.Principal.SecurityIdentifier($System)))
+        Set-Acl -LiteralPath $Directory -AclObject $acl
+        Clear-OldAccess $Directory $AccountSid
+        $acl.SetOwner($last)
         Set-Acl -LiteralPath $Directory -AclObject $acl
     }
 }
@@ -246,6 +271,15 @@ function Add-NativeCalls {
     Add-Type -Namespace OpenRunner -Name Native -MemberDefinition @'
 [StructLayout(LayoutKind.Sequential, CharSet = CharSet.Unicode)]
 struct Text { public ushort Length; public ushort Size; [MarshalAs(UnmanagedType.LPWStr)] public string Value; }
+[DllImport("ntdll.dll")]
+static extern uint RtlAdjustPrivilege(int privilege, bool enable, bool thread, out bool old);
+// Lets this process look into every directory and give each file to any account.
+public static void AllowOwnerChange() {
+    bool old;
+    foreach (int privilege in new int[] { 9, 17, 18 })
+        if (RtlAdjustPrivilege(privilege, true, false, out old) != 0)
+            throw new System.UnauthorizedAccessException("the owner of files cannot be changed");
+}
 [DllImport("advapi32.dll")]
 static extern uint LsaOpenPolicy(IntPtr system, byte[] attributes, uint access, out IntPtr policy);
 [DllImport("advapi32.dll")]

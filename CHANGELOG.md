@@ -84,6 +84,7 @@
 - The service takes changed settings and registrations also while a script asks for `openrunner status` every few seconds.
 - When the service and `openrunner set` change `config.toml` at the same time, no change is lost. One that comes too late is refused with a message.
 - A stop that comes while the service is about to restart itself ends it. Before, the stop was lost and the new process went on.
+- On Windows, `install.ps1 -Account` gives the files of the old service account to the new one. Before, the old account stayed their owner and could take them back. If you changed the account with an earlier version, run the script once with another account and then with yours.
 
 ## [2.0.0] - 2027-01-01
 
