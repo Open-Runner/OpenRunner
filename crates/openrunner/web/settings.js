@@ -4,6 +4,7 @@ import { accessPart } from "./access.js";
 import { get, put, repeat, report } from "./api.js";
 import { ask } from "./ask.js";
 import { el, loading, replaceAddress, show } from "./dom.js";
+import { markWrong } from "./fields.js";
 import { HERE, isFleet, placeOfKey, places } from "./servers.js";
 import { errorText, settingName, t } from "./texts.js";
 
@@ -534,21 +535,15 @@ class Form {
 
   /** Shows `text` below `element` until its value changes or is saved again. */
   #mark(element, text) {
-    const id = `${element.id}-failure`;
     // A part of the page that is not shown takes no focus.
     for (const [group, { part }] of this.#groups) {
       if (part.contains(element)) {
         this.#choose(group);
       }
     }
-    const line = el("p", { class: "field-failure", role: "alert", id }, text);
-    element.after(line);
-    element.setAttribute("aria-invalid", "true");
-    element.setAttribute("aria-describedby", id);
+    const unmark = markWrong(element, text);
     this.#unmark = () => {
-      line.remove();
-      element.removeAttribute("aria-invalid");
-      element.removeAttribute("aria-describedby");
+      unmark();
       this.#unmark = () => {};
     };
     element.addEventListener("input", () => this.#unmark(), { once: true });

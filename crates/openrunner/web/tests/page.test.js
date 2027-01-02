@@ -6,6 +6,7 @@ import { test } from "node:test";
 
 import { post, Problems, repeat, report } from "../api.js";
 import { nextTheme } from "../dom.js";
+import { reasonOf as fieldReason } from "../fields.js";
 import {
   answerOf,
   giveAnswer,
@@ -1018,6 +1019,18 @@ test("the text on a background of a log is the one that can be read", () => {
   for (const color of ["rgb(0, 0, 0)", "rgb(0, 0, 255)", "rgb(128, 0, 0)", "rgb(117, 117, 117)"]) {
     assert.equal(isLight(color), false, color);
   }
+});
+
+test("the page has a text of its own for each check of a control", () => {
+  const checks = { valueMissing: "empty", typeMismatch: "address", tooShort: "short", badInput: "wrong" };
+  for (const [check, name] of Object.entries(checks)) {
+    const [key, values] = fieldReason({ [check]: true, valid: false }, 12);
+    assert.equal(key, `field.${name}`);
+    assert.ok(TEXTS.en[key] && TEXTS.tr[key], key);
+    assert.deepEqual(values, { count: 12 });
+  }
+  // An empty control is told to be filled in, also when it has another fault.
+  assert.equal(fieldReason({ tooShort: true, valueMissing: true }, 12)[0], "field.empty");
 });
 
 test("each text is there in both languages with the same values", () => {

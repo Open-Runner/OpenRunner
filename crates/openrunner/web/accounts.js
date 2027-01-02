@@ -53,6 +53,7 @@ function askForAccount(signal, isFirst) {
   const [own, ownLabel] = kind("own", t("accounts.own"), isFirst);
   const [other, otherLabel] = kind("organization", t("accounts.organization"), !isFirst);
   const name = el("input", {
+    name: "organization",
     "aria-label": t("accounts.organization.name"),
     placeholder: t("accounts.organization.name"),
     autocomplete: "off",

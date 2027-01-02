@@ -113,7 +113,7 @@ function head(registration, place) {
       job ? el("a", { href: place.href(`/jobs/${job}`) }, does) : el("span", {}, does),
       name,
       server,
-      address?.href && el("a", { href: address.href, rel: "noreferrer" }, t("registration.open")),
+      address?.href && el("a", { href: address.href, target: "_blank", rel: "noopener noreferrer" }, t("registration.open")),
     ),
     failure && el("p", { class: hasProblem(registration) ? "failure" : "notice" }, failure),
   ];

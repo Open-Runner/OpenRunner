@@ -5,6 +5,7 @@ import { accountsView } from "./accounts.js";
 import { get, post, Problems, repeat, report } from "./api.js";
 import { ask } from "./ask.js";
 import { el, icon, loading, nameTab, nextTheme, show } from "./dom.js";
+import { watchFields } from "./fields.js";
 import { fleetView } from "./fleet.js";
 import { answerOf, giveAnswer, hasChosen, installAddress } from "./github_app.js";
 import { jobView } from "./job.js";
@@ -86,6 +87,16 @@ window.addEventListener("beforeunload", (event) => {
     event.preventDefault();
   }
 });
+
+// Another part of the page wants to go to the address `detail`.
+window.addEventListener("leave", async ({ detail }) => {
+  if (await canLeave()) {
+    unsaved = () => null;
+    location.assign(detail);
+  }
+});
+
+watchFields();
 
 window.addEventListener("problem", ({ detail }) => {
   if (detail.code === "signed_out") {

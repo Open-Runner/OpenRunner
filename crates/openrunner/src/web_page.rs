@@ -75,7 +75,7 @@ const PAGE: &str = include_str!("../web/index.html");
 const SCRIPT: &str = "text/javascript; charset=utf-8";
 const FONT: &str = "font/woff2";
 
-static ASSETS: [Asset; 28] = [
+static ASSETS: [Asset; 29] = [
     Asset {
         path: "/access.js",
         kind: SCRIPT,
@@ -170,6 +170,12 @@ static ASSETS: [Asset; 28] = [
         path: "/ask.js",
         kind: SCRIPT,
         content: include_bytes!("../web/ask.js"),
+        gzip: OnceLock::new(),
+    },
+    Asset {
+        path: "/fields.js",
+        kind: SCRIPT,
+        content: include_bytes!("../web/fields.js"),
         gzip: OnceLock::new(),
     },
     Asset {

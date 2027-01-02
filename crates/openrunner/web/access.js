@@ -72,7 +72,7 @@ export async function readyToChange(signal, place) {
   }
   if (await ask(t("access.confirm"), t("access.confirm.go"), signal, "button primary")) {
     const { address } = await post("/api/access/confirm", { place });
-    location.assign(address);
+    window.dispatchEvent(new CustomEvent("leave", { detail: address }));
   }
   return null;
 }

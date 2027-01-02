@@ -4,6 +4,8 @@
 
 ### Changed
 - The web interface loads faster on a slow connection: its files are sent in gzip, which makes the scripts and styles about a third of their size.
+- A field that is empty or wrong tells so below itself, in the language and the look of the page. The browser opened a window of its own before, in its own language.
+- The link from a registration to its repository opens a new tab. Unsaved settings of the registration stay in the page.
 - With several servers, the first page tells of a new version once for all of them. Each server had a message of its own before.
 
 ### Fixed

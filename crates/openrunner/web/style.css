@@ -1396,16 +1396,36 @@ fieldset {
   transform: translateX(18px);
 }
 
-.settings [aria-invalid="true"] {
+:is(input, textarea, select)[aria-invalid="true"] {
   border-color: var(--bad);
 }
 
-.field-failure {
+.field-failure,
+.field > .field-failure {
   color: var(--bad);
+  font-weight: 400;
+}
+
+/* The text belongs to the control above it, which is in a label of its own. */
+.login > .field-failure {
+  margin-top: -12px;
+}
+
+.ask form > .field-failure {
+  margin-top: -8px;
 }
 
 .setting > .field-failure {
   grid-column: -2 / -1;
+}
+
+/* A long text beside the control does not push the failure away from it. */
+.setting:not(.setting-wide):has(> .field-failure) {
+  grid-template-rows: auto 1fr;
+}
+
+.setting:not(.setting-wide):has(> .field-failure) > div:first-child {
+  grid-row: span 2;
 }
 
 .settings :disabled {
